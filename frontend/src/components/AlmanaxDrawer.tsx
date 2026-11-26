@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
+import { classifyAlmanaxBonus } from '../types/dtsync';
 
 export const AlmanaxDrawer: React.FC = () => {
   const { lang, t } = useI18n();
@@ -14,12 +15,60 @@ export const AlmanaxDrawer: React.FC = () => {
     openAlmanaxDetailModal,
     multiDevices,
     accountsDetected,
+    teams,
+    activeTeamId,
     dailyPlanner,
-    toggleDailyTaskCheck,
+    checkAlmanaxForTeam,
     showToast,
   } = useDtsync();
 
   const [almanaxTimedOut, setAlmanaxTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (!isAlmanaxDrawerOpen) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const getFocusable = (panel: HTMLElement) =>
+      Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    const rafId = window.requestAnimationFrame(() => {
+      const panel = document.getElementById('almanax-slide-drawer');
+      if (!panel) return;
+      const list = getFocusable(panel);
+      if (list.length > 0 && !panel.contains(document.activeElement)) {
+        list[0].focus();
+      }
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const panel = document.getElementById('almanax-slide-drawer');
+      if (!panel) return;
+      const list = getFocusable(panel);
+      if (list.length === 0) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !panel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !panel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (prevFocused && typeof prevFocused.focus === 'function') {
+        prevFocused.focus();
+      }
+    };
+  }, [isAlmanaxDrawerOpen]);
 
   const todayChecked = Boolean(dailyPlanner.checks['almanax_1']);
 
@@ -67,12 +116,21 @@ export const AlmanaxDrawer: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isAlmanaxDrawerOpen, almanaxDays.length]);
 
+  const readyFleetCount =
+    multiDevices.length > 0
+      ? multiDevices
+          .flatMap((d) => d.accounts || [])
+          .filter((a) => a.state === 'Ready' || a.action_type === 'launch').length
+      : accountsDetected.filter((a) => a.state === 'Ready' || a.action_type === 'launch').length;
+  const activePresetTeam =
+    activeTeamId && activeTeamId !== 'all' ? teams.find((item) => item.id === activeTeamId) : null;
   const teamScale = Math.max(
     1,
-    (multiDevices.length > 0
-      ? multiDevices.flatMap((d) => d.accounts || []).filter((a) => a.state === 'Ready').length
-      : accountsDetected.filter((a) => a.state === 'Ready').length) || 4,
+    (activePresetTeam ? activePresetTeam.members.length : readyFleetCount) || 4,
   );
+  const allTeamChecked = Array.from({ length: teamScale }, (_, idx) =>
+    Boolean(dailyPlanner.checks[`almanax_${idx + 1}`]),
+  ).every(Boolean);
 
   return (
     <>
@@ -132,7 +190,7 @@ export const AlmanaxDrawer: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setAlmanaxMultiplier(teamScale === 1 ? 4 : (teamScale as 1 | 4))}
+              onClick={() => setAlmanaxMultiplier(teamScale === 1 ? 4 : teamScale)}
               className={`px-3 py-1 rounded text-[12px] font-semibold cursor-pointer transition-colors ${
                 almanaxMultiplier > 1
                   ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
@@ -146,15 +204,17 @@ export const AlmanaxDrawer: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => toggleDailyTaskCheck('almanax', 1)}
+              onClick={() => checkAlmanaxForTeam(teamScale)}
               className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
-                todayChecked
+                allTeamChecked || todayChecked
                   ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
                   : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
               }`}
-              title="Synchronisé avec votre checklist Tâches du jour"
+              title={`Cocher / décocher l'Almanax pour toute l'équipe (${teamScale} persos)`}
             >
-              {todayChecked ? '✓ Fait' : 'Fait ?'}
+              {allTeamChecked
+                ? t('almanax_done_btn', '✓ Fait')
+                : t('almanax_mark_done', 'Fait ?')}
             </button>
 
             <button
@@ -212,6 +272,7 @@ export const AlmanaxDrawer: React.FC = () => {
             almanaxDays.map((day, idx) => {
               const isToday = idx === 0 || day.day_offset === 0;
               const qty = day.item_quantity * almanaxMultiplier;
+              const highlight = classifyAlmanaxBonus(day.bonus_title, day.bonus_desc);
 
               return (
                 <button
@@ -238,7 +299,16 @@ export const AlmanaxDrawer: React.FC = () => {
                       >
                         {day.day_label || day.date}
                       </span>
-                      <span className="text-[11px] text-[var(--text-secondary)]">{day.meryde_name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {highlight && (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                            {highlight.badge}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-[var(--text-secondary)]">
+                          {day.meryde_name}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate mt-0.5">

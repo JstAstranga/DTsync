@@ -184,7 +184,7 @@ Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authenti
 * **Badge raccourci (`F1` à `F4`)** : montre la touche de focus assignée à l'emplacement.
 * **Nom cliquable + crayon** : renommez chaque compte avec le pseudo de votre personnage (mémorisé automatiquement).
 * **Glisser-déposer & flèches `↑` / `↓`** : réordonnez vos comptes par glisser-déposer ou directement au clavier/clic via les flèches `↑` / `↓` selon votre **ordre d'initiative** en combat !
-* **Pastille couleur de classe** : cliquez sur le petit cercle coloré à côté du nom d'un compte pour lui associer la couleur de sa classe DOFUS Touch.
+* **Pastille & Sélecteur 15 classes** : cliquez sur le badge de classe à côté du nom d'un compte pour ouvrir le sélecteur rapide des **15 classes DOFUS Touch** (affiché ensuite dans la barre latérale, l'équipe active et les Tâches du jour).
 * **Boutons selon l'état** :
   * *Si `Prêt`* : **`▶ Lancer`**.
   * *Si `En jeu`* : **`Afficher`** (ramène la fenêtre au premier plan), **icône appareil photo** (capture PNG de ce slot), **icône rechargement** (relance proprement le compte), **icône stop** (ferme ce compte).
@@ -203,6 +203,7 @@ Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authenti
 ### En-tête `Équipe active` & Presets
 * **`Flotte Complète`** : regroupe automatiquement tous les comptes prêts de tous les appareils connectés.
 * **`+ Nouvelle Team`** : ouvre le créateur d'équipe personnalisée (nom, icône, sélection individuelle des comptes sur un ou plusieurs appareils USB/Wi-Fi).
+* **Mémo rapide de Team** : note libre enregistrée automatiquement pour chaque équipe (Zaap, donjon, rappel d'équipement).
 * **`Modifier` / `Supprimer`** *(sur une Team personnalisée)* : ajuste ou supprime le preset de groupe sans toucher aux applications sur Android.
 * **`Guide comptes`** : raccourci vers l'assistant Multi-Comptes / OAuth.
 
@@ -267,8 +268,9 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 * **`Rapproché` (*Gros plan*)** : remplit la fenêtre au maximum.
 
 ### Disposition des fenêtres
-* **`Mémoriser taille & position`** : sauvegarde en continu l'emplacement exact de chaque fenêtre de jeu Windows et le restaure automatiquement à l'ouverture suivante.
+* **`Mémoriser taille & position`** : sauvegarde en continu l'emplacement exact de chaque fenêtre de jeu Windows (par appareil et compte) et le restaure automatiquement à l'ouverture suivante.
 * **`Agrandir automatiquement`** : maximise ou ajuste automatiquement la fenêtre à l'écran lors de son ouverture.
+* **`Grille auto au lancement`** : range automatiquement les fenêtres en grille dès qu'un lancement multi-comptes ou d'équipe est terminé.
 * **`Grille`** / **`Focus`** : réorganise immédiatement toutes les fenêtres ouvertes selon le mode choisi.
 * **`Réinit.`** : remet à zéro toutes les positions et tailles mémorisées.
 
@@ -304,7 +306,7 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 
 ### Accès Direct Comptes (Raccourcis clavier)
 * **`Défilement Comptes`** (par défaut **`²`** pour suivant, **`Shift+²`** pour précédent) : cliquez sur le bouton pour définir n'importe quelle autre touche (`Échap` pour annuler).
-* **`C1` / `C2` / `C3` / `C4`** (par défaut **`F1`**, **`F2`**, **`F3`**, **`F4`**) : cliquez sur une case pour réassigner le raccourci direct d'un emplacement.
+* **`C1` .. `C8`** (par défaut **`F1`** à **`F8`**) : cliquez sur une case pour réassigner le raccourci direct d'un emplacement sur une ou plusieurs tablettes.
 
 ---
 
@@ -312,8 +314,9 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 
 ![Onglet Almanax Jour J et Prévisions 7 Jours](images/07-onglet-almanax.png)
 
-* **Basculer `1 Perso` / `Team xN`** : ajuste automatiquement les quantités affichées (`x1` ou selon la taille active de votre équipe) pour acheter vos ressources d'avance en HDV sans calcul mental.
-* **Bouton `Copier 7j`** : copie en 1 clic la liste de courses des 7 prochains jours dans votre presse-papiers, plus un bouton **`✓ Fait`** synchronisé avec l'onglet Tâches.
+* **Basculer `1 Perso` / `Team xN`** : ajuste automatiquement les quantités affichées selon le nombre de comptes de votre Team active (`x1` ou `Team xN`) pour acheter vos ressources d'avance en HDV sans calcul mental.
+* **Surbrillance bonus (`XP+`, `Craft+`, `Drop+`, `Éco+`)** : met en avant les jours stratégiques à fort rendement.
+* **Bouton `Copier 7j` & `✓ Fait`** : copie en 1 clic la liste de courses des 7 prochains jours dans votre presse-papiers et valide l'Almanax pour toute votre équipe dans l'onglet Tâches.
 * **Offrande d'aujourd'hui + 7 jours d'avance (`J` à `J+7`)** : icône officielle, nom du Méryde, ressource + quantité et bonus du jour.
 * **Fiche détaillée au clic** : cliquez sur n'importe quel jour pour lire le nom exact de la quête, la description complète du bonus et l'histoire du Méryde.
 * **`Ouvrir volet`** : ouvre le grand panneau latéral coulissant Almanax.

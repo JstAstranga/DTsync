@@ -38,12 +38,16 @@
 ## Key Features
 
 * **100% Real Android Hardware (Zero Emulators)**: DOFUS Touch executes natively on your physical Android device. Windows only displays low-latency virtual display streams via **Google ADB** and **scrcpy**.
-* **Strictly Fair-Play Compliant (`1 click = 1 action`)**: zero bots, zero macros, zero input broadcasting across accounts. Shortcuts (`F1`-`F4`, `²`, mouse thumb buttons, clickable `?` cheatsheet) only switch Windows foreground focus between open windows.
-* **Multi-Device & 1-Click Local Cloning (up to 4 accounts per device)**: without needing third-party tools like Island or Shelter, click **`Préparer (1 clic)`** in DTSync to create up to 3 isolated local slots from the official app already installed on your Android device (local APK packaging/signing with Java 17+ and ADB install). Existing Android Work / Shelter / Island / Dual App profiles are also detected automatically.
+* **Strictly Fair-Play Compliant (`1 click = 1 action`)**: zero bots, zero macros, zero input broadcasting across accounts. Shortcuts (`F1`-`F8`, `²`, mouse thumb buttons, clickable `?` cheatsheet) only switch Windows foreground focus between open windows.
+* **Multi-Device & 1-Click Local Cloning (up to 4 accounts per device)**: without needing third-party tools like Island or Shelter, click **`Préparer (1 clic)`** in DTSync to create up to 3 isolated local slots from the official app already installed on your Android device (local APK packaging/signing with the bundled `tools/jre/` runtime and ADB install). Existing Android Work / Shelter / Island / Dual App profiles are also detected automatically.
 * **Guided USB & Wireless Wi-Fi Setup**: live USB Debugging test (`Guide USB`) plus **Android 11+ QR Code Wi-Fi pairing**, **1-Click USB -> Wi-Fi**, **6-digit wireless pairing code**, and **LAN scanner**.
-* **Real-Time Telemetry & Pro Ergonomics**: **H.264 / H.265** up to **120 FPS**, live sensors (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, live `FPS` via `scrcpy --print-fps`, `NET`, `LAT`), **Grid** / **Focus (72% + thumbnails)** window tiling, initiative drag-and-drop or `↑`/`↓` buttons + optional class color dots, and per-account layout memory.
+* **Real-Time Telemetry & Pro Ergonomics**: **H.264 / H.265** up to **120 FPS**, live sensors (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, live `FPS` via `scrcpy --print-fps`, `NET`, `LAT`), **Grid** (manual or **Auto-Tile on Launch**) / **Focus (72% + thumbnails)** window tiling, initiative drag-and-drop or `↑`/`↓` buttons, 1-click **15-class selector**, per-team quick **scratchpad**, and per-device window layout memory.
 * **1-Click Session Comfort & Media Tools**: **Confort Session** (Screen-Off `Alt+O` + 80% USB Battery Bypass + Background FPS Eco), direct **UHID physical keyboard**, **PNG screenshots** with 1-click Open/Folder toast, and **`.mkv` recording**.
-* **Built-In Player Companions**: **Almanax** (`Today` + 7-day forecast with dynamic team multiplier, **7-day shopping list copy**, and daily task sync), **Daily Team Tasks**, filterable log drawer, live GitHub release checker, **FR/EN/ES** UI, and **11 themes**.
+* **Built-In Player Companions**: **Almanax** (`Today` + 7-day forecast with dynamic active-team `Team xN` multiplier, `XP+` / `Craft+` / `Drop+` / `Éco+` highlight badges, **7-day shopping list copy**, and 1-click team check), **Daily Team Tasks**, filterable log drawer, live GitHub release checker, **FR/EN/ES** UI, and **11 themes**.
+
+| Tasks & Activity Journal |
+| :---: |
+| ![Daily Tasks & Log Drawer](docs/images/08-onglet-taches-et-journal.png) |
 
 ---
 
@@ -51,7 +55,7 @@
 
 ### Option 1: Portable Release (Windows 10 / 11 64-bit, Android only)
 1. Download the latest `DTSync-Portable-v*.zip` from **Releases** and extract the entire folder (keep `tools/` next to `DTSync.exe`).
-2. *(Optional for 1-click multi-account cloning)* Have **Java 17+** (`java`) installed on Windows so `APKEditor.jar` / `uber-apk-signer.jar` can prepare local isolated slots.
+2. *(No manual Java install needed)* Portable releases bundle a lightweight `tools/jre/` runtime for 1-click isolated cloning (`APKEditor.jar` / `uber-apk-signer.jar`).
 3. Enable **USB Debugging** on your Android tablet/phone *(Android 10+ recommended; iOS is unsupported)*.
 4. Launch `DTSync.exe`.
    > **Windows SmartScreen note:** Because portable community releases are not EV-code-signed, Windows Defender SmartScreen may show *"Windows protected your PC"* on first run. Click **More info > Run anyway** (source code and CI builds are open for inspection).

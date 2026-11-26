@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, SetPriorityClass,
@@ -111,25 +111,31 @@ unsafe extern "system" fn enum_find_mirror(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if read > 0 {
             let title = OsString::from_wide(&buf[..read as usize]).to_string_lossy().to_string();
             if is_mirror_title(&title) && lparam != 0 {
-                let out = &mut *(lparam as *mut Option<HWND>);
-                *out = Some(hwnd);
-                return 0; // stop enumeration
+                let state = &mut *(lparam as *mut (&str, Option<HWND>));
+                if state.0.is_empty() || title.contains(state.0) {
+                    state.1 = Some(hwnd);
+                    return 0; // stop enumeration on exact match
+                }
             }
         }
         1
     }
 }
 
-pub fn get_mirror_window_hwnd() -> Option<isize> {
-    let mut target: Option<HWND> = None;
+pub fn get_mirror_window_hwnd_for(serial: &str) -> Option<isize> {
+    let mut state: (&str, Option<HWND>) = (serial, None);
     unsafe {
-        EnumWindows(Some(enum_find_mirror), &mut target as *mut _ as LPARAM);
+        EnumWindows(Some(enum_find_mirror), &mut state as *mut _ as LPARAM);
     }
-    target.map(|h| h as isize)
+    state.1.map(|h| h as isize)
 }
 
-pub fn send_alt_o_to_mirror() -> bool {
-    if let Some(hwnd) = get_mirror_window_hwnd() {
+pub fn get_mirror_window_hwnd() -> Option<isize> {
+    get_mirror_window_hwnd_for("")
+}
+
+pub fn send_alt_o_to_mirror_for(serial: &str) -> bool {
+    if let Some(hwnd) = get_mirror_window_hwnd_for(serial) {
         focus_window(hwnd);
         std::thread::sleep(std::time::Duration::from_millis(60));
         unsafe {
@@ -143,6 +149,10 @@ pub fn send_alt_o_to_mirror() -> bool {
     } else {
         false
     }
+}
+
+pub fn send_alt_o_to_mirror() -> bool {
+    send_alt_o_to_mirror_for("")
 }
 
 unsafe fn get_root_window_title(hwnd: HWND) -> Option<String> {
@@ -165,12 +175,22 @@ pub fn is_mirror_window(hwnd: HWND) -> bool {
     unsafe { get_root_window_title(hwnd).map(|t| is_mirror_title(&t)).unwrap_or(false) }
 }
 
+static MAIN_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
+
+pub fn set_main_window_hwnd(hwnd: isize) {
+    MAIN_WINDOW_HWND.store(hwnd, Ordering::Relaxed);
+}
+
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn is_dtsync_window(hwnd: HWND) -> bool {
     if hwnd.is_null() { return false; }
     unsafe {
         let root = GetAncestor(hwnd, GA_ROOT);
         let target = if !root.is_null() { root } else { hwnd };
+        let main_hwnd = MAIN_WINDOW_HWND.load(Ordering::Relaxed);
+        if main_hwnd != 0 && target as isize == main_hwnd {
+            return true;
+        }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(target, &mut pid);
         if pid == std::process::id() && pid != 0 { return true; }
@@ -178,8 +198,7 @@ pub fn is_dtsync_window(hwnd: HWND) -> bool {
             && (t.contains("DTSync") || t.contains("Dofus Touch") || t.contains("DOFUS Touch") || t.contains("Miroir Tablette") || t.contains("Miroir Appareil")) {
                 return true;
         }
-        let games = list_game_windows();
-        games.iter().any(|(h, _)| *h == target as isize)
+        false
     }
 }
 
@@ -265,6 +284,17 @@ pub fn restore_all_process_priorities() {
 }
 
 pub fn focus_window(hwnd: isize) {
+    focus_window_internal(hwnd, false);
+}
+
+fn release_ctrl_alt_modifiers() {
+    unsafe {
+        keybd_event(VK_CONTROL as u8, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+fn focus_window_internal(hwnd: isize, keep_shift: bool) {
     unsafe {
         let h = hwnd as HWND;
         if h.is_null() || IsWindowVisible(h) == 0 { return; }
@@ -291,8 +321,12 @@ pub fn focus_window(hwnd: isize) {
         }
         SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 
-        // Anti-modifier lock: release logical Ctrl/Alt/Shift keys to prevent stuck keys after switching
-        release_stuck_modifiers();
+        // Anti-modifier lock: release logical Ctrl/Alt (and Shift unless Shift+cycle is in progress)
+        if keep_shift {
+            release_ctrl_alt_modifiers();
+        } else {
+            release_stuck_modifiers();
+        }
 
         if is_background_throttling_enabled() {
             apply_background_throttling(h);
@@ -300,7 +334,7 @@ pub fn focus_window(hwnd: isize) {
     }
 }
 
-fn cycle_window(forward: bool) {
+fn cycle_window(forward: bool, keep_shift: bool) {
     let windows = list_game_windows();
     if windows.is_empty() { return; }
     let fg = unsafe { GetForegroundWindow() };
@@ -312,11 +346,12 @@ fn cycle_window(forward: bool) {
         (None, true) => 0,
         (None, false) => windows.len() - 1,
     };
-    focus_window(windows[next_idx].0);
+    focus_window_internal(windows[next_idx].0, keep_shift);
 }
 
-pub fn cycle_next() { cycle_window(true); }
-pub fn cycle_prev() { cycle_window(false); }
+pub fn cycle_next() { cycle_window(true, false); }
+pub fn cycle_prev() { cycle_window(false, false); }
+pub fn cycle_prev_keep_shift() { cycle_window(false, true); }
 
 pub fn focus_account(user_id: u32) {
     let windows = list_game_windows();
@@ -328,6 +363,8 @@ pub fn focus_account(user_id: u32) {
         4 => (4, "(F4)"),
         5 => (5, "(F5)"),
         6 => (6, "(F6)"),
+        7 => (7, "(F7)"),
+        8 => (8, "(F8)"),
         other => (other, ""),
     };
     if !f_tag.is_empty() && let Some((hwnd, _)) = windows.iter().find(|(_, t)| t.contains(f_tag)) {
@@ -353,6 +390,36 @@ pub fn update_game_window_titles_order(
     order: &[u32],
     aliases: &std::collections::HashMap<u32, String>,
     pids: Option<&std::collections::HashMap<u32, u32>>,
+) {
+    update_game_window_titles_order_with_classes(order, aliases, pids, None);
+}
+
+pub fn class_display_label(class_id: &str) -> &'static str {
+    match class_id {
+        "iop" => "Iop",
+        "cra" => "Crâ",
+        "eni" => "Eniripsa",
+        "panda" => "Pandawa",
+        "feca" => "Féca",
+        "sacri" => "Sacrieur",
+        "enu" => "Enutrof",
+        "sram" => "Sram",
+        "xel" => "Xélor",
+        "eca" => "Ecaflip",
+        "osa" => "Osamodas",
+        "sadi" => "Sadida",
+        "zob" => "Zobal",
+        "roub" => "Roublard",
+        "steam" => "Steamer",
+        _ => "",
+    }
+}
+
+pub fn update_game_window_titles_order_with_classes(
+    order: &[u32],
+    aliases: &std::collections::HashMap<u32, String>,
+    pids: Option<&std::collections::HashMap<u32, u32>>,
+    classes: Option<&std::collections::HashMap<String, String>>,
 ) {
     #[cfg(windows)]
     {
@@ -420,7 +487,15 @@ pub fn update_game_window_titles_order(
                 13 => "Clone 2".to_string(),
                 other => format!("User {}", other),
             });
-            let new_title = format!("DTSync - {} (F{})", alias, slot);
+            let class_tag = classes
+                .and_then(|map| map.get(&uid.to_string()).or_else(|| map.values().next().filter(|_| false)))
+                .map(|cid| class_display_label(cid))
+                .filter(|lbl| !lbl.is_empty());
+            let new_title = if let Some(c_lbl) = class_tag {
+                format!("DTSync - {} · {} (F{})", alias, c_lbl, slot)
+            } else {
+                format!("DTSync - {} (F{})", alias, slot)
+            };
 
             if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
                 let mut wide: Vec<u16> = new_title.encode_utf16().collect();

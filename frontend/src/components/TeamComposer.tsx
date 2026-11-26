@@ -15,7 +15,12 @@ import {
   IconVideo,
   IconWifi,
 } from './Icons';
-import type { MultiDeviceItem, TeamMember, TeamPreset } from '../types/dtsync';
+import {
+  resolveAccountClass,
+  type MultiDeviceItem,
+  type TeamMember,
+  type TeamPreset,
+} from '../types/dtsync';
 
 function compactFolderLabel(fullPath: string): string {
   if (!fullPath) return 'Aucun dossier choisi';
@@ -63,6 +68,9 @@ export const TeamComposer: React.FC = () => {
     savedDevices,
     connectSavedDevice,
     accountOrder,
+    accountClasses,
+    teamNotes,
+    setTeamNote,
   } = useDtsync();
 
   const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
@@ -175,7 +183,7 @@ export const TeamComposer: React.FC = () => {
       const customId = `team_custom_${Date.now()}`;
       saveTeam({
         id: customId,
-        name: 'Ma Team',
+        name: t('team_my_team', 'Ma Team'),
         icon: '',
         members: nextMembers,
       });
@@ -231,7 +239,7 @@ export const TeamComposer: React.FC = () => {
                 className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <IconBook size={12} />
-                <span>Guide comptes</span>
+                <span>{t('nav_guides_accounts', 'Guide comptes')}</span>
               </button>
 
               {!isFleetAll && (
@@ -310,6 +318,18 @@ export const TeamComposer: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+
+          <div className="flex items-center gap-2 pt-0.5">
+            <input
+              id="team-note-input"
+              type="text"
+              value={teamNotes[activeTeam.id] || ''}
+              onChange={(e) => setTeamNote(activeTeam.id, e.target.value)}
+              placeholder="Mémo équipe (ex. Zaap Brakmar · Donjon Bworker · Sorts PvM)..."
+              aria-label="Mémo rapide de la team active"
+              className="flex-1 h-7 px-2.5 rounded-md text-[11.5px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-border)]"
+            />
           </div>
         </section>
 
@@ -481,11 +501,14 @@ export const TeamComposer: React.FC = () => {
                         const isRunning = Boolean(
                           acc.is_running ||
                             runningAccounts[scopedKey] ||
-                            runningAccounts[String(uid)],
+                            (multiDevices.length <= 1 &&
+                              runningAccounts[scopedKey] === undefined &&
+                              runningAccounts[String(uid)]),
                         );
                         const globalSlotNum = globalReadySlotMap.get(scopedKey) ?? (idx + 1);
                         const hotkey = slotHotkeys[globalSlotNum] || `F${globalSlotNum}`;
                         const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
+                        const classMeta = resolveAccountClass(accountClasses, dev.serial, uid);
 
                         return (
                           <div
@@ -512,6 +535,19 @@ export const TeamComposer: React.FC = () => {
                               <span className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] font-mono text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
                                 {hotkey}
                               </span>
+
+                              {classMeta && (
+                                <span
+                                  className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[10.5px] font-semibold flex items-center gap-1 shrink-0"
+                                  title={classMeta.name}
+                                >
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: classMeta.color }}
+                                  />
+                                  <span className="text-[var(--text-secondary)]">{classMeta.name}</span>
+                                </span>
+                              )}
 
                               <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
                                 {cleanName}
@@ -544,8 +580,8 @@ export const TeamComposer: React.FC = () => {
                                   type="button"
                                   onClick={() =>
                                     isRunning
-                                      ? focusAccount(uid, acc.slot, dev.serial)
-                                      : launchAccount(uid, cleanName, acc.slot, dev.serial)
+                                      ? focusAccount(uid, globalSlotNum, dev.serial)
+                                      : launchAccount(uid, cleanName, globalSlotNum, dev.serial)
                                   }
                                   className="px-2.5 py-0.5 rounded text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
                                 >

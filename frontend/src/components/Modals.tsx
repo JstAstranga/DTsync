@@ -394,6 +394,56 @@ export const Modals: React.FC = () => {
   tRef.current = t;
 
   useEffect(() => {
+    if (!activeModal) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const getFocusable = (dialog: HTMLElement) =>
+      Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || dialog.contains(el));
+
+    const rafId = window.requestAnimationFrame(() => {
+      const dialog = document.querySelector<HTMLElement>('.modal-backdrop [role="dialog"]');
+      if (!dialog) return;
+      const list = getFocusable(dialog);
+      if (list.length > 0 && !dialog.contains(document.activeElement)) {
+        list[0].focus();
+      }
+    });
+
+    const onKeyTrap = (e: KeyboardEvent) => {
+      const dialog = document.querySelector<HTMLElement>('.modal-backdrop [role="dialog"]');
+      if (!dialog) return;
+      if (e.key === 'Tab') {
+        const list = getFocusable(dialog);
+        if (list.length === 0) return;
+        const first = list[0];
+        const last = list[list.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !dialog.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !dialog.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyTrap, true);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyTrap, true);
+      if (prevFocused && typeof prevFocused.focus === 'function') {
+        prevFocused.focus();
+      }
+    };
+  }, [activeModal]);
+
+  useEffect(() => {
     if (activeModal === 'usb-guide') {
       const shouldExpand =
         effectiveUsbStatus.state !== 'usb_ready' && effectiveUsbStatus.state !== 'wifi_only';
@@ -1155,7 +1205,7 @@ export const Modals: React.FC = () => {
                       }
                       className="ml-auto px-3 py-1.5 rounded-md text-[11.5px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] hover:bg-[var(--cta-bg-hover)] cursor-pointer"
                     >
-                      Appairer &amp; Connecter
+                      {t('wifi_pair_connect_btn', 'Appairer & Connecter')}
                     </button>
 
                     <button
@@ -1165,7 +1215,7 @@ export const Modals: React.FC = () => {
                       }
                       className="px-3 py-1.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
                     >
-                      Connexion Directe
+                      {t('wifi_direct_connect_btn', 'Connexion Directe')}
                     </button>
                   </div>
                 </div>
@@ -1868,11 +1918,12 @@ export const Modals: React.FC = () => {
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Diagnostic Santé & Matériel
+                {t('diag_title', 'Diagnostic Santé & Matériel')}
               </h3>
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label={t('close_label', 'Fermer')}
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1882,7 +1933,7 @@ export const Modals: React.FC = () => {
             <div className="modal-body-content p-4 flex flex-col gap-3 text-[13px]">
               {isRunningDiagnostic && !diagnosticReport ? (
                 <div className="py-6 text-center text-[var(--text-secondary)]">
-                  Analyse USB, température et état système en cours...
+                  {t('diag_loading', 'Analyse USB, température et état système en cours...')}
                 </div>
               ) : diagnosticReport ? (
                 <>
@@ -1921,7 +1972,11 @@ export const Modals: React.FC = () => {
                                 : 'bg-red-500/15 text-red-300'
                           }`}
                         >
-                          {chk.status === 'ok' ? 'OK' : chk.status === 'warn' ? 'À voir' : 'Erreur'}
+                          {chk.status === 'ok'
+                            ? t('diag_ok', 'OK')
+                            : chk.status === 'warn'
+                              ? t('diag_warn', 'À voir')
+                              : t('diag_err', 'Erreur')}
                         </span>
                       </div>
                     ))}
@@ -1936,7 +1991,7 @@ export const Modals: React.FC = () => {
                 onClick={runHardwareDiagnostic}
                 className="px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
               >
-                Relancer l&apos;analyse
+                {t('diag_retest', "Relancer l'analyse")}
               </button>
               <button
                 type="button"
@@ -1962,7 +2017,7 @@ export const Modals: React.FC = () => {
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
-                ⌨️ Raccourcis Clavier &amp; Souris
+                ⌨️ {t('shortcuts_title', 'Raccourcis Clavier & Souris')}
               </h3>
               <button
                 type="button"
@@ -1975,12 +2030,24 @@ export const Modals: React.FC = () => {
             </div>
             <div className="modal-body-content p-4 flex flex-col gap-2 text-[12px]">
               {[
-                { key: cycleHotkey, desc: 'Compte suivant (Shift + touche = précédent)' },
-                { key: `${slotHotkeys[1] || 'F1'} / ${slotHotkeys[2] || 'F2'} / ${slotHotkeys[3] || 'F3'} / ${slotHotkeys[4] || 'F4'}`, desc: 'Focus direct sur les comptes 1 à 4' },
-                { key: 'Boutons latéraux souris', desc: 'Défiler vers compte suivant / précédent' },
-                { key: 'Alt + O', desc: 'Allumer / Éteindre la dalle physique tablette' },
-                { key: '?', desc: 'Ouvrir / fermer cet aide-mémoire' },
-                { key: 'Échap (Escape)', desc: 'Fermer la fenêtre ou le tiroir ouvert' },
+                { key: cycleHotkey, desc: t('shortcuts_cycle_desc', 'Compte suivant (Shift + touche = précédent)') },
+                {
+                  key: `${slotHotkeys[1] || 'F1'} .. ${slotHotkeys[8] || 'F8'}`,
+                  desc: t('shortcuts_slots_desc', 'Focus direct sur les comptes 1 à 8'),
+                },
+                {
+                  key: t('shortcuts_mouse_key', 'Boutons latéraux souris'),
+                  desc: t('shortcuts_mouse_desc', 'Défiler vers compte suivant / précédent'),
+                },
+                {
+                  key: 'Alt + O',
+                  desc: t('shortcuts_screen_desc', 'Allumer / Éteindre la dalle physique tablette'),
+                },
+                { key: '?', desc: t('shortcuts_help_desc', 'Ouvrir / fermer cet aide-mémoire') },
+                {
+                  key: 'Escape',
+                  desc: t('shortcuts_esc_desc', 'Fermer la fenêtre ou le tiroir ouvert'),
+                },
               ].map((row) => (
                 <div
                   key={row.desc}

@@ -342,10 +342,17 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
         }
         "save_custom_preset" => {
             if let (Some(p_name), Some(p_data)) = (&msg.preset_name, &msg.preset_data) {
-                let _ = window::save_custom_preset(p_name, p_data.clone());
+                let clean_name = p_name.trim();
+                if clean_name.is_empty() {
+                    let _ = ctx.proxy.send_event(UserEvent::Log(
+                        "[WARN] Saisissez un nom de preset valide.".into(),
+                    ));
+                    return true;
+                }
+                let _ = window::save_custom_preset(clean_name, p_data.clone());
                 let _ = ctx.proxy.send_event(UserEvent::Log(format!(
                     "[SUCCESS] Preset '{}' enregistré.",
-                    p_name
+                    clean_name
                 )));
                 let presets = window::load_custom_presets();
                 if let Ok(json) = serde_json::to_string(&presets) {
@@ -369,17 +376,25 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
             true
         }
         "apply_config_all_devices" => {
+            let mut bulk = std::collections::HashMap::new();
             if let Some(ref q) = msg.preset {
                 ctx.scrcpy.set_preset(parse_quality_preset(q));
+                bulk.insert("dtsync_quality_preset".to_string(), q.clone());
             }
             if let Some(ref c) = msg.codec {
                 ctx.scrcpy.set_video_codec(c);
+                bulk.insert("dtsync_video_codec".to_string(), c.clone());
             }
             if let Some(ref m) = msg.mode {
                 ctx.scrcpy.set_display_preset(parse_display_mode(m));
+                bulk.insert("dtsync_display_mode".to_string(), m.clone());
             }
             if let Some(ref z) = msg.zoom {
                 ctx.scrcpy.set_camera_zoom(parse_camera_zoom(z));
+                bulk.insert("dtsync_camera_zoom".to_string(), z.clone());
+            }
+            if !bulk.is_empty() {
+                let _ = window::save_app_settings_bulk(&bulk);
             }
             let _ = ctx.proxy.send_event(UserEvent::Log(
                 "[SUCCESS] Configuration appliquée à tous les appareils.".into(),
@@ -509,6 +524,9 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                     serde_json::from_value::<std::collections::HashMap<String, String>>(v.clone()).ok()
                 }) {
                     let _ = window::save_app_settings_bulk(&settings);
+                    for (k, v) in &settings {
+                        apply_live_setting(&ctx_c, k, v);
+                    }
                     if let Ok(json) = serde_json::to_string(&window::load_app_settings()) {
                         let _ = ctx_c.proxy.send_event(UserEvent::AppSettings(json));
                     }
@@ -652,9 +670,9 @@ fn parse_display_mode(raw: &str) -> DisplayModePreset {
 
 fn parse_camera_zoom(raw: &str) -> CameraZoomMode {
     match raw {
-        "wide" | "wide_black_bars" | "dezoom" => CameraZoomMode::WideBlackBars,
+        "normal" => CameraZoomMode::Normal,
         "close" | "rapproche" | "zoom_stretch" | "stretch" | "fill" => CameraZoomMode::Close,
-        _ => CameraZoomMode::Normal,
+        _ => CameraZoomMode::WideBlackBars,
     }
 }
 
@@ -676,7 +694,9 @@ fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
         "dtsync_auto_oauth_routing" => {
             *ctx.scrcpy.auto_oauth_routing.lock().unwrap_or_else(|p| p.into_inner()) = value != "false";
         }
-        "dtsync_background_throttling" => window::focus::set_background_throttling(value != "false"),
+        "dtsync_fps_throttling" | "dtsync_background_throttling" => {
+            window::focus::set_background_throttling(value != "false")
+        }
         "dtsync_layout_persistence" => window::placement::set_layout_persistence_enabled(value != "false"),
         "dtsync_auto_maximize" => window::placement::set_auto_maximize_enabled(value == "true"),
         _ => {}

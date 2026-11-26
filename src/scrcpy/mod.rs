@@ -280,6 +280,17 @@ impl ScrcpyManager {
         !self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
     }
 
+    pub fn has_active_instance_on(&self, serial: &str) -> bool {
+        if serial.is_empty() {
+            return self.has_any_active_instance();
+        }
+        self.active_device_processes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .any(|(s, _)| s == serial)
+    }
+
     pub fn active_user_pids(&self) -> HashMap<u32, u32> {
         self.active_device_processes
             .lock()
@@ -321,7 +332,11 @@ impl ScrcpyManager {
                     let res = self.adb.launch_package(serial, target_uid, Some(disp_id), &pkg).await;
                     if let Some(t) = tx {
                         let ok = res.is_ok();
-                        let _ = t.send(format!("[ACCOUNT_STATE] {} {}", user_id, ok)).await;
+                        if !serial.is_empty() {
+                            let _ = t.send(format!("[DEVICE_ACCOUNT_STATE] {} {} {}", serial, user_id, ok)).await;
+                        } else {
+                            let _ = t.send(format!("[ACCOUNT_STATE] {} {}", user_id, ok)).await;
+                        }
                         let msg = if ok { format!("[SUCCESS] Dofus Touch lancé avec succès pour Compte {} ({}) sur affichage {} !", slot, pkg, disp_id) } else { format!("[ERROR] Échec lancement Dofus Touch pour Compte {} ({}): {}", slot, pkg, res.unwrap_err()) };
                         let _ = t.send(msg).await;
                     }
@@ -405,7 +420,29 @@ impl ScrcpyManager {
         candidate
     }
 
+    pub async fn sync_clone_package_for_slot(&self, serial: &str, user_id: u32) {
+        if serial.is_empty() || !(2..=4).contains(&user_id) {
+            return;
+        }
+        let already_mapped = self
+            .account_packages
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(&(serial.to_string(), user_id));
+        if already_mapped {
+            return;
+        }
+        let clone_idx = user_id - 1;
+        let primary_pkg = format!("com.ankama.dofustouc{}", clone_idx);
+        let legacy_pkg = format!("com.ankama.dofustouch.dtsync{}", clone_idx);
+        let pkgs = self.adb.get_installed_dtsync_packages(serial).await;
+        if !pkgs.iter().any(|p| p == &primary_pkg) && pkgs.iter().any(|p| p == &legacy_pkg) {
+            self.set_account_package(serial, user_id, &legacy_pkg);
+        }
+    }
+
     pub async fn restart_game(&self, serial: &str, user_id: u32) -> Result<bool> {
+        self.sync_clone_package_for_slot(serial, user_id).await;
         let key = (serial.to_string(), user_id);
         let disp_opt = self
             .active_device_displays
@@ -414,6 +451,9 @@ impl ScrcpyManager {
             .get(&key)
             .copied()
             .or_else(|| {
+                if !serial.is_empty() {
+                    return None;
+                }
                 self.active_device_displays
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -507,45 +547,105 @@ impl ScrcpyManager {
     }
 
     pub fn stop_all(&self) {
+        self.stop_all_internal(true);
+    }
+
+    pub fn stop_all_on_exit(&self) {
+        self.stop_all_internal(false);
+    }
+
+    fn stop_all_internal(&self, trim_memory: bool) {
         crate::window::placement::record_all_open_game_windows();
-        let mirror_pids: Vec<u32> = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, p)| p).collect();
-        for pid in mirror_pids {
+        let mut all_serials: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mirror_entries: Vec<(String, u32)> = self
+            .mirror_processes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain()
+            .collect();
+        for (ser, pid) in mirror_entries {
+            if !ser.is_empty() {
+                all_serials.insert(ser);
+            }
             process::kill_process_by_pid(pid);
         }
         self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).clear();
-        let serial = self.default_serial.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_default();
+        let serial = self
+            .default_serial
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .unwrap_or_default();
+        if !serial.is_empty() {
+            all_serials.insert(serial.clone());
+        }
 
-        let dev_procs: Vec<((String, u32), u32)> = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).drain().collect();
+        let dev_procs: Vec<((String, u32), u32)> = self
+            .active_device_processes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain()
+            .collect();
+        let mut had_active_procs = false;
         for ((ser, uid), pid) in dev_procs {
+            had_active_procs = true;
+            crate::window::placement::unregister_pid_user(pid);
             process::kill_process_by_pid(pid);
             if !ser.is_empty() {
+                all_serials.insert(ser.clone());
                 let (target_uid, pkg) = self.resolve_account_target(&ser, uid);
                 let adb = self.adb.clone();
                 let ser_clone = ser.clone();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move { let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await; });
+                    handle.spawn(async move {
+                        let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await;
+                    });
                 } else {
                     let _ = self.adb.stop_package_sync(&ser, target_uid, &pkg);
                 }
             }
         }
 
-        if !serial.is_empty() {
+        if !had_active_procs && !serial.is_empty() {
             for uid in [0u32, 2, 3, 4, 10, 13] {
                 let (target_uid, pkg) = self.resolve_account_target(&serial, uid);
                 let adb = self.adb.clone();
                 let ser_clone = serial.clone();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move { let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await; });
+                    handle.spawn(async move {
+                        let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await;
+                    });
                 } else {
                     let _ = self.adb.stop_package_sync(&serial, target_uid, &pkg);
                 }
             }
         }
+
+        let screen_off_entries: Vec<(String, u32)> = self
+            .screen_off_serials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain()
+            .collect();
+        for (ser, pid) in screen_off_entries {
+            if !ser.is_empty() {
+                all_serials.insert(ser);
+            }
+            if pid > 1 {
+                process::kill_process_by_pid(pid);
+            }
+        }
         if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
             process::kill_process_by_pid(pid);
         }
-        let _ = self.power_off_tablet(&serial);
-        process::trim_process_working_set();
+        for ser in all_serials {
+            let _ = self.power_off_tablet(&ser);
+        }
+        if self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+            *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
+        }
+        if trim_memory {
+            process::trim_process_working_set();
+        }
     }
 }

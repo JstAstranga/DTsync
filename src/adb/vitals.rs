@@ -296,6 +296,17 @@ impl AdbClient {
     }
 
     pub async fn toggle_battery_protection_80(&self, serial: &str) -> Result<bool> {
+        let mfg = self
+            .shell_async(serial, &["getprop", "ro.product.manufacturer"])
+            .await
+            .unwrap_or_default();
+        let mfg_trim = mfg.trim();
+        if !mfg_trim.is_empty() && !mfg_trim.to_lowercase().contains("samsung") {
+            anyhow::bail!(
+                "Le Bypass USB 80% est réservé aux appareils Samsung One UI ({} détecté). Utilisez la limite de charge dans les paramètres batterie de votre tablette.",
+                mfg_trim
+            );
+        }
         let sdk = self
             .shell_async(serial, &["getprop", "ro.build.version.sdk"])
             .await

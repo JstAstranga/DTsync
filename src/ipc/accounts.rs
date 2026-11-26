@@ -16,23 +16,18 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             let adb_ref = ctx.adb.clone();
             let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
+            let paused_ref = ctx.paused_devices.clone();
             let serial_inner = ctx.active_serial.clone();
             let uid_opt = msg.user_id;
             let slot_opt = msg.slot;
             let name_opt = msg.name.clone();
+            let auto_tile = msg.auto_tile.unwrap_or_else(|| {
+                window::settings::load_app_settings()
+                    .get("dtsync_auto_tile_after_launch")
+                    .is_some_and(|v| v == "true")
+            });
 
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    report_no_device_reason(
-                        &adb_ref,
-                        &proxy_ref,
-                        "[WARN] Aucun appareil connecté via USB ou Wi-Fi.",
-                    )
-                    .await;
-                    return;
-                }
-
                 let active_codec = if scrcpy_ref.get_video_codec() == "h265" {
                     "H.265"
                 } else {
@@ -40,6 +35,16 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 };
 
                 if let Some(uid) = uid_opt {
+                    let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
+                    if serial.is_empty() {
+                        report_no_device_reason(
+                            &adb_ref,
+                            &proxy_ref,
+                            "[WARN] Aucun appareil connecté via USB ou Wi-Fi.",
+                        )
+                        .await;
+                        return;
+                    }
                     let slot = slot_opt.unwrap_or_else(|| scrcpy_ref.get_account_slot(uid));
                     let aliases = window::load_account_aliases();
                     let acc_name = name_opt
@@ -58,18 +63,70 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             "[ERROR] Échec lancement {} : {}",
                             acc_name, e
                         )));
-                        let _ = proxy_ref.send_event(UserEvent::AccountState(uid, false));
+                        let _ = proxy_ref.send_event(UserEvent::DeviceAccountState(serial, uid, false));
                     }
-                } else {
-                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                        "[ACTION] Lancement des comptes prêts ({}) sur {}...",
-                        active_codec, serial
-                    )));
-                    let dev_info = adb_ref.get_device_info(&serial).await;
+                    return;
+                }
+
+                let all_devs = adb_ref.list_devices_async().await.unwrap_or_default();
+                if all_devs.is_empty() {
+                    report_no_device_reason(
+                        &adb_ref,
+                        &proxy_ref,
+                        "[WARN] Aucun appareil connecté via USB ou Wi-Fi.",
+                    )
+                    .await;
+                    return;
+                }
+
+                let paused_set = paused_ref.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                let mut seen_hw: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut seen_ip: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut unique_devs = Vec::new();
+                for d in all_devs {
+                    if scrcpy_ref.is_device_hidden(&d.serial) {
+                        continue;
+                    }
+                    let info = adb_ref.get_device_info(&d.serial).await;
+                    if (!info.hw_serial.is_empty() && scrcpy_ref.is_device_hidden(&info.hw_serial))
+                        || (!info.wifi_ip.is_empty() && scrcpy_ref.is_device_hidden(&info.wifi_ip))
+                    {
+                        continue;
+                    }
+                    let hw_id = if !info.hw_serial.is_empty() {
+                        info.hw_serial.clone()
+                    } else {
+                        d.serial.clone()
+                    };
+                    let ip = if !info.wifi_ip.is_empty() {
+                        info.wifi_ip.clone()
+                    } else if d.serial.contains(':') {
+                        d.serial.split(':').next().unwrap_or_default().to_string()
+                    } else {
+                        String::new()
+                    };
+                    if seen_hw.contains(&hw_id) || (!ip.is_empty() && seen_ip.contains(&ip)) {
+                        continue;
+                    }
+                    seen_hw.insert(hw_id);
+                    if !ip.is_empty() {
+                        seen_ip.insert(ip);
+                    }
+                    if paused_set.contains(&d.serial) {
+                        continue;
+                    }
+                    unique_devs.push((d.serial, info.manufacturer));
+                }
+
+                let aliases = window::load_account_aliases();
+                let target_explicit = explicit_ser.filter(|s| !s.trim().is_empty() && s.trim() != "all");
+                let mut global_slot: u8 = 1;
+                let mut launched_any = false;
+
+                for (dev_serial, manufacturer) in unique_devs {
                     let detected = adb_ref
-                        .detect_accounts_detailed(&serial, &dev_info.manufacturer)
+                        .detect_accounts_detailed(&dev_serial, &manufacturer)
                         .await;
-                    let aliases = window::load_account_aliases();
                     let mut launch_targets: Vec<(u32, String)> = detected
                         .into_iter()
                         .filter_map(|d| {
@@ -83,7 +140,6 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             }
                         })
                         .collect();
-
                     if launch_targets.is_empty() {
                         let default_name = aliases
                             .get(&0)
@@ -92,29 +148,50 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         launch_targets.push((0, default_name));
                     }
 
-                    let all_devs = adb_ref.list_devices_async().await.unwrap_or_default();
-                    let dev_idx = all_devs.iter().position(|d| d.serial == serial).unwrap_or(0);
-                    let slot_base = (dev_idx as u8) * 3;
+                    let should_launch_dev = target_explicit
+                        .as_ref()
+                        .is_none_or(|exp| exp == &dev_serial);
+                    if !should_launch_dev {
+                        global_slot = global_slot.saturating_add(launch_targets.len() as u8);
+                        continue;
+                    }
 
-                    for (idx, (uid, name)) in launch_targets.into_iter().enumerate() {
-                        let slot = slot_base + (idx as u8 + 1);
+                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                        "[ACTION] Lancement des comptes prêts ({}) sur {}...",
+                        active_codec, dev_serial
+                    )));
+
+                    for (uid, name) in launch_targets {
+                        let slot = global_slot;
+                        global_slot = global_slot.saturating_add(1);
                         let _ = proxy_ref.send_event(UserEvent::Log(format!(
                             "[ACTION] Ouverture {} (F{}) sur {}...",
-                            name, slot, serial
+                            name, slot, dev_serial
                         )));
                         let log_tx = spawn_scrcpy_log_forwarder(proxy_ref.clone(), None);
                         if let Err(e) = scrcpy_ref
-                            .launch_instance_with_slot(&serial, uid, &name, slot, Some(log_tx))
+                            .launch_instance_with_slot(&dev_serial, uid, &name, slot, Some(log_tx))
                             .await
                         {
                             let _ = proxy_ref.send_event(UserEvent::Log(format!(
                                 "[ERROR] Échec lancement {} : {}",
                                 name, e
                             )));
-                            let _ = proxy_ref.send_event(UserEvent::AccountState(uid, false));
+                            let _ = proxy_ref.send_event(UserEvent::DeviceAccountState(
+                                dev_serial.clone(),
+                                uid,
+                                false,
+                            ));
+                        } else {
+                            launched_any = true;
                         }
-                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        tokio::time::sleep(Duration::from_millis(1200)).await;
                     }
+                }
+
+                if auto_tile && launched_any {
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    window::tile_all_game_windows();
                 }
             });
             true
@@ -171,53 +248,54 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             true
         }
         "restart_all" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone()).filter(|s| !s.trim().is_empty() && s.trim() != "all");
             let adb_ref = ctx.adb.clone();
             let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
 
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    let _ = proxy_ref.send_event(UserEvent::Log(
-                        "[WARN] Aucun appareil connecté pour relancer les comptes.".into(),
-                    ));
-                    return;
-                }
-                let active_uids: Vec<u32> = scrcpy_ref
+                let mut active_pairs: Vec<(String, u32)> = scrcpy_ref
                     .active_device_processes
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .keys()
-                    .filter(|(s, _)| s == &serial)
-                    .map(|(_, uid)| *uid)
+                    .filter(|(s, _)| explicit_ser.as_ref().is_none_or(|exp| s == exp))
+                    .cloned()
                     .collect();
 
-                if active_uids.is_empty() {
+                if active_pairs.is_empty()
+                    && let Some(ref exp) = explicit_ser
+                {
+                    let serial = resolve_serial_async(&adb_ref, &serial_inner, Some(exp.clone())).await;
+                    active_pairs = scrcpy_ref
+                        .active_device_processes
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .keys()
+                        .filter(|(s, _)| s == &serial)
+                        .cloned()
+                        .collect();
+                }
+
+                if active_pairs.is_empty() {
                     let _ = proxy_ref.send_event(UserEvent::Log(
-                        "[WARN] Aucun compte actif à relancer sur cet appareil.".into(),
+                        "[WARN] Aucun compte actif à relancer.".into(),
                     ));
                     return;
                 }
                 let aliases = window::load_account_aliases();
-                let mut targets: Vec<(u32, String)> = active_uids
-                    .into_iter()
-                    .map(|uid| {
-                        let label = aliases
-                            .get(&uid)
-                            .cloned()
-                            .unwrap_or_else(|| default_account_label(uid));
-                        (uid, label)
-                    })
-                    .collect();
-                targets.sort_by_key(|(uid, _)| scrcpy_ref.get_account_slot(*uid));
+                active_pairs.sort_by_key(|(s, uid)| (s.clone(), scrcpy_ref.get_account_slot(*uid)));
 
-                for (uid, name) in targets {
-                    if let Ok(true) = scrcpy_ref.restart_game(&serial, uid).await {
+                for (ser, uid) in active_pairs {
+                    let name = aliases
+                        .get(&uid)
+                        .cloned()
+                        .unwrap_or_else(|| default_account_label(uid));
+                    if let Ok(true) = scrcpy_ref.restart_game(&ser, uid).await {
                         let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                            "[SUCCESS] {} relancé en jeu.",
-                            name
+                            "[SUCCESS] {} relancé en jeu ({}).",
+                            name, ser
                         )));
                     }
                     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -230,10 +308,13 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
                 if let Some(ref ser) = explicit_ser {
                     ctx.scrcpy.stop_device_instance(ser, uid);
+                    let _ = ctx
+                        .proxy
+                        .send_event(UserEvent::DeviceAccountState(ser.clone(), uid, false));
                 } else {
                     ctx.scrcpy.stop_instance(uid);
+                    let _ = ctx.proxy.send_event(UserEvent::AccountState(uid, false));
                 }
-                let _ = ctx.proxy.send_event(UserEvent::AccountState(uid, false));
                 let _ = ctx
                     .proxy
                     .send_event(UserEvent::Log(format!("{} fermé.", default_account_label(uid))));
@@ -250,20 +331,38 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
         }
         "stop_all" => {
             ctx.scrcpy.stop_all();
-            let serial = ctx
+            let active_ser = ctx
                 .active_serial
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone();
-            let _ = ctx.scrcpy.power_off_tablet(&serial);
-            for uid in [0u32, 2, 3, 4, 10, 13, 150, 999] {
-                let _ = ctx.proxy.send_event(UserEvent::AccountState(uid, false));
-            }
-            let _ = ctx.proxy.send_event(UserEvent::TabletScreenState(true));
-            let _ = ctx.proxy.send_event(UserEvent::MirrorState(false));
-            let _ = ctx.proxy.send_event(UserEvent::Log(
-                "Toutes les sessions ont été arrêtées proprement.".into(),
-            ));
+            let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
+            let proxy_ref = ctx.proxy.clone();
+            ctx.rt_handle.spawn(async move {
+                let devs = adb_ref.list_devices_async().await.unwrap_or_default();
+                for dev in &devs {
+                    let _ = scrcpy_ref.power_off_tablet(&dev.serial);
+                    for uid in [0u32, 2, 3, 4, 10, 13, 150, 999] {
+                        let _ = proxy_ref.send_event(UserEvent::DeviceAccountState(
+                            dev.serial.clone(),
+                            uid,
+                            false,
+                        ));
+                    }
+                }
+                if !active_ser.is_empty() && !devs.iter().any(|d| d.serial == active_ser) {
+                    let _ = scrcpy_ref.power_off_tablet(&active_ser);
+                }
+                for uid in [0u32, 2, 3, 4, 10, 13, 150, 999] {
+                    let _ = proxy_ref.send_event(UserEvent::AccountState(uid, false));
+                }
+                let _ = proxy_ref.send_event(UserEvent::TabletScreenState(true));
+                let _ = proxy_ref.send_event(UserEvent::MirrorState(false));
+                let _ = proxy_ref.send_event(UserEvent::Log(
+                    "Toutes les sessions ont été arrêtées proprement.".into(),
+                ));
+            });
             true
         }
         "focus_account" => {
@@ -307,6 +406,30 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             }
             true
         }
+        "set_account_class" => {
+            let class_id = msg.name.as_deref().unwrap_or_default().trim();
+            if let Some(uid) = msg.user_id {
+                let aliases = window::load_account_aliases();
+                let order = window::load_account_order();
+                let pids = ctx.scrcpy.active_user_pids();
+                let mut class_map: std::collections::HashMap<String, String> = window::settings::load_app_settings()
+                    .get("dtsync_account_classes")
+                    .and_then(|raw| serde_json::from_str(raw).ok())
+                    .unwrap_or_default();
+                if class_id.is_empty() {
+                    class_map.remove(&uid.to_string());
+                } else {
+                    class_map.insert(uid.to_string(), class_id.to_string());
+                }
+                window::focus::update_game_window_titles_order_with_classes(
+                    &order,
+                    &aliases,
+                    Some(&pids),
+                    Some(&class_map),
+                );
+            }
+            true
+        }
         "cycle_next" => {
             window::cycle_next();
             true
@@ -345,7 +468,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             let paused_ref = ctx.paused_devices.clone();
             let epoch_ref = ctx.accounts_cache_epoch.clone();
             let serial_inner = ctx.active_serial.clone();
-            let slot = msg.slot.unwrap_or(2).max(2);
+            let slot = msg.slot.unwrap_or(2).clamp(2, 10);
             let uid = msg.user_id.unwrap_or(0);
             let is_profile_install = action_norm == "install_account"
                 || action_norm == "auto_install_dofus";
@@ -370,8 +493,24 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     if !adb_ref
                         .is_package_installed(&serial, uid, "com.ankama.dofustouch")
                         .await
+                        && let Err(e) = adb_ref.install_existing_dofus(&serial, uid).await
                     {
-                        let _ = adb_ref.install_existing_dofus(&serial, uid).await;
+                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                            "[ERROR] Échec activation profil {} : {}",
+                            uid, e
+                        )));
+                        let _ = proxy_ref.send_event(UserEvent::CloneProgress {
+                            slot,
+                            serial: serial.clone(),
+                            percent: 0,
+                            label: format!("Échec activation profil {} : {}", uid, e),
+                            completed: false,
+                            failed: true,
+                        });
+                        epoch_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        broadcast_devices_and_accounts(&adb_ref, &scrcpy_ref, &proxy_ref, &paused_ref, &serial)
+                            .await;
+                        return;
                     }
                     epoch_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     broadcast_devices_and_accounts(&adb_ref, &scrcpy_ref, &proxy_ref, &paused_ref, &serial)
@@ -452,7 +591,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             slot,
                             serial: serial.clone(),
                             percent: 0,
-                            label: String::new(),
+                            label: e.to_string(),
                             completed: false,
                             failed: true,
                         });
@@ -473,7 +612,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             let paused_ref = ctx.paused_devices.clone();
             let epoch_ref = ctx.accounts_cache_epoch.clone();
             let serial_inner = ctx.active_serial.clone();
-            let slot = msg.slot.unwrap_or(2).max(2);
+            let slot = msg.slot.unwrap_or(2).clamp(2, 10);
             let clone_num = slot - 1;
             let target_pkg = format!("com.ankama.dofustouc{}", clone_num);
             let user_id = msg.user_id.unwrap_or(slot as u32);
@@ -487,8 +626,11 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     return;
                 }
                 scrcpy_ref.stop_device_instance(&serial, user_id);
-                scrcpy_ref.stop_instance(user_id);
-                let _ = proxy_ref.send_event(UserEvent::AccountState(user_id, false));
+                let _ = proxy_ref.send_event(UserEvent::DeviceAccountState(
+                    serial.clone(),
+                    user_id,
+                    false,
+                ));
                 let _ = proxy_ref.send_event(UserEvent::Log(format!(
                     "[ACTION] Désinstallation du Compte {} sur l'appareil...",
                     slot
@@ -575,9 +717,15 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 .clone()
                 .or_else(|| msg.team_id.clone())
                 .unwrap_or_else(window::team::get_active_team_id);
+            let auto_tile = msg.auto_tile.unwrap_or_else(|| {
+                window::settings::load_app_settings()
+                    .get("dtsync_auto_tile_after_launch")
+                    .is_some_and(|v| v == "true")
+            });
             let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let adb_ref = ctx.adb.clone();
+            let paused_ref = ctx.paused_devices.clone();
             let active_codec = if ctx.scrcpy.get_video_codec() == "h265" {
                 "H.265"
             } else {
@@ -593,10 +741,41 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         ));
                         return;
                     }
+                    let paused_set = paused_ref.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    let mut seen_hw = std::collections::HashSet::new();
+                    let mut seen_ip = std::collections::HashSet::new();
                     let aliases = window::load_account_aliases();
                     let mut global_slot: u8 = 1;
+                    let mut launched_any = false;
                     for dev in all_devs {
+                        if paused_set.contains(&dev.serial) || scrcpy_ref.is_device_hidden(&dev.serial) {
+                            continue;
+                        }
                         let dev_info = adb_ref.get_device_info(&dev.serial).await;
+                        if (!dev_info.hw_serial.is_empty() && scrcpy_ref.is_device_hidden(&dev_info.hw_serial))
+                            || (!dev_info.wifi_ip.is_empty() && scrcpy_ref.is_device_hidden(&dev_info.wifi_ip))
+                        {
+                            continue;
+                        }
+                        let hw_id = if !dev_info.hw_serial.is_empty() {
+                            dev_info.hw_serial.clone()
+                        } else {
+                            dev.serial.clone()
+                        };
+                        let ip = if !dev_info.wifi_ip.is_empty() {
+                            dev_info.wifi_ip.clone()
+                        } else if dev.serial.contains(':') {
+                            dev.serial.split(':').next().unwrap_or_default().to_string()
+                        } else {
+                            String::new()
+                        };
+                        if seen_hw.contains(&hw_id) || (!ip.is_empty() && seen_ip.contains(&ip)) {
+                            continue;
+                        }
+                        seen_hw.insert(hw_id);
+                        if !ip.is_empty() {
+                            seen_ip.insert(ip);
+                        }
                         let detected = adb_ref
                             .detect_accounts_detailed(&dev.serial, &dev_info.manufacturer)
                             .await;
@@ -610,7 +789,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                                     name, global_slot, dev.serial
                                 )));
                                 let log_tx = spawn_scrcpy_log_forwarder(proxy_ref.clone(), None);
-                                let _ = scrcpy_ref
+                                if scrcpy_ref
                                     .launch_instance_with_slot(
                                         &dev.serial,
                                         uid,
@@ -618,11 +797,19 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                                         global_slot,
                                         Some(log_tx),
                                     )
-                                    .await;
+                                    .await
+                                    .is_ok()
+                                {
+                                    launched_any = true;
+                                }
                                 global_slot += 1;
                                 tokio::time::sleep(Duration::from_millis(1200)).await;
                             }
                         }
+                    }
+                    if auto_tile && launched_any {
+                        tokio::time::sleep(Duration::from_millis(900)).await;
+                        window::tile_all_game_windows();
                     }
                     return;
                 }
@@ -703,6 +890,10 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     "[SUCCESS] Équipe '{}' lancée.",
                     team.name
                 )));
+                if auto_tile {
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    window::tile_all_game_windows();
+                }
             });
             true
         }
@@ -762,15 +953,30 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 .or_else(|| msg.team_id.clone())
                 .unwrap_or_else(window::team::get_active_team_id);
             let proxy_ref = ctx.proxy.clone();
+            let adb_ref = ctx.adb.clone();
             let scrcpy_ref = ctx.scrcpy.clone();
-            let fallback_serial = ctx
-                .active_serial
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone();
-            let teams = window::team::load_teams();
-            if let Some(team) = teams.into_iter().find(|t| t.id == team_id) {
-                ctx.rt_handle.spawn(async move {
+            let serial_inner = ctx.active_serial.clone();
+            ctx.rt_handle.spawn(async move {
+                if team_id == "all" {
+                    let active_pairs: Vec<(String, u32)> = scrcpy_ref
+                        .active_device_processes
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .keys()
+                        .cloned()
+                        .collect();
+                    for (ser, uid) in active_pairs {
+                        let _ = scrcpy_ref.restart_game(&ser, uid).await;
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    let _ = proxy_ref.send_event(UserEvent::Log(
+                        "[SUCCESS] Flotte complète relancée.".into(),
+                    ));
+                    return;
+                }
+                let teams = window::team::load_teams();
+                if let Some(team) = teams.into_iter().find(|t| t.id == team_id) {
+                    let fallback_serial = resolve_serial_async(&adb_ref, &serial_inner, None).await;
                     for m in &team.members {
                         let target_ser = if m.device_serial.is_empty() {
                             &fallback_serial
@@ -785,8 +991,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         "[SUCCESS] Équipe '{}' relancée.",
                         team.name
                     )));
-                });
-            }
+                }
+            });
             true
         }
         _ => false,

@@ -752,75 +752,106 @@ pub fn clone_apk(
     Ok(())
 }
 
-/// Locates APKEditor.jar across trusted tools, exe directories, and AppData directories.
-pub fn find_apk_editor(tools_dir: &Path) -> Result<PathBuf> {
+fn find_tool_relative(tools_dir: &Path, relative_path: &Path) -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if tools_dir.join("APKEditor.jar").exists() {
-        candidates.push(tools_dir.join("APKEditor.jar"));
-    }
+    candidates.push(tools_dir.join(relative_path));
     if let Ok(exe_path) = std::env::current_exe() && let Some(exe_dir) = exe_path.parent() {
-        candidates.push(exe_dir.join("tools").join("APKEditor.jar"));
+        candidates.push(exe_dir.join("tools").join(relative_path));
         if let Some(p) = exe_dir.parent().and_then(|p| p.parent()) {
-            candidates.push(p.join("tools").join("APKEditor.jar"));
+            candidates.push(p.join("tools").join(relative_path));
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("tools").join("APKEditor.jar"));
+        candidates.push(cwd.join("tools").join(relative_path));
     }
     if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(&local_appdata).join("DTSync").join("tools").join("APKEditor.jar"));
+        candidates.push(
+            PathBuf::from(&local_appdata)
+                .join("DTSync")
+                .join("tools")
+                .join(relative_path),
+        );
     }
 
-    if let Some(found) = candidates.into_iter().find(|p| p.exists()) {
-        Ok(found)
-    } else {
-        anyhow::bail!("APKEditor.jar introuvable dans {:?} ni dans le dossier tools/", tools_dir)
-    }
+    candidates.into_iter().find(|p| p.exists())
+}
+
+/// Locates APKEditor.jar across trusted tools, exe directories, and AppData directories.
+pub fn find_apk_editor(tools_dir: &Path) -> Result<PathBuf> {
+    find_tool_relative(tools_dir, Path::new("APKEditor.jar")).ok_or_else(|| {
+        anyhow::anyhow!("APKEditor.jar introuvable dans {:?} ni dans le dossier tools/", tools_dir)
+    })
 }
 
 /// Locates uber-apk-signer.jar across trusted tools, exe directories, and AppData directories.
 pub fn find_uber_apk_signer(tools_dir: &Path) -> Result<PathBuf> {
-    let mut candidates = Vec::new();
-    if tools_dir.join("uber-apk-signer.jar").exists() {
-        candidates.push(tools_dir.join("uber-apk-signer.jar"));
-    }
-    if let Ok(exe_path) = std::env::current_exe() && let Some(exe_dir) = exe_path.parent() {
-        candidates.push(exe_dir.join("tools").join("uber-apk-signer.jar"));
-        if let Some(p) = exe_dir.parent().and_then(|p| p.parent()) {
-            candidates.push(p.join("tools").join("uber-apk-signer.jar"));
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("tools").join("uber-apk-signer.jar"));
-    }
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(&local_appdata).join("DTSync").join("tools").join("uber-apk-signer.jar"));
-    }
+    find_tool_relative(tools_dir, Path::new("uber-apk-signer.jar")).ok_or_else(|| {
+        anyhow::anyhow!("uber-apk-signer.jar introuvable dans {:?} ni dans le dossier tools/", tools_dir)
+    })
+}
 
-    if let Some(found) = candidates.into_iter().find(|p| p.exists()) {
-        Ok(found)
+/// Resolves bundled portable Java inside `tools/jre` when available, otherwise falls back to system `java`.
+pub fn find_java_executable(tools_dir: &Path) -> PathBuf {
+    let rel = if cfg!(windows) {
+        Path::new("jre").join("bin").join("java.exe")
     } else {
-        anyhow::bail!("uber-apk-signer.jar introuvable dans {:?} ni dans le dossier tools/", tools_dir)
+        Path::new("jre").join("bin").join("java")
+    };
+    let direct = tools_dir.join(&rel);
+    if direct.exists() {
+        return direct;
     }
+    find_tool_relative(tools_dir, &rel).unwrap_or_else(|| PathBuf::from("java"))
 }
 
 static CLONE_PREP_LOCK: tokio::sync::OnceCell<tokio::sync::Mutex<()>> =
     tokio::sync::OnceCell::const_new();
 
-/// Verifies that Java 17+ is installed and callable before extracting/patching an APK.
-pub async fn check_java_runtime() -> Result<()> {
-    let mut cmd = tokio::process::Command::new("java");
+/// Extracts the Java major version (e.g. "1.8.0_402" -> 8, "17.0.10" -> 17, "21" -> 21).
+pub fn parse_java_major_version(output: &str) -> Option<u32> {
+    let start_quote = output.find('"')?;
+    let rest = &output[start_quote + 1..];
+    let end_quote = rest.find('"').unwrap_or(rest.len());
+    let ver_str = rest[..end_quote].trim();
+    let mut parts = ver_str.split(['.', '_', '-', '+']);
+    let first = parts.next()?.parse::<u32>().ok()?;
+    if first == 1 {
+        parts.next().and_then(|s| s.parse::<u32>().ok())
+    } else {
+        Some(first)
+    }
+}
+
+/// Verifies that Java 17+ (bundled `tools/jre` or system PATH) is callable before extracting/patching an APK.
+pub async fn check_java_runtime(tools_dir: &Path) -> Result<()> {
+    let java_bin = find_java_executable(tools_dir);
+    let mut cmd = tokio::process::Command::new(&java_bin);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
-    cmd.kill_on_drop(true).arg("-version");
+    cmd.kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .arg("-version");
     let out = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output())
         .await
-        .map_err(|_| anyhow::anyhow!("Délai dépassé lors de la vérification de Java 17+."))?
+        .map_err(|_| anyhow::anyhow!("Délai dépassé lors de la vérification du moteur Java 17+."))?
         .map_err(|_| {
-            anyhow::anyhow!("Java 17+ est requis sur ce PC pour créer un compte additionnel. Installez Eclipse Temurin (Adoptium Java 17+) puis réessayez.")
+            anyhow::anyhow!("Moteur Java 17+ introuvable (ni dans tools/jre, ni sur ce PC). Gardez le dossier tools/ complet ou installez Java 17+.")
         })?;
     if !out.status.success() {
-        anyhow::bail!("Java semble mal configuré (code {:?}). Vérifiez votre installation Java 17+.", out.status.code());
+        anyhow::bail!("Java semble mal configuré (code {:?}). Vérifiez le dossier tools/jre ou votre installation Java 17+.", out.status.code());
+    }
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if let Some(major) = parse_java_major_version(&combined)
+        && major < 17
+    {
+        anyhow::bail!(
+            "Java 17+ est requis pour cloner l'APK (Java {} détecté). Gardez le dossier tools/jre complet ou installez Java 17+.",
+            major
+        );
     }
     Ok(())
 }
@@ -837,11 +868,13 @@ pub async fn sign_apk(
     tokio::fs::create_dir_all(output_dir).await?;
 
     let signer_jar = find_uber_apk_signer(tools_dir)?;
+    let java_bin = find_java_executable(tools_dir);
 
-    let mut cmd = tokio::process::Command::new("java");
+    let mut cmd = tokio::process::Command::new(&java_bin);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     cmd.kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
         .arg("-jar")
         .arg(&signer_jar)
         .arg("-a")
@@ -906,7 +939,7 @@ pub async fn create_and_install_cloned_account(
         }
     };
 
-    let slot_num = if slot < 2 { 2 } else { slot };
+    let slot_num = slot.clamp(2, 10);
     let clone_idx = slot_num - 1;
     // 21-byte package name matching exact length of com.ankama.dofustouch
     let target_pkg = format!("com.ankama.dofustouc{}", clone_idx);
@@ -914,7 +947,7 @@ pub async fn create_and_install_cloned_account(
 
     send_log(format!("[CLONAGE] ⚡ Démarrage du clonage natif DTSync pour le Compte {} (package: {})...", slot_num, target_pkg)).await;
 
-    check_java_runtime().await?;
+    check_java_runtime(tools_dir).await?;
     let _ = find_uber_apk_signer(tools_dir)?;
 
     tokio::fs::create_dir_all(cache_dir).await?;
@@ -1013,10 +1046,12 @@ pub async fn create_and_install_cloned_account(
 
             send_log("[CLONAGE] ⚙️ Fusion intelligente des splits en APK autonome...".into()).await;
             let apk_editor_jar = find_apk_editor(tools_dir)?;
-            let mut cmd = tokio::process::Command::new("java");
+            let java_bin = find_java_executable(tools_dir);
+            let mut cmd = tokio::process::Command::new(&java_bin);
             #[cfg(windows)]
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
             cmd.kill_on_drop(true)
+                .stdin(std::process::Stdio::null())
                 .arg("-jar")
                 .arg(&apk_editor_jar)
                 .arg("m")

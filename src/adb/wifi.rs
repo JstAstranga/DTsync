@@ -53,8 +53,10 @@ pub async fn is_host_alive(ip: &str) -> bool {
     let mut cmd = tokio::process::Command::new("ping");
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.kill_on_drop(true);
     cmd.arg("-n").arg("1").arg("-w").arg("250").arg(ip);
-    if let Ok(output) = cmd.output().await
+    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_millis(1200), cmd.output()).await
         && output.status.success() {
             let out = String::from_utf8_lossy(&output.stdout);
             return out.contains("TTL=") || out.contains("ttl=");
@@ -721,6 +723,8 @@ impl AdbClient {
         let mut disc_cmd = tokio::process::Command::new(&self.adb_path);
         #[cfg(windows)]
         disc_cmd.creation_flags(CREATE_NO_WINDOW);
+        disc_cmd.stdin(std::process::Stdio::null());
+        disc_cmd.kill_on_drop(true);
         disc_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
         disc_cmd.arg("disconnect");
         if let Some(ep) = endpoint {
@@ -729,7 +733,10 @@ impl AdbClient {
                 disc_cmd.arg(trimmed);
             }
         }
-        let output = disc_cmd.output().await.context("Échec de la commande 'adb disconnect'")?;
+        let output = tokio::time::timeout(Duration::from_secs(4), disc_cmd.output())
+            .await
+            .map_err(|_| anyhow::anyhow!("Délai dépassé lors de 'adb disconnect'"))?
+            .context("Échec de la commande 'adb disconnect'")?;
         let stdout_str = String::from_utf8_lossy(&output.stdout);
         let stderr_str = String::from_utf8_lossy(&output.stderr);
         let combined = format!("{} {}", stdout_str.trim(), stderr_str.trim()).trim().to_string();
@@ -741,9 +748,11 @@ impl AdbClient {
                     let mut bare_cmd = tokio::process::Command::new(&self.adb_path);
                     #[cfg(windows)]
                     bare_cmd.creation_flags(CREATE_NO_WINDOW);
+                    bare_cmd.stdin(std::process::Stdio::null());
+                    bare_cmd.kill_on_drop(true);
                     bare_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
                     bare_cmd.arg("disconnect").arg(trimmed_ip);
-                    let _ = bare_cmd.output().await;
+                    let _ = tokio::time::timeout(Duration::from_secs(3), bare_cmd.output()).await;
                 }
             }
 
@@ -802,8 +811,10 @@ impl AdbClient {
         let mut arp_cmd = tokio::process::Command::new("arp");
         #[cfg(windows)]
         arp_cmd.creation_flags(CREATE_NO_WINDOW);
+        arp_cmd.stdin(std::process::Stdio::null());
+        arp_cmd.kill_on_drop(true);
         arp_cmd.arg("-a");
-        if let Ok(output) = arp_cmd.output().await {
+        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(3), arp_cmd.output()).await {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for (ip, mac) in parse_arp_table(&stdout) {
                 let vendor = identify_vendor_from_mac(&mac);
@@ -815,8 +826,10 @@ impl AdbClient {
         let mut mdns_cmd = tokio::process::Command::new(&self.adb_path);
         #[cfg(windows)]
         mdns_cmd.creation_flags(CREATE_NO_WINDOW);
+        mdns_cmd.stdin(std::process::Stdio::null());
+        mdns_cmd.kill_on_drop(true);
         mdns_cmd.arg("mdns").arg("services");
-        let mdns_list = if let Ok(out) = mdns_cmd.output().await {
+        let mdns_list = if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(3), mdns_cmd.output()).await {
             let stdout = String::from_utf8_lossy(&out.stdout);
             parse_mdns_services(&stdout)
         } else {

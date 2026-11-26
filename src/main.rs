@@ -94,6 +94,7 @@ fn main() -> anyhow::Result<()> {
 
     use tao::platform::windows::WindowExtWindows;
     let hwnd = window.hwnd();
+    window::focus::set_main_window_hwnd(hwnd as isize);
     trace(&format!("6. Fenêtre créée (masquée pendant l'init WebView) HWND: {:?}", hwnd));
 
     // Shared state
@@ -102,6 +103,7 @@ fn main() -> anyhow::Result<()> {
     let qr_pairing_seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let paused_devices = Arc::new(Mutex::new(std::collections::HashSet::new()));
     let accounts_cache_epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_mute_toggle_at: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
     let capture_mgr = CaptureManager::default();
     let proxy_clone = proxy.clone();
 
@@ -157,7 +159,7 @@ fn main() -> anyhow::Result<()> {
     {
         window::set_cycle_hotkey_vk(vk as u32);
     }
-    for slot_num in 1..=4u32 {
+    for slot_num in 1..=8u32 {
         let k1 = format!("dtsync_slot_hotkey_{}", slot_num);
         let k2 = format!("dtsync_slot_{}_hotkey", slot_num);
         let k3 = format!("krosmosync_slot_{}_hotkey", slot_num);
@@ -183,6 +185,7 @@ fn main() -> anyhow::Result<()> {
         qr_pairing_seq: qr_pairing_seq.clone(),
         paused_devices: paused_devices.clone(),
         accounts_cache_epoch: accounts_cache_epoch.clone(),
+        last_mute_toggle_at: last_mute_toggle_at.clone(),
     };
 
     // 5. Build WebView with zero white flash background and pre-injected settings
@@ -338,6 +341,7 @@ fn main() -> anyhow::Result<()> {
     let poll_serial = active_serial.clone();
     let poll_paused = paused_devices.clone();
     let poll_cache_epoch = accounts_cache_epoch.clone();
+    let poll_mute_ts = last_mute_toggle_at.clone();
 
     rt_handle.spawn(async move {
         // Initial mouse scan and vitals placeholder
@@ -369,6 +373,7 @@ fn main() -> anyhow::Result<()> {
         let mut last_usb_status_json = String::new();
         let mut last_mirror_state: Option<bool> = None;
         let mut last_screen_state: Option<bool> = None;
+        let mut last_mute_state: Option<bool> = None;
 
         // Continuous hardware detection and vitals loop
         loop {
@@ -697,6 +702,20 @@ fn main() -> anyhow::Result<()> {
                     last_screen_state = Some(is_screen_off);
                     let _ = poll_proxy.send_event(UserEvent::TabletScreenState(is_screen_off));
                 }
+                if last_mute_state.is_none() || poll_tick % 3 == 1 {
+                    let recent_manual_toggle = poll_mute_ts
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                    if !recent_manual_toggle
+                        && let Some(real_muted) = poll_adb.is_media_muted(&first.serial).await
+                        && last_mute_state != Some(real_muted)
+                    {
+                        last_mute_state = Some(real_muted);
+                        let _ = poll_proxy.send_event(UserEvent::MuteState(real_muted));
+                    }
+                }
 
                 if let Ok(json) = serde_json::to_string(&multi_device_items)
                     && json != last_multi_json
@@ -778,6 +797,7 @@ fn main() -> anyhow::Result<()> {
                 if was_connected {
                     cached_dev_infos.clear();
                     cached_accounts.clear();
+                    last_mute_state = None;
                     let _ = poll_proxy.send_event(UserEvent::Log(
                         "[WARN] Appareil déconnecté. En attente de reconnexion USB / Wi-Fi...".into()
                     ));
@@ -850,6 +870,9 @@ fn main() -> anyhow::Result<()> {
 
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                // Unhook global WH_MOUSE_LL / WH_KEYBOARD_LL first so mouse never lags on exit
+                window::stop_global_input_hook();
+                window.set_visible(false);
                 use std::io::Write;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&loop_log_path) {
                     let _ = writeln!(f, "[LOG] CloseRequested received! Exiting loop.");
@@ -859,10 +882,10 @@ fn main() -> anyhow::Result<()> {
                 let adb_exit = adb_loop.clone();
                 let scrcpy_exit = scrcpy_loop.clone();
                 let _ = rt_handle.block_on(tokio::time::timeout(
-                    std::time::Duration::from_millis(1800),
+                    std::time::Duration::from_millis(800),
                     async move {
                         // Inside Tokio context so stop_all spawns non-blocking async ADB force-stops
-                        scrcpy_exit.stop_all();
+                        scrcpy_exit.stop_all_on_exit();
                         let mut serials: Vec<String> = adb_exit
                             .list_devices_async()
                             .await
@@ -873,15 +896,22 @@ fn main() -> anyhow::Result<()> {
                         if !s.is_empty() && !serials.iter().any(|x| x == &s) {
                             serials.push(s);
                         }
+                        let mut join_set = tokio::task::JoinSet::new();
                         for ser in serials {
-                            let _ = adb_exit.ensure_all_dofus_packages_enabled(&ser).await;
-                            let _ = scrcpy_exit.power_off_tablet(&ser);
+                            let adb_c = adb_exit.clone();
+                            let scrcpy_c = scrcpy_exit.clone();
+                            join_set.spawn(async move {
+                                let _ = adb_c.ensure_all_dofus_packages_enabled(&ser).await;
+                                let _ = scrcpy_c.power_off_tablet(&ser);
+                            });
                         }
+                        while join_set.join_next().await.is_some() {}
                     },
                 ));
                 *control_flow = ControlFlow::Exit;
             }
             Event::LoopDestroyed => {
+                window::stop_global_input_hook();
                 use std::io::Write;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&loop_log_path) {
                     let _ = writeln!(f, "[LOG] LoopDestroyed event received!");
@@ -911,6 +941,23 @@ fn main() -> anyhow::Result<()> {
                         let _ = webview.evaluate_script("window.updateTabletScreenState(true);");
                     }
                 }
+                UserEvent::DeviceAccountState(serial, user_id, is_running) => {
+                    let escaped_ser = serde_json::to_string(&serial).unwrap_or_else(|_| "\"\"".to_string());
+                    let js = format!(
+                        "window.updateAccountState({}, {}, {});",
+                        user_id, is_running, escaped_ser
+                    );
+                    let _ = webview.evaluate_script(&js);
+                    if !is_running
+                        && !scrcpy_loop.has_active_instance_on(&serial)
+                        && !scrcpy_loop.is_device_mirror_active(&serial)
+                    {
+                        let _ = scrcpy_loop.power_off_tablet(&serial);
+                        if !scrcpy_loop.has_any_active_instance() && !scrcpy_loop.is_mirror_active() {
+                            let _ = webview.evaluate_script("window.updateTabletScreenState(true);");
+                        }
+                    }
+                }
                 UserEvent::LiveFps(fps) => {
                     let escaped = serde_json::to_string(&fps).unwrap_or_default();
                     let js = format!("window.updateLiveFps({});", escaped);
@@ -918,6 +965,10 @@ fn main() -> anyhow::Result<()> {
                 }
                 UserEvent::TabletScreenState(is_off) => {
                     let js = format!("window.updateTabletScreenState({});", is_off);
+                    let _ = webview.evaluate_script(&js);
+                }
+                UserEvent::MuteState(is_muted) => {
+                    let js = format!("if (window.updateMuteState) window.updateMuteState({});", is_muted);
                     let _ = webview.evaluate_script(&js);
                 }
                 UserEvent::DeviceInfo(info) => {

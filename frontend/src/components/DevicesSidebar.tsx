@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
 import {
@@ -16,7 +16,12 @@ import {
   IconWifi,
   IconZap,
 } from './Icons';
-import { DOFUS_CLASSES, type DetectedAccountStatus, type MultiDeviceItem } from '../types/dtsync';
+import {
+  DOFUS_CLASSES,
+  resolveAccountClass,
+  type DetectedAccountStatus,
+  type MultiDeviceItem,
+} from '../types/dtsync';
 
 function getProfileClass(slot: number, kindDesc: string): string {
   const lower = kindDesc.toLowerCase();
@@ -113,6 +118,27 @@ export const DevicesSidebar: React.FC = () => {
   const [editingAccountText, setEditingAccountText] = useState<string>('');
   const [draggedUid, setDraggedUid] = useState<number | null>(null);
   const [draggedDeviceSerial, setDraggedDeviceSerial] = useState<string | null>(null);
+  const [openClassPickerKey, setOpenClassPickerKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openClassPickerKey) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-class-picker]')) return;
+      setOpenClassPickerKey(null);
+    };
+    const onDocKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenClassPickerKey(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onDocKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onDocKey);
+    };
+  }, [openClassPickerKey]);
 
   const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
     if (multiDevices.length > 0) return multiDevices;
@@ -273,20 +299,6 @@ export const DevicesSidebar: React.FC = () => {
     const [moved] = current.splice(idx, 1);
     current.splice(nextIdx, 0, moved);
     reorderAccounts(current);
-  };
-
-  const cycleAccountClass = (uid: number) => {
-    const cur = accountClasses[String(uid)] || '';
-    if (!cur) {
-      setAccountClass(uid, DOFUS_CLASSES[0].id);
-      return;
-    }
-    const idx = DOFUS_CLASSES.findIndex((c) => c.id === cur);
-    if (idx === -1 || idx + 1 >= DOFUS_CLASSES.length) {
-      setAccountClass(uid, '');
-    } else {
-      setAccountClass(uid, DOFUS_CLASSES[idx + 1].id);
-    }
   };
 
   return (
@@ -683,11 +695,13 @@ export const DevicesSidebar: React.FC = () => {
                       const isRunning = Boolean(
                         acc.is_running ||
                           runningAccounts[scopedKey] ||
-                          runningAccounts[String(uid)],
+                          (multiDevices.length <= 1 &&
+                            runningAccounts[scopedKey] === undefined &&
+                            runningAccounts[String(uid)]),
                       );
                       const cleanDefault = getCleanAccountName(acc);
                       const aliasName = accountAliases[String(uid)] || cleanDefault;
-                      const classMeta = DOFUS_CLASSES.find((c) => c.id === accountClasses[String(uid)]);
+                      const classMeta = resolveAccountClass(accountClasses, dev.serial, uid);
                       const siblingReadyUids = sortedAccounts
                         .filter((a) => a.state === 'Ready' || a.action_type === 'launch')
                         .map((a) => a.user_id ?? (a.slot - 1) * 10);
@@ -736,24 +750,87 @@ export const DevicesSidebar: React.FC = () => {
                               </span>
 
                               {isReady && (
-                                <button
-                                  type="button"
-                                  onClick={() => cycleAccountClass(uid)}
-                                  className="w-3.5 h-3.5 rounded-full border border-white/25 shrink-0 cursor-pointer transition-transform hover:scale-110"
-                                  style={{
-                                    backgroundColor: classMeta ? classMeta.color : 'var(--border-strong)',
-                                  }}
-                                  title={
-                                    classMeta
-                                      ? `Classe : ${classMeta.name} (cliquer pour changer)`
-                                      : 'Associer une couleur de classe (cliquer)'
-                                  }
-                                  aria-label={
-                                    classMeta
-                                      ? `Classe ${classMeta.name}, changer`
-                                      : 'Choisir une couleur de classe'
-                                  }
-                                />
+                                <div className="relative shrink-0" data-class-picker>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOpenClassPickerKey((prev) =>
+                                        prev === scopedKey ? null : scopedKey,
+                                      )
+                                    }
+                                    className="px-1.5 h-5 rounded border border-white/15 bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] flex items-center gap-1 cursor-pointer transition-colors"
+                                    title={
+                                      classMeta
+                                        ? `Classe : ${classMeta.name} (cliquer pour choisir)`
+                                        : 'Choisir la classe DOFUS Touch'
+                                    }
+                                    aria-label={
+                                      classMeta
+                                        ? `Classe ${classMeta.name}, ouvrir le sélecteur`
+                                        : 'Choisir une classe'
+                                    }
+                                    aria-expanded={openClassPickerKey === scopedKey}
+                                  >
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor: classMeta
+                                          ? classMeta.color
+                                          : 'var(--border-strong)',
+                                      }}
+                                    />
+                                    {classMeta && (
+                                      <span className="text-[10px] font-semibold text-[var(--text-secondary)]">
+                                        {classMeta.name}
+                                      </span>
+                                    )}
+                                  </button>
+
+                                  {openClassPickerKey === scopedKey && (
+                                    <div
+                                      role="listbox"
+                                      aria-label="Sélectionner une classe"
+                                      className="absolute left-0 top-6 z-[200] w-[224px] rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] shadow-xl p-1.5 grid grid-cols-3 gap-1"
+                                    >
+                                      {DOFUS_CLASSES.map((cls) => {
+                                        const selected = classMeta?.id === cls.id;
+                                        return (
+                                          <button
+                                            key={cls.id}
+                                            type="button"
+                                            onClick={() => {
+                                              setAccountClass(uid, cls.id, dev.serial);
+                                              setOpenClassPickerKey(null);
+                                            }}
+                                            className={`px-1.5 py-1 rounded text-[10.5px] font-medium flex items-center gap-1 truncate cursor-pointer border ${
+                                              selected
+                                                ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                                                : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                                            }`}
+                                          >
+                                            <span
+                                              className="w-2 h-2 rounded-full shrink-0"
+                                              style={{ backgroundColor: cls.color }}
+                                            />
+                                            <span className="truncate">{cls.name}</span>
+                                          </button>
+                                        );
+                                      })}
+                                      {classMeta && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setAccountClass(uid, '', dev.serial);
+                                            setOpenClassPickerKey(null);
+                                          }}
+                                          className="col-span-3 mt-0.5 py-1 rounded text-[10.5px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-300 cursor-pointer"
+                                        >
+                                          Effacer la classe
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                               )}
 
                               <div className="acc-title-wrapper min-w-0 flex items-center gap-1 flex-1">
@@ -841,8 +918,8 @@ export const DevicesSidebar: React.FC = () => {
                                   data-action="launch_account"
                                   onClick={() =>
                                     isRunning
-                                      ? focusAccount(uid, acc.slot, dev.serial)
-                                      : launchAccount(uid, aliasName, acc.slot, dev.serial)
+                                      ? focusAccount(uid, globalSlotNum, dev.serial)
+                                      : launchAccount(uid, aliasName, globalSlotNum, dev.serial)
                                   }
                                   className={`btn-card-launch launch-account flex-1 py-1.5 px-2.5 rounded text-[12px] font-medium border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                                     isRunning
@@ -862,7 +939,7 @@ export const DevicesSidebar: React.FC = () => {
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => takeScreenshot(acc.slot, false)}
+                                      onClick={() => takeScreenshot(globalSlotNum, false, dev.serial)}
                                       className="px-2 py-1.5 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
                                       title={`Capture d'écran de ${aliasName}`}
                                     >
@@ -871,7 +948,7 @@ export const DevicesSidebar: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        restartAccount(uid, aliasName, acc.slot, dev.serial)
+                                        restartAccount(uid, aliasName, globalSlotNum, dev.serial)
                                       }
                                       className="btn-restart px-2 py-1.5 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
                                       title="Relancer cette session"

@@ -239,6 +239,51 @@ export const DOFUS_CLASSES: DofusClassMeta[] = [
   { id: 'steam', name: 'Steamer', color: '#06B6D4' },
 ];
 
+export function resolveAccountClass(
+  accountClasses: Record<string, string>,
+  serial: string,
+  uid: number,
+): DofusClassMeta | undefined {
+  const classId = (serial && accountClasses[`${serial}:${uid}`]) || accountClasses[String(uid)];
+  if (!classId) return undefined;
+  return DOFUS_CLASSES.find((c) => c.id === classId);
+}
+
+export interface AlmanaxBonusHighlight {
+  badge: string;
+  tone: 'xp' | 'craft' | 'drop' | 'eco';
+}
+
+export function classifyAlmanaxBonus(title: string, desc: string): AlmanaxBonusHighlight | null {
+  const txt = `${title} ${desc}`.toLowerCase();
+  if (txt.includes('expérience') || txt.includes('experience') || txt.includes('xp')) {
+    return { badge: 'XP+', tone: 'xp' };
+  }
+  if (
+    txt.includes('économie') ||
+    txt.includes('economie') ||
+    txt.includes('ingrédient') ||
+    txt.includes('ingredient') ||
+    txt.includes('kamas')
+  ) {
+    return { badge: 'Éco+', tone: 'eco' };
+  }
+  if (
+    txt.includes('métier') ||
+    txt.includes('metier') ||
+    txt.includes('craft') ||
+    txt.includes('récolte') ||
+    txt.includes('recolte') ||
+    txt.includes('forgemagie')
+  ) {
+    return { badge: 'Craft+', tone: 'craft' };
+  }
+  if (txt.includes('butin') || txt.includes('drop') || txt.includes('prospection')) {
+    return { badge: 'Drop+', tone: 'drop' };
+  }
+  return null;
+}
+
 export interface CaptureStatusPayload {
   capture_dir: string;
   is_recording: boolean;

@@ -183,7 +183,7 @@ export const FooterJournal: React.FC = () => {
               className="h-6 px-2 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center gap-1 cursor-pointer"
             >
               <IconCopy size={11} />
-              <span>Copier</span>
+              <span>{t('log_copy_btn', 'Copier')}</span>
             </button>
 
             <button
@@ -202,7 +202,7 @@ export const FooterJournal: React.FC = () => {
               className="h-6 px-2 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-300 flex items-center gap-1 cursor-pointer"
             >
               <IconTrash size={11} />
-              <span>Vider</span>
+              <span>{t('log_clear_btn', 'Vider')}</span>
             </button>
           </div>
         </div>
@@ -210,7 +210,7 @@ export const FooterJournal: React.FC = () => {
         <div className="flex-1 overflow-y-auto px-3.5 py-2 font-mono text-[12px] flex flex-col gap-1">
           {visibleLogs.length === 0 ? (
             <div className="text-[var(--text-muted)] py-4 text-center font-sans">
-              Aucun événement enregistré.
+              {t('log_empty_msg', 'Aucun événement enregistré.')}
             </div>
           ) : (
             visibleLogs.map((entry) => (
@@ -247,7 +247,7 @@ export const FooterJournal: React.FC = () => {
           <span className="text-[var(--text-secondary)] truncate font-mono text-[11px]">
             {lastLog
               ? `[${lastLog.time}] ${technicalMode ? lastLog.text : formatLogForBeginner(lastLog.text)}`
-              : 'Prêt : en attente d’événements'}
+              : t('log_ready_msg', 'Prêt : en attente d’événements')}
           </span>
         </button>
 

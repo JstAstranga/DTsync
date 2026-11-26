@@ -3759,6 +3759,138 @@ fn test_capture_manager_defaults_and_safe_open_nonexistent() {
     open_file_in_viewer(std::path::Path::new("Z:\\__dtsync_nonexistent_test_file__.png"));
 }
 
+#[test]
+fn test_f1_to_f8_slot_hotkeys_and_class_labels() {
+    use dtsync::window::focus::class_display_label;
+    use dtsync::window::hooks::{get_slot_hotkey_vk, set_slot_hotkey_vk};
+
+    for slot in 1..=8u32 {
+        assert_eq!(get_slot_hotkey_vk(slot), 0x6F + slot);
+    }
+    set_slot_hotkey_vk(5, 0x78);
+    assert_eq!(get_slot_hotkey_vk(5), 0x78);
+    set_slot_hotkey_vk(5, 0x74);
+    assert_eq!(get_slot_hotkey_vk(9), 0);
+
+    assert_eq!(class_display_label("iop"), "Iop");
+    assert_eq!(class_display_label("cra"), "Crâ");
+    assert_eq!(class_display_label("steam"), "Steamer");
+    assert_eq!(class_display_label("unknown"), "");
+}
+
+#[test]
+fn test_parse_java_major_version_accepts_17_plus_and_rejects_old() {
+    use dtsync::cloner::parse_java_major_version;
+
+    assert_eq!(parse_java_major_version("java version \"1.8.0_402\""), Some(8));
+    assert_eq!(parse_java_major_version("openjdk version \"11.0.22\" 2024-01-16"), Some(11));
+    assert_eq!(parse_java_major_version("openjdk version \"17.0.10\" 2024-01-16"), Some(17));
+    assert_eq!(parse_java_major_version("openjdk version \"21.0.3\" 2024-04-16"), Some(21));
+    assert!(parse_java_major_version("java invalid").is_none());
+}
+
+#[test]
+fn test_xiaomi_second_space_users_excluded_even_without_full_flag() {
+    use dtsync::adb::users::classify_detected_accounts_with_clones;
+
+    let pm_out = "\
+        Users:\n\
+        \tUserInfo{0:Propriétaire:4c13} running\n\
+        \tUserInfo{11:Second space:10}\n\
+        \tUserInfo{12:Second space clone:10}\n\
+        \tUserInfo{999:DualApp:1010} running\n";
+    let detected = classify_detected_accounts_with_clones(
+        pm_out,
+        &[0],
+        &["com.ankama.dofustouch".to_string()],
+        "Xiaomi",
+    );
+    for acc in &detected {
+        assert_ne!(acc.user_id, Some(11), "Second Space 11 must never be offered");
+        assert_ne!(acc.user_id, Some(12), "Second Space 12 must never be offered");
+    }
+    assert!(detected.iter().any(|a| a.user_id == Some(999)));
+}
+
+#[test]
+fn test_device_user_placement_key_isolates_tablets() {
+    use dtsync::window::placement::device_user_placement_key;
+
+    let k_a = device_user_placement_key("R52T111111", 0);
+    let k_b = device_user_placement_key("192.168.1.55:5555", 0);
+    assert_ne!(k_a, k_b);
+    assert!(k_a.starts_with("dev_"));
+    assert_eq!(device_user_placement_key("", 13), "user_13");
+}
+
+#[test]
+fn test_find_java_executable_prefers_bundled_tools_jre() {
+    use dtsync::cloner::find_java_executable;
+
+    let tmp_dir = std::env::temp_dir().join(format!("dtsync_jre_test_{}", std::process::id()));
+    let bin_dir = tmp_dir.join("jre").join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("create temp jre bin");
+    let exe_name = if cfg!(windows) { "java.exe" } else { "java" };
+    let bundled_java = bin_dir.join(exe_name);
+    std::fs::write(&bundled_java, b"stub").expect("write stub java");
+
+    let resolved = find_java_executable(&tmp_dir);
+    assert_eq!(resolved, bundled_java);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let fallback = find_java_executable(&tmp_dir);
+    if !fallback.exists() {
+        assert_eq!(fallback, std::path::PathBuf::from("java"));
+    }
+}
+
+#[test]
+fn test_stop_global_input_hook_and_main_hwnd_fast_path() {
+    use dtsync::window::focus::{is_dtsync_window, set_main_window_hwnd};
+    use dtsync::window::hooks::stop_global_input_hook;
+
+    stop_global_input_hook();
+    set_main_window_hwnd(0x1234isize);
+    assert!(is_dtsync_window(0x1234usize as _));
+    set_main_window_hwnd(0);
+    assert!(!is_dtsync_window(std::ptr::null_mut()));
+}
+
+#[test]
+fn test_parse_music_audio_state_and_media_session_volume() {
+    use dtsync::adb::commands::{
+        is_music_muted_state, parse_media_session_volume, parse_music_audio_state,
+    };
+
+    let dump_unmuted = "\
+        - STREAM_RING:\n\
+           Muted: true\n\
+           streamVolume:0\n\
+        - STREAM_MUSIC:\n\
+           Muted: false\n\
+           Muted Internally: false\n\
+           streamVolume:5\n\
+        - STREAM_ALARM:\n\
+           Muted: false\n\
+           streamVolume:11\n";
+    assert_eq!(parse_music_audio_state(dump_unmuted), Some((false, Some(5))));
+    assert!(!is_music_muted_state(false, Some(5)));
+
+    let dump_hw_muted = "\
+        - STREAM_MUSIC:\n\
+           Muted: true\n\
+           streamVolume:5\n";
+    assert_eq!(parse_music_audio_state(dump_hw_muted), Some((true, Some(5))));
+    assert!(is_music_muted_state(true, Some(5)));
+    assert!(is_music_muted_state(false, Some(0)));
+
+    assert_eq!(
+        parse_media_session_volume("[V] volume is 5 in range [0..15]"),
+        Some(5)
+    );
+    assert_eq!(parse_media_session_volume("invalid output"), None);
+}
+
 
 
 

@@ -37,12 +37,12 @@
 ## Fonctionnalités principales
 
 * **100 % matériel Android réel (Zéro Émulateur)** : DOFUS Touch tourne nativement sur le processeur de votre appareil Android. Votre PC affiche simplement des fenêtres à faible latence via **Google ADB** et **scrcpy**.
-* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, ni contrôle simultané de plusieurs comptes. Les raccourcis (`F1`-`F4`, `²`, boutons latéraux souris) changent uniquement la fenêtre active au premier plan.
+* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, ni contrôle simultané de plusieurs comptes. Les raccourcis (`F1`-`F8`, `²`, boutons latéraux souris) changent uniquement la fenêtre active au premier plan.
 * **Multi-Appareils & Clonage natif en 1 clic (jusqu'à 4 comptes par appareil)** : sans avoir besoin d'installer Island ou Shelter, cliquez simplement sur **`Préparer (1 clic)`** dans DTSync pour isoler jusqu'à 3 comptes additionnels depuis l'application officielle déjà présente sur votre appareil (extraction locale, isolation du package, signature locale et installation ADB automatique). Les profils déjà existants (*Profil Pro*, *Island*, *Shelter*, *Double Application*) restent également détectés automatiquement.
 * **Assistant USB & Wi-Fi complet** : test live du débogage USB (`Guide USB`), plus connexion Wi-Fi par **QR Code (Android 11+)**, **Câble USB en 1 clic**, **Code à 6 chiffres** ou **Scanner réseau LAN**.
-* **Qualité & Performance temps réel** : encodage **H.264 / H.265** jusqu'à **120 FPS**, compteurs temps réel (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, `FPS` live via `scrcpy --print-fps`, `NET`, `LAT`), agencement **Grille** ou **Focus (72 % + vignettes)** et mémorisation de position.
-* **Protection matérielle & médias** : extinction de l'écran tactile pendant le jeu PC (`Alt+O`), **Bypass USB 80 %**, clavier physique direct **UHID**, **Capture PNG** et **Enregistrement vidéo `.mkv`** intégrés.
-* **Outils compagnons intégrés** : calendrier **Almanax** (`Jour J` + 7 jours d'avance avec bascule `1 Perso` / `Team x4`), **Tâches quotidiennes d'équipe**, journal filtrable et **11 thèmes** visuels.
+* **Qualité & Performance temps réel** : encodage **H.264 / H.265** jusqu'à **120 FPS**, compteurs temps réel (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, `FPS` live via `scrcpy --print-fps`, `NET`, `LAT`), agencement **Grille** (manuel ou **Grille auto au lancement**) ou **Focus (72 % + vignettes)**, mémorisation de position par tablette et sélecteur rapide de **15 classes**.
+* **Protection matérielle & médias** : extinction de l'écran tactile pendant le jeu PC (`Alt+O`), **Confort Session** en 1 clic, **Bypass USB 80 %** (appareils compatibles), clavier physique direct **UHID**, **Capture PNG** et **Enregistrement vidéo `.mkv`** intégrés.
+* **Outils compagnons intégrés** : calendrier **Almanax** (`Jour J` + 7 jours d'avance avec bascule dynamique `1 Perso` / `Team xN`, badges `XP+` / `Craft+` / `Drop+` / `Éco+` et coche équipe), **Mémo par Équipe**, **Tâches quotidiennes d'équipe**, journal filtrable et **11 thèmes** visuels.
 
 ---
 
@@ -56,9 +56,13 @@
 | :---: | :---: |
 | ![Multi-Comptes OAuth](docs/images/04-multi-comptes-oauth.png) | ![Format et Disposition](docs/images/05-onglet-format-raccourcis.png) |
 
-| Onglet Système, Capture & Raccourcis | Almanax (Jour J + 7 Jours Team x4) |
+| Onglet Système, Capture & Raccourcis | Almanax (Jour J + 7 Jours Team xN) |
 | :---: | :---: |
-| ![Système et Capture](docs/images/06-onglet-systeme-capture.png) | ![Almanax Team x4](docs/images/07-onglet-almanax.png) |
+| ![Système et Capture](docs/images/06-onglet-systeme-capture.png) | ![Almanax Team xN](docs/images/07-onglet-almanax.png) |
+
+| Tâches Quotidiennes d'Équipe & Journal d'Activité |
+| :---: |
+| ![Tâches et Journal](docs/images/08-onglet-taches-et-journal.png) |
 
 ---
 
@@ -66,7 +70,7 @@
 
 ### Option 1 : Version portable (Windows 10 / 11 64-bit, Android uniquement)
 1. Téléchargez la dernière archive portable depuis l'onglet **Releases** et extrayez-la intégralement (gardez `tools/` à côté de `DTSync.exe`).
-2. *(Pour le clonage multi-comptes en 1 clic)* Vérifiez que **Java 17+** (`java`) est installé sur votre PC Windows pour l'exécution locale de `APKEditor.jar` et `uber-apk-signer.jar`.
+2. *(Aucune installation Java requise)* Pour le clonage multi-comptes en 1 clic (`Préparer (1 clic)`), l'archive portable inclut directement un mini-moteur Java portable dans `tools/jre/`.
 3. Activez le **Débogage USB** sur votre smartphone ou tablette Android *(Android 10+ recommandé ; iPhone / iPad sous iOS non supportés)*.
 4. Lancez `DTSync.exe`, connectez votre appareil en USB ou en Wi-Fi, puis suivez le **[Guide Complet A à Z](docs/GUIDE_COMPLET_A_A_Z.md)**.
    > **Note Windows SmartScreen :** DTSync n'étant pas signé numériquement par un certificat payant, Windows Defender peut afficher *"Windows a protégé votre ordinateur"* au premier lancement. Cliquez sur **Informations complémentaires > Exécuter quand même**.
@@ -76,9 +80,10 @@
 Prérequis : **Rust (édition 2024)**, **Node.js 20+ / npm**, **WebView2 Runtime** (inclus dans Windows 10/11), et les binaires officiels dans `tools/` (voir [tools/README.md](tools/README.md)).
 
 ```powershell
-# 1. Construire le frontend React + Tailwind v4 (génère src/ui/index.html)
+# 1. Tester et construire le frontend React + Tailwind v4 (génère src/ui/index.html)
 cd frontend
 npm install
+npm test
 npm run build
 
 # 2. Vérifier Clippy et exécuter tous les tests unitaires
@@ -86,7 +91,7 @@ cd ..
 cargo clippy --all-targets -- -D warnings
 cargo test
 
-# 3. Compiler l'exécutable optimisé en Release
+# 3. Compiler l'exécutable optimisé en Release (target/release/dtsync.exe ou DTSync.exe via package_dtsync.ps1)
 cargo build --release
 ```
 

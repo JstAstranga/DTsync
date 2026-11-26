@@ -42,9 +42,17 @@ impl ScrcpyManager {
             return Ok(());
         }
 
-        // Terminate any background screen-off keeper process to prevent dual scrcpy instances
-        if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            kill_process_by_pid(pid);
+        // Terminate only this device's background screen-off keeper process to prevent dual scrcpy instances
+        {
+            let mut off_guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(pid) = off_guard.remove(&target_serial) {
+                kill_process_by_pid(pid);
+            } else if off_guard.is_empty()
+                && let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
+            {
+                kill_process_by_pid(pid);
+            }
+            self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
         }
 
         if !target_serial.is_empty() {
@@ -157,7 +165,7 @@ impl ScrcpyManager {
                         tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
                         for _ in 0..3 {
                             let _ = scrcpy_unlock_watcher.turn_tablet_screen_off(&serial_unlock).await;
-                            if *scrcpy_unlock_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) {
+                            if scrcpy_unlock_watcher.is_device_screen_off(&serial_unlock) {
                                 break;
                             }
                             tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
@@ -174,7 +182,8 @@ impl ScrcpyManager {
                 tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
                 if scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock)
                     && adb_unlock_watcher.is_screen_awake(&serial_unlock).await {
-                        let _ = tokio::task::spawn_blocking(crate::window::focus::send_alt_o_to_mirror).await;
+                        let s_alt = serial_unlock.clone();
+                        let _ = tokio::task::spawn_blocking(move || crate::window::focus::send_alt_o_to_mirror_for(&s_alt)).await;
                     }
             }
         });

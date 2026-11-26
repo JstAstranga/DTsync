@@ -35,8 +35,10 @@ pub enum UserEvent {
     Log(String),
     Vitals(DeviceVitals),
     AccountState(u32, bool),
+    DeviceAccountState(String, u32, bool),
     LiveFps(String),
     TabletScreenState(bool),
+    MuteState(bool),
     DeviceInfo(DeviceInfo),
     MouseInfo(crate::window::MouseInfo),
     MirrorState(bool),
@@ -111,8 +113,9 @@ pub struct IpcMessage {
     pub value: Option<String>,
     pub settings: Option<std::collections::HashMap<String, String>>,
     pub ask_folder: Option<bool>,
-    #[allow(dead_code)]
+    pub apply_all: Option<bool>,
     pub apply_to_all: Option<bool>,
+    pub auto_tile: Option<bool>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -136,6 +139,7 @@ pub struct IpcContext {
     pub qr_pairing_seq: Arc<std::sync::atomic::AtomicU64>,
     pub paused_devices: Arc<Mutex<std::collections::HashSet<String>>>,
     pub accounts_cache_epoch: Arc<std::sync::atomic::AtomicU64>,
+    pub last_mute_toggle_at: Arc<Mutex<Option<std::time::Instant>>>,
 }
 
 pub(crate) fn is_valid_android_package(pkg: &str) -> bool {
@@ -224,6 +228,64 @@ pub(crate) fn emit_clone_progress_from_log(
     }
 }
 
+pub(crate) async fn resolve_target_serials_async(
+    adb: &AdbClient,
+    scrcpy: &ScrcpyManager,
+    active_serial: &Arc<Mutex<String>>,
+    msg: &IpcMessage,
+) -> Vec<String> {
+    let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+    let wants_all = msg.apply_all == Some(true)
+        || msg.apply_to_all == Some(true)
+        || explicit_ser.as_deref() == Some("all");
+    if wants_all {
+        if let Ok(devs) = adb.list_devices_async().await {
+            let mut list: Vec<String> = Vec::new();
+            let mut seen_hw: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut seen_ip: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for dev in devs {
+                if scrcpy.is_device_hidden(&dev.serial) {
+                    continue;
+                }
+                let info = adb.get_device_info(&dev.serial).await;
+                if (!info.hw_serial.is_empty() && scrcpy.is_device_hidden(&info.hw_serial))
+                    || (!info.wifi_ip.is_empty() && scrcpy.is_device_hidden(&info.wifi_ip))
+                {
+                    continue;
+                }
+                let hw_id = if !info.hw_serial.is_empty() {
+                    info.hw_serial.clone()
+                } else {
+                    dev.serial.clone()
+                };
+                let ip = if !info.wifi_ip.is_empty() {
+                    info.wifi_ip.clone()
+                } else if dev.serial.contains(':') {
+                    dev.serial.split(':').next().unwrap_or_default().to_string()
+                } else {
+                    String::new()
+                };
+                if seen_hw.contains(&hw_id) || (!ip.is_empty() && seen_ip.contains(&ip)) {
+                    continue;
+                }
+                seen_hw.insert(hw_id);
+                if !ip.is_empty() {
+                    seen_ip.insert(ip);
+                }
+                list.push(dev.serial);
+            }
+            if !list.is_empty() {
+                return list;
+            }
+        }
+        let s = resolve_serial_async(adb, active_serial, None).await;
+        return if s.is_empty() { vec![] } else { vec![s] };
+    }
+
+    let s = resolve_serial_async(adb, active_serial, explicit_ser).await;
+    if s.is_empty() { vec![] } else { vec![s] }
+}
+
 pub(crate) async fn resolve_serial_async(
     adb: &AdbClient,
     active_serial: &Arc<Mutex<String>>,
@@ -282,6 +344,17 @@ pub(crate) fn spawn_scrcpy_log_forwarder(
             } else if let Some(uid_str) = line.strip_prefix("[SESSION_CLOSED] ") {
                 if let Ok(uid) = uid_str.trim().parse::<u32>() {
                     let _ = proxy.send_event(UserEvent::AccountState(uid, false));
+                }
+            } else if let Some(rest) = line.strip_prefix("[DEVICE_ACCOUNT_STATE] ") {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() >= 3
+                    && let (Ok(uid), Ok(state)) = (parts[1].parse::<u32>(), parts[2].parse::<bool>())
+                {
+                    let _ = proxy.send_event(UserEvent::DeviceAccountState(
+                        parts[0].to_string(),
+                        uid,
+                        state,
+                    ));
                 }
             } else if let Some(rest) = line.strip_prefix("[ACCOUNT_STATE] ") {
                 let parts: Vec<&str> = rest.split_whitespace().collect();

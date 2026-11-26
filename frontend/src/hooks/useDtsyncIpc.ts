@@ -76,8 +76,8 @@ export interface DtsyncContextValue {
   setActiveRightTab: (tab: RightTabId) => void;
   isAlmanaxDrawerOpen: boolean;
   setAlmanaxDrawerOpen: (open: boolean) => void;
-  almanaxMultiplier: 1 | 4;
-  setAlmanaxMultiplier: (mult: 1 | 4) => void;
+  almanaxMultiplier: number;
+  setAlmanaxMultiplier: (mult: number) => void;
   selectedAlmanaxDay: AlmanaxDay | null;
   openAlmanaxDetailModal: (day: AlmanaxDay) => void;
 
@@ -123,6 +123,7 @@ export interface DtsyncContextValue {
   isAutoRotation: boolean;
   isLayoutPersistent: boolean;
   isAutoMaximize: boolean;
+  isAutoTileAfterLaunch: boolean;
   isPhysicalKeyboard: boolean;
   isFpsThrottling: boolean;
   videoCodec: VideoCodecId;
@@ -163,6 +164,7 @@ export interface DtsyncContextValue {
 
   dailyPlanner: DailyPlannerState;
   toggleDailyTaskCheck: (taskId: string, slot: number) => void;
+  checkAlmanaxForTeam: (slotCount: number) => void;
   addDailyTask: (title: string) => void;
   removeDailyTask: (taskId: string) => void;
   resetDailyPlanner: () => void;
@@ -177,7 +179,9 @@ export interface DtsyncContextValue {
   dismissToast: (id: number) => void;
   updateAvailable: UpdateAvailableInfo | null;
   accountClasses: Record<string, string>;
-  setAccountClass: (uid: number, classId: string) => void;
+  setAccountClass: (uid: number, classId: string, serial?: string) => void;
+  teamNotes: Record<string, string>;
+  setTeamNote: (teamId: string, note: string) => void;
   activateComfortMode: () => void;
 
   sendAction: (action: string, payload?: Record<string, unknown>) => void;
@@ -206,6 +210,7 @@ export interface DtsyncContextValue {
   rotateScreen: (rotation: 0 | 1) => void;
   toggleLayoutPersistence: () => void;
   toggleAutoMaximize: () => void;
+  toggleAutoTileAfterLaunch: () => void;
   togglePhysicalKeyboard: () => void;
   toggleFpsThrottling: () => void;
   triggerPowerButton: () => void;
@@ -214,7 +219,7 @@ export interface DtsyncContextValue {
   tileWindows: (mode?: 'grid' | 'focus') => void;
   resetPlacements: () => void;
   captureStatus: CaptureStatusPayload;
-  takeScreenshot: (slot?: number, askFolder?: boolean) => void;
+  takeScreenshot: (slot?: number, askFolder?: boolean, explicitSerial?: string) => void;
   toggleRecording: (askFolder?: boolean) => void;
   chooseCaptureDir: () => void;
   openCaptureDir: () => void;
@@ -326,6 +331,16 @@ function keyEventToVk(e: KeyboardEvent): { vk: number; label: string } {
     return { vk: upper.charCodeAt(0), label: upper };
   }
   return { vk: e.keyCode || 0x09, label: e.key };
+}
+
+function isValidIpv4Client(raw: string): boolean {
+  const parts = raw.trim().split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+function isValidPortClient(port: number): boolean {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 function normalizeZoom(raw: string | null | undefined): CameraZoomId {
@@ -487,7 +502,7 @@ const DtsyncContext = createContext<DtsyncContextValue | null>(null);
 export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeRightTab, setActiveRightTabState] = useState<RightTabId>('quality');
   const [isAlmanaxDrawerOpen, setAlmanaxDrawerOpen] = useState(false);
-  const [almanaxMultiplier, setAlmanaxMultiplier] = useState<1 | 4>(1);
+  const [almanaxMultiplier, setAlmanaxMultiplier] = useState<number>(1);
   const [selectedAlmanaxDay, setSelectedAlmanaxDay] = useState<AlmanaxDay | null>(null);
 
   const [activeModal, setActiveModal] = useState<ActiveModalId>(null);
@@ -521,6 +536,14 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return {};
     }
   });
+  const [teamNotes, setTeamNotes] = useState<Record<string, string>>(() => {
+    try {
+      const raw = safeGetStorage('dtsync_team_notes');
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [updateAvailable, setUpdateAvailable] = useState<UpdateAvailableInfo | null>(null);
   const [accountOrder, setAccountOrder] = useState<number[]>([0, 10, 13, 14]);
   const [savedDevices, setSavedDevices] = useState<SavedDevice[]>([]);
@@ -547,6 +570,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const [isAutoMaximize, setIsAutoMaximize] = useState(
     () => safeGetStorage('dtsync_auto_maximize') === 'true',
+  );
+  const [isAutoTileAfterLaunch, setIsAutoTileAfterLaunch] = useState(
+    () => safeGetStorage('dtsync_auto_tile_after_launch') === 'true',
   );
   const [isPhysicalKeyboard, setIsPhysicalKeyboard] = useState(
     () => safeGetStorage('dtsync_physical_keyboard') !== 'false',
@@ -602,6 +628,26 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       safeGetStorage('dtsync_slot_hotkey_4') || safeGetStorage('krosmosync_slot_4_hotkey'),
       'F4',
       0x73,
+    ).name,
+    5: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_5') || safeGetStorage('krosmosync_slot_5_hotkey'),
+      'F5',
+      0x74,
+    ).name,
+    6: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_6') || safeGetStorage('krosmosync_slot_6_hotkey'),
+      'F6',
+      0x75,
+    ).name,
+    7: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_7') || safeGetStorage('krosmosync_slot_7_hotkey'),
+      'F7',
+      0x76,
+    ).name,
+    8: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_8') || safeGetStorage('krosmosync_slot_8_hotkey'),
+      'F8',
+      0x77,
     ).name,
   }));
   const [rebindingCycle, setRebindingCycle] = useState(false);
@@ -975,13 +1021,19 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('launch_all', { device_serial: serial, serial });
   }, []);
 
-  const launchQuickSession = useCallback((serial?: string) => {
-    if (serial) {
-      postIpcAction('launch_all', { device_serial: serial, serial });
-    } else {
-      postIpcAction('launch_all');
+  const getTargetPayload = useCallback((): Record<string, unknown> => {
+    const { targetDeviceSerial: tSerial, applyAllDevices: allDevs } = liveRef.current;
+    if (allDevs || !tSerial) {
+      return { apply_all: true };
     }
-    postIpcAction('tile_windows');
+    return { device_serial: tSerial, serial: tSerial };
+  }, []);
+
+  const launchQuickSession = useCallback((serial?: string) => {
+    postIpcAction('launch_all', {
+      ...(serial ? { device_serial: serial, serial } : {}),
+      auto_tile: true,
+    });
   }, []);
 
   const stopAll = useCallback(() => postIpcAction('stop_all'), []);
@@ -1015,38 +1067,41 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const toggleTabletScreen = useCallback(() => {
-    postIpcAction('toggle_tablet_screen');
-  }, []);
+    postIpcAction('toggle_tablet_screen', getTargetPayload());
+  }, [getTargetPayload]);
 
   const toggleWifi = useCallback(() => {
     const next = !liveRef.current.isWifiMode;
     setIsWifiMode(next);
-    postIpcAction('toggle_wifi_mode', { enabled: next });
-  }, []);
+    postIpcAction('toggle_wifi_mode', { enabled: next, ...getTargetPayload() });
+  }, [getTargetPayload]);
 
   const toggleBatteryProtect = useCallback(() => {
     const next = !liveRef.current.isBatteryProtected;
     setIsBatteryProtected(next);
     safeSetStorage('dtsync_battery_protect', String(next));
-    postIpcAction('toggle_battery_protect', { enabled: next });
-  }, []);
+    postIpcAction('toggle_battery_protect', { enabled: next, ...getTargetPayload() });
+  }, [getTargetPayload]);
 
   const toggleMute = useCallback(() => {
     const next = !liveRef.current.isMuted;
     setIsMuted(next);
-    postIpcAction('toggle_mute', { enabled: next });
-  }, []);
+    postIpcAction('toggle_mute', { enabled: next, ...getTargetPayload() });
+  }, [getTargetPayload]);
 
   const toggleAutoRotation = useCallback(() => {
     const next = !liveRef.current.isAutoRotation;
     setIsAutoRotation(next);
     safeSetStorage('dtsync_auto_rotation', String(next));
-    postIpcAction('toggle_auto_rotation', { enabled: next });
-  }, []);
+    postIpcAction('toggle_auto_rotation', { enabled: next, ...getTargetPayload() });
+  }, [getTargetPayload]);
 
-  const rotateScreen = useCallback((rotation: 0 | 1) => {
-    postIpcAction('rotate_screen', { rotation });
-  }, []);
+  const rotateScreen = useCallback(
+    (rotation: 0 | 1) => {
+      postIpcAction('rotate_screen', { rotation, ...getTargetPayload() });
+    },
+    [getTargetPayload],
+  );
 
   const toggleLayoutPersistence = useCallback(() => {
     const next = !liveRef.current.isLayoutPersistent;
@@ -1060,6 +1115,18 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setIsAutoMaximize(next);
     safeSetStorage('dtsync_auto_maximize', String(next));
     postIpcAction('set_auto_maximize', { enabled: next });
+  }, []);
+
+  const toggleAutoTileAfterLaunch = useCallback(() => {
+    setIsAutoTileAfterLaunch((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_auto_tile_after_launch', String(next));
+      postIpcAction('set_app_setting', {
+        key: 'dtsync_auto_tile_after_launch',
+        value: String(next),
+      });
+      return next;
+    });
   }, []);
 
   const togglePhysicalKeyboard = useCallback(() => {
@@ -1076,42 +1143,70 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('set_background_throttling', { enabled: next });
   }, []);
 
-  const setAccountClass = useCallback((uid: number, classId: string) => {
+  const setAccountClass = useCallback((uid: number, classId: string, serial?: string) => {
     setAccountClasses((prev) => {
       const next = { ...prev };
+      const scopedKey = serial ? `${serial}:${uid}` : String(uid);
       if (!classId) {
-        delete next[String(uid)];
+        delete next[scopedKey];
+        if (!serial) {
+          delete next[String(uid)];
+        }
       } else {
-        next[String(uid)] = classId;
+        next[scopedKey] = classId;
       }
-      safeSetStorage('dtsync_account_classes', JSON.stringify(next));
+      const serialized = JSON.stringify(next);
+      safeSetStorage('dtsync_account_classes', serialized);
+      postIpcAction('set_app_setting', { key: 'dtsync_account_classes', value: serialized });
+      postIpcAction('set_account_class', {
+        user_id: uid,
+        name: classId,
+        ...(serial ? { device_serial: serial, serial } : {}),
+      });
+      return next;
+    });
+  }, []);
+
+  const setTeamNote = useCallback((teamId: string, note: string) => {
+    const cleanId = teamId || 'all';
+    setTeamNotes((prev) => {
+      const next = { ...prev };
+      if (!note.trim()) {
+        delete next[cleanId];
+      } else {
+        next[cleanId] = note;
+      }
+      const serialized = JSON.stringify(next);
+      safeSetStorage('dtsync_team_notes', serialized);
+      postIpcAction('set_app_setting', { key: 'dtsync_team_notes', value: serialized });
       return next;
     });
   }, []);
 
   const activateComfortMode = useCallback(() => {
+    const targetPayload = getTargetPayload();
     if (!liveRef.current.isBatteryProtected) {
       setIsBatteryProtected(true);
       safeSetStorage('dtsync_battery_protect', 'true');
-      postIpcAction('toggle_battery_protect', { enabled: true });
+      postIpcAction('toggle_battery_protect', { enabled: true, ...targetPayload });
     }
     if (!liveRef.current.isFpsThrottling) {
       setIsFpsThrottling(true);
       safeSetStorage('dtsync_fps_throttling', 'true');
       postIpcAction('set_background_throttling', { enabled: true });
     }
-    postIpcAction('turn_screen_off');
+    postIpcAction('turn_screen_off', targetPayload);
     showToast('Mode Confort Session activé (Écran OFF · Charge 80% · Éco FPS).', 'success');
-  }, [showToast]);
+  }, [getTargetPayload, showToast]);
 
   const triggerPowerButton = useCallback(() => {
-    postIpcAction('toggle_power_button');
-  }, []);
+    postIpcAction('toggle_power_button', getTargetPayload());
+  }, [getTargetPayload]);
 
   const triggerPurgeCache = useCallback(() => {
-    postIpcAction('purge_cache');
+    postIpcAction('purge_cache', getTargetPayload());
     showToast('Cache en cours de purge...', 'info');
-  }, [showToast]);
+  }, [getTargetPayload, showToast]);
 
   const triggerResetAdb = useCallback(() => {
     postIpcAction('reset_adb');
@@ -1127,16 +1222,26 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Positions mémorisées réinitialisées', 'success');
   }, [showToast]);
 
-  const takeScreenshot = useCallback((slot?: number, askFolder = false) => {
-    postIpcAction('take_screenshot', {
-      ...(typeof slot === 'number' ? { slot } : {}),
-      ask_folder: askFolder,
-    });
-  }, []);
+  const takeScreenshot = useCallback(
+    (slot?: number, askFolder = false, explicitSerial?: string) => {
+      const payload = explicitSerial
+        ? { device_serial: explicitSerial, serial: explicitSerial }
+        : getTargetPayload();
+      postIpcAction('take_screenshot', {
+        ...(typeof slot === 'number' ? { slot } : {}),
+        ask_folder: askFolder,
+        ...payload,
+      });
+    },
+    [getTargetPayload],
+  );
 
-  const toggleRecording = useCallback((askFolder = false) => {
-    postIpcAction('toggle_recording', { ask_folder: askFolder });
-  }, []);
+  const toggleRecording = useCallback(
+    (askFolder = false) => {
+      postIpcAction('toggle_recording', { ask_folder: askFolder, ...getTargetPayload() });
+    },
+    [getTargetPayload],
+  );
 
   const chooseCaptureDir = useCallback(() => {
     postIpcAction('choose_capture_dir');
@@ -1372,25 +1477,60 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('scan_lan_devices');
   }, []);
 
-  const connectWifiDirect = useCallback((ip: string, port = 5555) => {
-    const cleanIp = ip.trim();
-    postIpcAction('connect_wifi_direct', {
-      ip: cleanIp,
-      port,
-      endpoint: `${cleanIp}:${port}`,
-    });
-  }, []);
+  const connectWifiDirect = useCallback(
+    (ip: string, port = 5555) => {
+      const cleanIp = ip.trim();
+      const parsedPort = Number.isFinite(port) ? Math.trunc(port) : 5555;
+      if (!isValidIpv4Client(cleanIp) || !isValidPortClient(parsedPort)) {
+        const curLang = safeGetStorage('dtsync_lang') || 'fr';
+        const msg =
+          curLang === 'en'
+            ? 'Enter a valid IPv4 address and port (e.g. 192.168.1.45:5555).'
+            : curLang === 'es'
+              ? 'Introduce una IPv4 y un puerto válidos (ej. 192.168.1.45:5555).'
+              : 'Saisissez une adresse IPv4 et un port valides (ex. 192.168.1.45:5555).';
+        showToast(msg, 'warn', 5000);
+        return;
+      }
+      postIpcAction('connect_wifi_direct', {
+        ip: cleanIp,
+        port: parsedPort,
+        endpoint: `${cleanIp}:${parsedPort}`,
+      });
+    },
+    [showToast],
+  );
 
   const pairWirelessDebugging = useCallback(
     (ip: string, pairPort: number, code: string, connectPort = 5555) => {
+      const cleanIp = ip.trim();
+      const cleanCode = code.trim();
+      const cleanPairPort = Number.isFinite(pairPort) ? Math.trunc(pairPort) : 0;
+      const cleanConnPort = Number.isFinite(connectPort) ? Math.trunc(connectPort) : 5555;
+      if (
+        !isValidIpv4Client(cleanIp) ||
+        !isValidPortClient(cleanPairPort) ||
+        !/^\d{6}$/.test(cleanCode) ||
+        !isValidPortClient(cleanConnPort)
+      ) {
+        const curLang = safeGetStorage('dtsync_lang') || 'fr';
+        const msg =
+          curLang === 'en'
+            ? 'Check the IPv4 address, pairing port, and 6-digit pairing code.'
+            : curLang === 'es'
+              ? 'Verifica la IPv4, el puerto de emparejamiento y el código de 6 dígitos.'
+              : "Vérifiez l'adresse IP, le port d'appairage et le code à 6 chiffres.";
+        showToast(msg, 'warn', 5000);
+        return;
+      }
       postIpcAction('pair_wireless_debugging', {
-        ip: ip.trim(),
-        pair_port: pairPort,
-        port: connectPort,
-        code: code.trim(),
+        ip: cleanIp,
+        pair_port: cleanPairPort,
+        port: cleanConnPort,
+        code: cleanCode,
       });
     },
-    [],
+    [showToast],
   );
 
   const regenerateQrCode = useCallback(() => {
@@ -1426,6 +1566,15 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const saveTeam = useCallback((team: TeamPreset) => {
+    setTeams((prev) => {
+      const idx = prev.findIndex((t) => t.id === team.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = team;
+        return next;
+      }
+      return [...prev, team];
+    });
     postIpcAction('save_team', { team });
     setActiveModal(null);
     setEditingTeam(null);
@@ -1471,6 +1620,20 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           [checkKey]: !prev.checks[checkKey],
         },
       };
+      safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const checkAlmanaxForTeam = useCallback((slotCount: number) => {
+    const total = Math.max(1, Math.min(12, Math.trunc(slotCount)));
+    setDailyPlanner((prev) => {
+      const allDone = Array.from({ length: total }, (_, idx) => Boolean(prev.checks[`almanax_${idx + 1}`])).every(Boolean);
+      const nextChecks = { ...prev.checks };
+      for (let i = 1; i <= total; i++) {
+        nextChecks[`almanax_${i}`] = !allDone;
+      }
+      const next: DailyPlannerState = { ...prev, checks: nextChecks };
       safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
       return next;
     });
@@ -1553,6 +1716,33 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (fpsThrottlingRaw !== undefined) {
         setIsFpsThrottling(fpsThrottlingRaw !== 'false');
       }
+      if (settings.dtsync_auto_tile_after_launch !== undefined) {
+        const enabled = settings.dtsync_auto_tile_after_launch === 'true';
+        setIsAutoTileAfterLaunch(enabled);
+        safeSetStorage('dtsync_auto_tile_after_launch', String(enabled));
+      }
+      if (settings.dtsync_team_notes) {
+        try {
+          const parsedNotes = JSON.parse(settings.dtsync_team_notes) as Record<string, string>;
+          if (parsedNotes && typeof parsedNotes === 'object') {
+            setTeamNotes(parsedNotes);
+            safeSetStorage('dtsync_team_notes', JSON.stringify(parsedNotes));
+          }
+        } catch {
+          // Ignore invalid JSON team notes
+        }
+      }
+      if (settings.dtsync_account_classes) {
+        try {
+          const parsedCls = JSON.parse(settings.dtsync_account_classes) as Record<string, string>;
+          if (parsedCls && typeof parsedCls === 'object') {
+            setAccountClasses(parsedCls);
+            safeSetStorage('dtsync_account_classes', JSON.stringify(parsedCls));
+          }
+        } catch {
+          // Ignore invalid JSON account classes
+        }
+      }
 
       const cycleRaw = settings.dtsync_cycle_hotkey || settings.krosmosync_cycle_hotkey;
       if (cycleRaw) {
@@ -1566,8 +1756,21 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         [2, 'F2', 0x71],
         [3, 'F3', 0x72],
         [4, 'F4', 0x73],
+        [5, 'F5', 0x74],
+        [6, 'F6', 0x75],
+        [7, 'F7', 0x76],
+        [8, 'F8', 0x77],
       ];
-      const nextSlots: Record<number, string> = { 1: 'F1', 2: 'F2', 3: 'F3', 4: 'F4' };
+      const nextSlots: Record<number, string> = {
+        1: 'F1',
+        2: 'F2',
+        3: 'F3',
+        4: 'F4',
+        5: 'F5',
+        6: 'F6',
+        7: 'F7',
+        8: 'F8',
+      };
       slotDefaults.forEach(([slot, defName, defVk]) => {
         const raw =
           settings[`dtsync_slot_hotkey_${slot}`] ||
@@ -1586,6 +1789,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     win.updateVitals = (v: DeviceVitals) => {
       const next = v || DEFAULT_VITALS;
       setVitals(next);
+      if (typeof next.is_battery_protected_80 === 'boolean') {
+        setIsBatteryProtected(next.is_battery_protected_80);
+      }
       if (typeof next.temperature_c === 'number' && next.temperature_c >= 40.5 && !thermalWarnedRef.current) {
         thermalWarnedRef.current = true;
         showToast(
@@ -1625,21 +1831,24 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setIsTestingUsb(false);
       if (status) setUsbDebugStatus(status);
     };
-    win.updateAccountState = (userId: number, isRunning: boolean) => {
-      setRunningAccounts((prev) => ({
-        ...prev,
-        [String(userId)]: Boolean(isRunning),
-      }));
+    win.updateAccountState = (userId: number, isRunning: boolean, serial?: string) => {
+      setRunningAccounts((prev) => {
+        const next = { ...prev };
+        if (serial) {
+          next[`${serial}:${userId}`] = Boolean(isRunning);
+        } else {
+          next[String(userId)] = Boolean(isRunning);
+        }
+        return next;
+      });
     };
     win.updateLiveFps = (fpsText: string) => setLiveFps(fpsText || '--');
     win.updateTabletScreenState = (off: boolean) => setIsScreenOff(Boolean(off));
     win.updateDeviceInfo = (info: DeviceInfo) => {
-      setDeviceInfo(info || DEFAULT_DEVICE_INFO);
-      if (info?.connection_type?.toLowerCase().includes('wi-fi')) {
-        setIsWifiMode(true);
-      } else if (info && !info.is_connected) {
-        setIsWifiMode(false);
-      }
+      const safe = info || DEFAULT_DEVICE_INFO;
+      setDeviceInfo(safe);
+      const isWifiConn = Boolean(safe.is_connected && safe.connection_type?.toLowerCase().includes('wi-fi'));
+      setIsWifiMode(isWifiConn);
     };
     win.updateMouseInfo = (info: MouseInfo) => {
       setMouseInfo(info || DEFAULT_MOUSE_INFO);
@@ -1776,6 +1985,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!payload) return;
       if (payload.failed) {
         setCloneProgress(null);
+        showToast(
+          payload.label ||
+            'Échec de création ou activation du clone (vérifiez le dossier tools/jre et les Options développeur).',
+          'warn',
+          9000,
+        );
         return;
       }
       if (payload.completed) {
@@ -2142,6 +2357,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAutoRotation,
       isLayoutPersistent,
       isAutoMaximize,
+      isAutoTileAfterLaunch,
       isPhysicalKeyboard,
       isFpsThrottling,
       videoCodec,
@@ -2179,6 +2395,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       dismissCloneTip,
       dailyPlanner,
       toggleDailyTaskCheck,
+      checkAlmanaxForTeam,
       addDailyTask,
       removeDailyTask,
       resetDailyPlanner,
@@ -2188,6 +2405,8 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateAvailable,
       accountClasses,
       setAccountClass,
+      teamNotes,
+      setTeamNote,
       activateComfortMode,
       sendAction,
       launchAccount,
@@ -2215,6 +2434,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       rotateScreen,
       toggleLayoutPersistence,
       toggleAutoMaximize,
+      toggleAutoTileAfterLaunch,
       togglePhysicalKeyboard,
       toggleFpsThrottling,
       triggerPowerButton,
@@ -2309,6 +2529,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAutoRotation,
       isLayoutPersistent,
       isAutoMaximize,
+      isAutoTileAfterLaunch,
       isPhysicalKeyboard,
       isFpsThrottling,
       videoCodec,
@@ -2340,6 +2561,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       dismissCloneTip,
       dailyPlanner,
       toggleDailyTaskCheck,
+      checkAlmanaxForTeam,
       addDailyTask,
       removeDailyTask,
       resetDailyPlanner,
@@ -2349,6 +2571,8 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateAvailable,
       accountClasses,
       setAccountClass,
+      teamNotes,
+      setTeamNote,
       activateComfortMode,
       sendAction,
       launchAccount,
@@ -2376,6 +2600,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       rotateScreen,
       toggleLayoutPersistence,
       toggleAutoMaximize,
+      toggleAutoTileAfterLaunch,
       togglePhysicalKeyboard,
       toggleFpsThrottling,
       triggerPowerButton,

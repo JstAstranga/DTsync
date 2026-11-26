@@ -36,6 +36,7 @@ clone_test/
 /tools/*.vbs
 /tools/*.png
 /tools/scrcpy-server
+/tools/jre/
 
 # Local Backups, Audits & Scratch Working Files
 /.agent/

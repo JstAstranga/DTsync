@@ -44,6 +44,54 @@ static LAYOUT_PERSISTENCE_ENABLED: AtomicBool = AtomicBool::new(true);
 static AUTO_MAXIMIZE_ENABLED: AtomicBool = AtomicBool::new(false);
 static RESET_COOLDOWN: AtomicBool = AtomicBool::new(false);
 static CACHED_PLACEMENTS: Mutex<Option<WindowPlacements>> = Mutex::new(None);
+static PID_TO_DEVICE_USER: std::sync::OnceLock<Mutex<HashMap<u32, (String, u32)>>> =
+    std::sync::OnceLock::new();
+
+pub fn register_pid_user(pid: u32, serial: &str, user_id: u32) {
+    if pid == 0 {
+        return;
+    }
+    let map = PID_TO_DEVICE_USER.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(pid, (serial.to_string(), user_id));
+}
+
+pub fn unregister_pid_user(pid: u32) {
+    if let Some(map) = PID_TO_DEVICE_USER.get() {
+        map.lock().unwrap_or_else(|p| p.into_inner()).remove(&pid);
+    }
+}
+
+fn lookup_pid_user(pid: u32) -> Option<(String, u32)> {
+    if pid == 0 {
+        return None;
+    }
+    PID_TO_DEVICE_USER
+        .get()
+        .and_then(|m| m.lock().unwrap_or_else(|p| p.into_inner()).get(&pid).cloned())
+}
+
+pub fn device_user_placement_key(serial: &str, user_id: u32) -> String {
+    if serial.is_empty() {
+        format!("user_{}", user_id)
+    } else {
+        let clean: String = serial
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        format!("dev_{}__user_{}", clean, user_id)
+    }
+}
+
+pub fn get_placement_for_device_user(serial: &str, user_id: u32) -> Option<WindowPlacement> {
+    if !serial.is_empty()
+        && let Some(p) = get_placement_for_account(&device_user_placement_key(serial, user_id))
+    {
+        return Some(p);
+    }
+    get_placement_for_user(user_id)
+}
 
 pub fn init_layout_persistence() -> bool {
     let placements = load_placements();
@@ -487,29 +535,56 @@ pub fn record_all_open_game_windows() {
     let mut changed = false;
 
     for (hwnd, title) in windows {
-        let key_storage: String;
-        let key = if let Some(pos) = title.find("(User ")
-            && let Some(end) = title[pos + 6..].find(')')
+        let mut keys_to_save: Vec<String> = Vec::new();
+        #[cfg(windows)]
         {
-            key_storage = format!("user_{}", title[pos + 6..pos + 6 + end].trim());
-            &key_storage
-        } else if title.contains("(F1)") || title.contains("Principal") {
-            "user_0"
-        } else if title.contains("(F2)") || title.contains("Clone 1") || title.contains("dtsync1") {
-            "user_2"
-        } else if title.contains("(F3)") || title.contains("Clone 2") || title.contains("dtsync2") || title.contains("Clone") {
-            "user_3"
-        } else if title.contains("(F4)") || title.contains("Clone 3") || title.contains("dtsync3") {
-            "user_4"
-        } else {
-            continue;
-        };
+            let mut proc_id = 0u32;
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                    hwnd as windows_sys::Win32::Foundation::HWND,
+                    &mut proc_id,
+                );
+            }
+            if let Some((ser, uid)) = lookup_pid_user(proc_id) {
+                if !ser.is_empty() {
+                    keys_to_save.push(device_user_placement_key(&ser, uid));
+                }
+                keys_to_save.push(format!("user_{}", uid));
+            }
+        }
+
+        if keys_to_save.is_empty() {
+            if let Some(pos) = title.find("(User ")
+                && let Some(end) = title[pos + 6..].find(')')
+            {
+                keys_to_save.push(format!("user_{}", title[pos + 6..pos + 6 + end].trim()));
+            } else if title.contains("(F1)") || title.contains("Principal") {
+                keys_to_save.push("user_0".to_string());
+            } else if title.contains("(F2)") || title.contains("Clone 1") || title.contains("dtsync1") {
+                keys_to_save.push("user_2".to_string());
+            } else if title.contains("(F3)") || title.contains("Clone 2") || title.contains("dtsync2") || title.contains("Clone") {
+                keys_to_save.push("user_3".to_string());
+            } else if title.contains("(F4)") || title.contains("Clone 3") || title.contains("dtsync3") {
+                keys_to_save.push("user_4".to_string());
+            } else if let Some(pos) = title.find("(F") {
+                let digits: String = title[pos + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(slot_n) = digits.parse::<u32>() {
+                    keys_to_save.push(format!("slot_{}", slot_n));
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            }
+        }
 
         if let Some(rect) = query_window_rect(hwnd) {
-            let current = placements.placements.get(key);
-            if current != Some(&rect) {
-                placements.placements.insert(key.to_string(), rect);
-                changed = true;
+            for key in keys_to_save {
+                let current = placements.placements.get(&key);
+                if current != Some(&rect) {
+                    placements.placements.insert(key, rect);
+                    changed = true;
+                }
             }
         }
     }

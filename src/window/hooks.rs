@@ -1,24 +1,71 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Condvar, Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, GetForegroundWindow, GetMessageW, SetWindowsHookExW,
-    WindowFromPoint, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_KEYDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+    CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    PeekMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    WindowFromPoint, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_USER, WM_XBUTTONDOWN,
 };
 
 use super::focus::{
-    cycle_next, cycle_prev, focus_account, is_game_or_dashboard_active,
+    cycle_next, cycle_prev, cycle_prev_keep_shift, focus_account, is_game_or_dashboard_active,
     is_dtsync_window, is_mirror_window,
 };
+
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static HOOK_STOPPING: AtomicBool = AtomicBool::new(false);
+static HOOK_DONE_SYNC: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn hook_done_pair() -> &'static (Mutex<bool>, Condvar) {
+    HOOK_DONE_SYNC.get_or_init(|| (Mutex::new(true), Condvar::new()))
+}
+
+enum HookAction {
+    CycleNext,
+    CyclePrev,
+    CyclePrevKeepShift,
+    FocusSlot(u32),
+}
+
+static HOOK_WORKER_TX: OnceLock<SyncSender<HookAction>> = OnceLock::new();
+
+fn dispatch_hook_action(action: HookAction) {
+    let tx = HOOK_WORKER_TX.get_or_init(|| {
+        let (sender, receiver) = mpsc::sync_channel::<HookAction>(16);
+        let _ = std::thread::Builder::new()
+            .name("dtsync-hook-focus-worker".to_string())
+            .spawn(move || {
+                while let Ok(act) = receiver.recv() {
+                    match act {
+                        HookAction::CycleNext => cycle_next(),
+                        HookAction::CyclePrev => cycle_prev(),
+                        HookAction::CyclePrevKeepShift => cycle_prev_keep_shift(),
+                        HookAction::FocusSlot(slot) => focus_account(slot),
+                    }
+                }
+            });
+        sender
+    });
+    let _ = tx.try_send(action);
+}
 
 // Customizable cycle hotkey VK code (default: 0xDE = '²' on French AZERTY)
 static CYCLE_HOTKEY_VK: AtomicU32 = AtomicU32::new(0xDE);
 
-// Customizable direct slot hotkeys (default: F1=0x70, F2=0x71, F3=0x72, F4=0x73)
-static SLOT_1_HOTKEY_VK: AtomicU32 = AtomicU32::new(0x70);
-static SLOT_2_HOTKEY_VK: AtomicU32 = AtomicU32::new(0x71);
-static SLOT_3_HOTKEY_VK: AtomicU32 = AtomicU32::new(0x72);
-static SLOT_4_HOTKEY_VK: AtomicU32 = AtomicU32::new(0x73);
+// Customizable direct slot hotkeys (default: F1=0x70 .. F8=0x77)
+static SLOT_HOTKEYS_VK: [AtomicU32; 8] = [
+    AtomicU32::new(0x70),
+    AtomicU32::new(0x71),
+    AtomicU32::new(0x72),
+    AtomicU32::new(0x73),
+    AtomicU32::new(0x74),
+    AtomicU32::new(0x75),
+    AtomicU32::new(0x76),
+    AtomicU32::new(0x77),
+];
 
 pub fn set_cycle_hotkey_vk(vk: u32) {
     CYCLE_HOTKEY_VK.store(vk, Ordering::Relaxed);
@@ -29,28 +76,22 @@ pub fn get_cycle_hotkey_vk() -> u32 {
 }
 
 pub fn set_slot_hotkey_vk(slot: u32, vk: u32) {
-    match slot {
-        1 => SLOT_1_HOTKEY_VK.store(vk, Ordering::Relaxed),
-        2 => SLOT_2_HOTKEY_VK.store(vk, Ordering::Relaxed),
-        3 => SLOT_3_HOTKEY_VK.store(vk, Ordering::Relaxed),
-        4 => SLOT_4_HOTKEY_VK.store(vk, Ordering::Relaxed),
-        _ => {}
+    if (1..=8).contains(&slot) {
+        SLOT_HOTKEYS_VK[(slot - 1) as usize].store(vk, Ordering::Relaxed);
     }
 }
 
 pub fn get_slot_hotkey_vk(slot: u32) -> u32 {
-    match slot {
-        1 => SLOT_1_HOTKEY_VK.load(Ordering::Relaxed),
-        2 => SLOT_2_HOTKEY_VK.load(Ordering::Relaxed),
-        3 => SLOT_3_HOTKEY_VK.load(Ordering::Relaxed),
-        4 => SLOT_4_HOTKEY_VK.load(Ordering::Relaxed),
-        _ => 0,
+    if (1..=8).contains(&slot) {
+        SLOT_HOTKEYS_VK[(slot - 1) as usize].load(Ordering::Relaxed)
+    } else {
+        0
     }
 }
 
 // Low-level mouse hook for Logitech G305 side buttons
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if lparam == 0 {
+    if HOOK_STOPPING.load(Ordering::Relaxed) || lparam == 0 {
         return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
     }
 
@@ -67,19 +108,19 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
         if !is_mirror && is_dtsync_window(hwnd_under_cursor) {
             if xbutton == 1 {
                 // XBUTTON1 (Mouse 4, rear thumb button) -> Cycle Suivant (Next)
-                cycle_next();
+                dispatch_hook_action(HookAction::CycleNext);
                 return 1; // Consume so scrcpy doesn't trigger Android back/app-switch
             } else if xbutton == 2 {
                 // XBUTTON2 (Mouse 5, forward thumb button) -> Cycle Precedent (Prev)
-                cycle_prev();
+                dispatch_hook_action(HookAction::CyclePrev);
                 return 1; // Consume so scrcpy doesn't trigger Android notification
             }
         } else if !is_mirror && is_game_or_dashboard_active() {
             if xbutton == 1 {
-                cycle_next();
+                dispatch_hook_action(HookAction::CycleNext);
                 return 1;
             } else if xbutton == 2 {
-                cycle_prev();
+                dispatch_hook_action(HookAction::CyclePrev);
                 return 1;
             }
         }
@@ -88,9 +129,9 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
-// Low-level keyboard hook for F1, F2, F3 and customizable Cycle Hotkey
+// Low-level keyboard hook for F1-F8 and customizable Cycle Hotkey
 unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if lparam == 0 {
+    if HOOK_STOPPING.load(Ordering::Relaxed) || lparam == 0 {
         return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
     }
 
@@ -101,22 +142,14 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
         let cycle_vk = get_cycle_hotkey_vk();
         let is_cycle = cycle_vk > 0 && (vk == cycle_vk || (cycle_vk == 0xDE && vk == 0xC0));
 
-        let s1_vk = get_slot_hotkey_vk(1);
-        let s2_vk = get_slot_hotkey_vk(2);
-        let s3_vk = get_slot_hotkey_vk(3);
-        let s4_vk = get_slot_hotkey_vk(4);
-
-        let target_slot = if s1_vk > 0 && vk == s1_vk {
-            Some(1)
-        } else if s2_vk > 0 && vk == s2_vk {
-            Some(2)
-        } else if s3_vk > 0 && vk == s3_vk {
-            Some(3)
-        } else if s4_vk > 0 && vk == s4_vk {
-            Some(4)
-        } else {
-            None
-        };
+        let mut target_slot: Option<u32> = None;
+        for slot in 1..=8u32 {
+            let s_vk = get_slot_hotkey_vk(slot);
+            if s_vk > 0 && vk == s_vk {
+                target_slot = Some(slot);
+                break;
+            }
+        }
 
         if is_cycle || target_slot.is_some() {
             let mut pt = POINT { x: 0, y: 0 };
@@ -133,15 +166,15 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
                         (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) as u16 & 0x8000) != 0
                     };
                     if shift_down {
-                        cycle_prev();
+                        dispatch_hook_action(HookAction::CyclePrevKeepShift);
                     } else {
-                        cycle_next();
+                        dispatch_hook_action(HookAction::CycleNext);
                     }
                     return 1;
                 }
 
                 if let Some(slot) = target_slot {
-                    focus_account(slot);
+                    dispatch_hook_action(HookAction::FocusSlot(slot));
                     return 1;
                 }
             }
@@ -152,31 +185,84 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
 }
 
 pub fn start_global_input_hook() {
-    std::thread::spawn(|| unsafe {
-        let mouse_hook = SetWindowsHookExW(
-            WH_MOUSE_LL,
-            Some(mouse_hook_proc),
-            std::ptr::null_mut(),
-            0,
-        );
+    HOOK_STOPPING.store(false, Ordering::Release);
+    if HOOK_THREAD_ID.load(Ordering::Acquire) != 0 {
+        return;
+    }
 
-        let kbd_hook = SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(keyboard_hook_proc),
-            std::ptr::null_mut(),
-            0,
-        );
+    let pair = hook_done_pair();
+    if let Ok(mut done) = pair.0.lock() {
+        *done = false;
+    }
 
-        let mut msg = std::mem::zeroed();
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            // Keep the hook thread pumping messages
-        }
+    let _ = std::thread::Builder::new()
+        .name("dtsync-global-input-hook".to_string())
+        .spawn(|| unsafe {
+            let mut msg = std::mem::zeroed();
+            // Ensure this thread's Win32 message queue exists before exposing its thread ID
+            PeekMessageW(&mut msg, std::ptr::null_mut(), WM_USER, WM_USER, PM_NOREMOVE);
+            let tid = GetCurrentThreadId();
+            HOOK_THREAD_ID.store(tid, Ordering::Release);
 
-        if !mouse_hook.is_null() {
-            windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(mouse_hook);
+            let mouse_hook = SetWindowsHookExW(
+                WH_MOUSE_LL,
+                Some(mouse_hook_proc),
+                std::ptr::null_mut(),
+                0,
+            );
+
+            let kbd_hook = SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(keyboard_hook_proc),
+                std::ptr::null_mut(),
+                0,
+            );
+
+            while !HOOK_STOPPING.load(Ordering::Acquire)
+                && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            if !mouse_hook.is_null() {
+                UnhookWindowsHookEx(mouse_hook);
+            }
+            if !kbd_hook.is_null() {
+                UnhookWindowsHookEx(kbd_hook);
+            }
+
+            HOOK_THREAD_ID.store(0, Ordering::Release);
+            let pair = hook_done_pair();
+            if let Ok(mut done) = pair.0.lock() {
+                *done = true;
+                pair.1.notify_all();
+            }
+        });
+}
+
+/// Immediately unregisters `WH_MOUSE_LL` and `WH_KEYBOARD_LL` before process teardown so
+/// Windows mouse movement never stalls waiting on an exiting hook thread.
+pub fn stop_global_input_hook() {
+    HOOK_STOPPING.store(true, Ordering::SeqCst);
+    let tid = HOOK_THREAD_ID.swap(0, Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            PostThreadMessageW(tid, WM_QUIT, 0, 0);
         }
-        if !kbd_hook.is_null() {
-            windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(kbd_hook);
+        let pair = hook_done_pair();
+        if let Ok(mut done) = pair.0.lock() {
+            let deadline = std::time::Duration::from_millis(150);
+            while !*done {
+                let (guard, timeout_res) = pair
+                    .1
+                    .wait_timeout(done, deadline)
+                    .unwrap_or_else(|p| p.into_inner());
+                done = guard;
+                if timeout_res.timed_out() {
+                    break;
+                }
+            }
         }
-    });
+    }
 }

@@ -17,11 +17,30 @@ fn screen_off_port_for_serial(serial: &str) -> u16 {
     27197 + (hash % 40) as u16
 }
 
-fn spawn_child_reaper(mut child: std::process::Child) {
+fn spawn_child_reaper(
+    mut child: std::process::Child,
+    ser: String,
+    expected_pid: u32,
+    screen_off_serials: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u32>>>,
+    adb_screen_off_serials: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    adb_screen_is_off: std::sync::Arc<std::sync::Mutex<bool>>,
+    screen_off_pid: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) {
     let _ = std::thread::Builder::new()
         .name("dtsync-scrcpy-screen-reaper".to_string())
         .spawn(move || {
             let _ = child.wait();
+            let mut off_guard = screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            if off_guard.get(&ser).copied() == Some(expected_pid) {
+                off_guard.remove(&ser);
+                adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
+            }
+            let still_off = !off_guard.is_empty();
+            *adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = still_off;
+            let mut legacy = screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
+            if *legacy == Some(expected_pid) {
+                *legacy = None;
+            }
         });
 }
 
@@ -80,8 +99,9 @@ impl ScrcpyManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .contains(&ser);
+            let s_alt = ser.clone();
             if !already_off
-                && tokio::task::spawn_blocking(crate::window::focus::send_alt_o_to_mirror)
+                && tokio::task::spawn_blocking(move || crate::window::focus::send_alt_o_to_mirror_for(&s_alt))
                     .await
                     .unwrap_or(false)
             {
@@ -129,11 +149,19 @@ impl ScrcpyManager {
                 self.adb_screen_off_serials
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
-                    .insert(ser);
+                    .insert(ser.clone());
                 *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = Some(pid);
                 *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = true;
                 self.assign_to_job(pid);
-                spawn_child_reaper(child);
+                spawn_child_reaper(
+                    child,
+                    ser,
+                    pid,
+                    self.screen_off_serials.clone(),
+                    self.adb_screen_off_serials.clone(),
+                    self.adb_screen_is_off.clone(),
+                    self.screen_off_pid.clone(),
+                );
                 Ok(())
             }
             Err(e) => {
@@ -144,11 +172,11 @@ impl ScrcpyManager {
 
     pub fn turn_tablet_screen_on(&self, serial: &str) -> Result<()> {
         let ser = self.resolve_screen_serial(serial);
-        let removed_pid = self
-            .screen_off_serials
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&ser);
+        let (removed_pid, is_remaining_empty) = {
+            let mut guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            let r = guard.remove(&ser);
+            (r, guard.is_empty())
+        };
         self.adb_screen_off_serials
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -160,7 +188,15 @@ impl ScrcpyManager {
             .is_empty();
         *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = any_adb_off;
 
-        let legacy_pid = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let legacy_pid = if removed_pid.is_none() && is_remaining_empty {
+            self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
+        } else {
+            let mut lp = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
+            if *lp == removed_pid && removed_pid.is_some() {
+                *lp = None;
+            }
+            None
+        };
         if let Some(pid) = removed_pid.or(legacy_pid)
             && pid > 1
         {
@@ -181,10 +217,11 @@ impl ScrcpyManager {
                 .is_empty();
             *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = any_mirror_off;
             if was_off {
+                let s_alt = ser.clone();
                 if tokio::runtime::Handle::try_current().is_ok() {
-                    tokio::task::spawn_blocking(crate::window::focus::send_alt_o_to_mirror);
+                    tokio::task::spawn_blocking(move || crate::window::focus::send_alt_o_to_mirror_for(&s_alt));
                 } else {
-                    let _ = crate::window::focus::send_alt_o_to_mirror();
+                    let _ = crate::window::focus::send_alt_o_to_mirror_for(&s_alt);
                 }
             }
         }
@@ -214,12 +251,20 @@ impl ScrcpyManager {
 
     pub fn power_off_tablet(&self, serial: &str) -> Result<()> {
         let ser = self.resolve_screen_serial(serial);
-        let removed_pid = self
-            .screen_off_serials
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&ser);
-        let legacy_pid = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let (removed_pid, is_remaining_empty) = {
+            let mut guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            let r = guard.remove(&ser);
+            (r, guard.is_empty())
+        };
+        let legacy_pid = if removed_pid.is_none() && is_remaining_empty {
+            self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
+        } else {
+            let mut lp = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
+            if *lp == removed_pid && removed_pid.is_some() {
+                *lp = None;
+            }
+            None
+        };
         if let Some(pid) = removed_pid.or(legacy_pid)
             && pid > 1
         {
@@ -285,7 +330,8 @@ impl ScrcpyManager {
         let ser = self.resolve_screen_serial(serial);
         // 1. Si le miroir est actif sur cet appareil, basculer directement via Alt+o sans bloquer Tokio
         if self.is_device_mirror_active(&ser) {
-            let triggered = tokio::task::spawn_blocking(crate::window::focus::send_alt_o_to_mirror)
+            let s_alt = ser.clone();
+            let triggered = tokio::task::spawn_blocking(move || crate::window::focus::send_alt_o_to_mirror_for(&s_alt))
                 .await
                 .unwrap_or(false);
             if triggered {
@@ -368,11 +414,19 @@ impl ScrcpyManager {
                     self.adb_screen_off_serials
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
-                        .insert(ser);
+                        .insert(ser.clone());
                     *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = Some(pid);
                     *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = true;
                     self.assign_to_job(pid);
-                    spawn_child_reaper(child);
+                    spawn_child_reaper(
+                        child,
+                        ser,
+                        pid,
+                        self.screen_off_serials.clone(),
+                        self.adb_screen_off_serials.clone(),
+                        self.adb_screen_is_off.clone(),
+                        self.screen_off_pid.clone(),
+                    );
                     Ok(true) // Écran éteint
                 }
                 Err(e) => {

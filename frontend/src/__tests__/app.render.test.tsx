@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from '../App';
+import { classifyAlmanaxBonus, resolveAccountClass } from '../types/dtsync';
 
 afterEach(() => {
   cleanup();
@@ -52,5 +53,30 @@ describe('DTSync App rendered UI & accessibility', () => {
     const usbTab = container.querySelector('#btn-wifi-tab-usb') as HTMLButtonElement;
     fireEvent.click(usbTab);
     expect(container.querySelector('#usb-debug-test-banner')).not.toBeNull();
+  });
+
+  it('exposes F1-F8 slot cards, auto-tile launch toggle, team memo input and Fair-Play helpers', () => {
+    const { container } = render(<App />);
+
+    const memo = container.querySelector('#team-note-input') as HTMLInputElement;
+    expect(memo).not.toBeNull();
+    fireEvent.change(memo, { target: { value: 'Donjon Bworker Zaap Sufokia' } });
+    expect(memo.value).toBe('Donjon Bworker Zaap Sufokia');
+
+    const formatTab = container.querySelector('#tab-btn-screen') as HTMLButtonElement;
+    fireEvent.click(formatTab);
+    expect(container.querySelector('#btn-toggle-auto-tile-after-launch')).not.toBeNull();
+
+    const sysTab = container.querySelector('#tab-btn-maintenance') as HTMLButtonElement;
+    fireEvent.click(sysTab);
+    for (let slot = 1; slot <= 8; slot++) {
+      expect(container.querySelector(`#slot-card-${slot}`)).not.toBeNull();
+    }
+
+    expect(classifyAlmanaxBonus('+50% XP récolte', '')?.badge).toBe('XP+');
+    expect(classifyAlmanaxBonus('Économie de 15% sur les ingrédients', '')?.badge).toBe('Éco+');
+    expect(classifyAlmanaxBonus('Drop augmenté', '')?.badge).toBe('Drop+');
+    expect(resolveAccountClass({ 'SER_A:0': 'iop', 'SER_B:0': 'cra' }, 'SER_A', 0)?.name).toBe('Iop');
+    expect(resolveAccountClass({ 'SER_A:0': 'iop', 'SER_B:0': 'cra' }, 'SER_B', 0)?.name).toBe('Crâ');
   });
 });

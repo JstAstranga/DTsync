@@ -48,3 +48,6 @@ jobs:
 
       - name: Run Rust test suite
         run: cargo test
+
+      - name: Verify Release build
+        run: cargo build --release

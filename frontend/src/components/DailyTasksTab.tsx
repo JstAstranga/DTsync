@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
+import { resolveAccountClass } from '../types/dtsync';
 
 export const DailyTasksTab: React.FC = () => {
   const { t } = useI18n();
@@ -14,6 +15,7 @@ export const DailyTasksTab: React.FC = () => {
     deviceInfo,
     accountsDetected,
     accountAliases,
+    accountClasses,
   } = useDtsync();
   const [newTaskTitle, setNewTaskTitle] = useState('');
 
@@ -24,16 +26,24 @@ export const DailyTasksTab: React.FC = () => {
         : deviceInfo.is_connected
           ? [{ serial: deviceInfo.serial, accounts: accountsDetected }]
           : [];
-    const readyAccounts: Array<{ slotNum: number; label: string }> = [];
+    const readyAccounts: Array<{
+      slotNum: number;
+      label: string;
+      classColor?: string;
+      className?: string;
+    }> = [];
     let counter = 1;
     for (const d of devs) {
       for (const acc of d.accounts || []) {
         if (acc.state === 'Ready') {
           const uid = acc.user_id ?? acc.slot;
           const alias = accountAliases[uid]?.trim();
+          const cls = resolveAccountClass(accountClasses, d.serial || '', uid);
           readyAccounts.push({
             slotNum: counter,
             label: alias || acc.display_name || `Compte ${counter}`,
+            classColor: cls?.color,
+            className: cls?.name,
           });
           counter += 1;
         }
@@ -42,9 +52,12 @@ export const DailyTasksTab: React.FC = () => {
     const total = Math.max(3, Math.min(8, readyAccounts.length));
     return Array.from({ length: total }, (_, idx) => ({
       slotNum: idx + 1,
-      label: readyAccounts[idx]?.label || `Compte ${idx + 1}`,
+      label: readyAccounts[idx]?.className
+        ? `${readyAccounts[idx].label} (${readyAccounts[idx].className})`
+        : readyAccounts[idx]?.label || `Compte ${idx + 1}`,
+      classColor: readyAccounts[idx]?.classColor,
     }));
-  }, [multiDevices, deviceInfo, accountsDetected, accountAliases]);
+  }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses]);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +71,7 @@ export const DailyTasksTab: React.FC = () => {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Tâches Quotidiennes (Équipe)
+            {t('daily_hdr', 'Tâches Quotidiennes (Équipe)')}
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
             {t('daily_sub')} ({dailyPlanner.date})
@@ -69,14 +82,24 @@ export const DailyTasksTab: React.FC = () => {
           onClick={resetDailyPlanner}
           className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0"
         >
-          Réinitialiser
+          {t('daily_reset_btn', 'Réinitialiser')}
         </button>
       </div>
 
       <div className="flex items-center justify-end gap-2 text-[11px] font-semibold text-[var(--text-muted)] pr-2">
         {accountColumns.map((col) => (
-          <span key={col.slotNum} title={col.label} className="w-5 text-center tabular-nums">
-            C{col.slotNum}
+          <span
+            key={col.slotNum}
+            title={col.label}
+            className="w-5 inline-flex flex-col items-center tabular-nums leading-none gap-0.5"
+          >
+            <span>C{col.slotNum}</span>
+            {col.classColor && (
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ backgroundColor: col.classColor }}
+              />
+            )}
           </span>
         ))}
       </div>

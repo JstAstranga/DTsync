@@ -70,8 +70,93 @@ impl AdbClient {
     }
 
     pub async fn toggle_mute(&self, serial: &str) -> Result<()> {
-        self.shell_async(serial, &["input", "keyevent", "164"]).await?;
+        let currently_muted = self.is_media_muted(serial).await.unwrap_or(false);
+        let _ = self.set_media_muted(serial, !currently_muted).await?;
         Ok(())
+    }
+
+    pub async fn get_media_mute_state(&self, serial: &str) -> Option<(bool, Option<u32>)> {
+        if let Ok(out) = self.shell_async(serial, &["dumpsys", "audio"]).await
+            && let Some(parsed) = parse_music_audio_state(&out)
+        {
+            return Some(parsed);
+        }
+        if let Ok(out) = self
+            .shell_async(serial, &["cmd", "media_session", "volume", "--stream", "3", "--get"])
+            .await
+            && let Some(vol) = parse_media_session_volume(&out)
+        {
+            return Some((vol == 0, Some(vol)));
+        }
+        None
+    }
+
+    pub async fn is_media_muted(&self, serial: &str) -> Option<bool> {
+        self.get_media_mute_state(serial)
+            .await
+            .map(|(muted_flag, vol)| is_music_muted_state(muted_flag, vol))
+    }
+
+    /// Deterministically mutes or unmutes `STREAM_MUSIC` on the device without blind toggle inversion.
+    pub async fn set_media_muted(&self, serial: &str, target_muted: bool) -> Result<bool> {
+        static PRE_MUTE_VOLUMES: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<String, u32>>,
+        > = std::sync::OnceLock::new();
+        let saved_vols = PRE_MUTE_VOLUMES.get_or_init(|| {
+            std::sync::Mutex::new(std::collections::HashMap::new())
+        });
+
+        let state = self.get_media_mute_state(serial).await;
+        let (curr_flag, curr_vol) = state.unwrap_or((false, None));
+        let currently_muted = is_music_muted_state(curr_flag, curr_vol);
+
+        if let Some(v) = curr_vol
+            && v > 0
+            && let Ok(mut map) = saved_vols.lock()
+        {
+            map.insert(serial.to_string(), v);
+        }
+
+        if target_muted {
+            if !currently_muted {
+                let _ = self.shell_async(serial, &["input", "keyevent", "164"]).await;
+                let after = self.get_media_mute_state(serial).await;
+                let is_now_muted = after.is_some_and(|(m, v)| is_music_muted_state(m, v));
+                if !is_now_muted {
+                    let _ = self
+                        .shell_async(
+                            serial,
+                            &["cmd", "media_session", "volume", "--stream", "3", "--set", "0"],
+                        )
+                        .await;
+                }
+            }
+            return Ok(self.is_media_muted(serial).await.unwrap_or(true));
+        }
+
+        if curr_flag {
+            let _ = self.shell_async(serial, &["input", "keyevent", "164"]).await;
+        }
+        let after = self.get_media_mute_state(serial).await;
+        if let Some((_, Some(0))) = after {
+            let restore_vol = saved_vols
+                .lock()
+                .ok()
+                .and_then(|m| m.get(serial).copied())
+                .filter(|v| *v > 0)
+                .unwrap_or(5);
+            let vol_str = restore_vol.to_string();
+            let _ = self
+                .shell_async(
+                    serial,
+                    &["cmd", "media_session", "volume", "--stream", "3", "--set", &vol_str],
+                )
+                .await;
+        } else if !curr_flag && state.is_none() {
+            let _ = self.shell_async(serial, &["input", "keyevent", "164"]).await;
+        }
+
+        Ok(self.is_media_muted(serial).await.unwrap_or(false))
     }
 
     pub async fn purge_cache(&self, serial: &str) -> Result<u64> {
@@ -108,6 +193,61 @@ impl AdbClient {
             }
         false
     }
+}
+
+pub fn is_music_muted_state(muted_flag: bool, volume: Option<u32>) -> bool {
+    muted_flag || volume == Some(0)
+}
+
+pub fn parse_media_session_volume(output: &str) -> Option<u32> {
+    for line in output.lines() {
+        if let Some(pos) = line.find("volume is ") {
+            let rest = &line[pos + "volume is ".len()..];
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(v) = digits.parse::<u32>() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_music_audio_state(dumpsys_audio_output: &str) -> Option<(bool, Option<u32>)> {
+    let mut in_music = false;
+    let mut muted: Option<bool> = None;
+    let mut volume: Option<u32> = None;
+
+    for raw_line in dumpsys_audio_output.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("- STREAM_MUSIC:") || trimmed == "STREAM_MUSIC:" {
+            in_music = true;
+            continue;
+        }
+        if !in_music {
+            continue;
+        }
+        if trimmed.starts_with("- STREAM_") || trimmed.starts_with("- VOLUME GROUP") {
+            break;
+        }
+        if let Some(val) = trimmed.strip_prefix("Muted:") {
+            let v = val.trim();
+            if v.eq_ignore_ascii_case("true") {
+                muted = Some(true);
+            } else if v.eq_ignore_ascii_case("false") {
+                muted = Some(false);
+            }
+        } else if let Some(val) = trimmed.strip_prefix("streamVolume:") {
+            let digits: String = val.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(v) = digits.parse::<u32>() {
+                volume = Some(v);
+            }
+        }
+        if muted.is_some() && volume.is_some() {
+            break;
+        }
+    }
+
+    muted.map(|m| (m, volume))
 }
 
 pub fn parse_device_locked_from_trust(output: &str) -> Option<bool> {

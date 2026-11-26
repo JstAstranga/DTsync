@@ -228,10 +228,16 @@ impl ScrcpyManager {
         let physical_keyboard = self.is_physical_keyboard_enabled();
 
         // Terminate only this device's background screen-off keeper process to prevent resource contention
-        if let Some(pid) = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(serial) {
-            kill_process_by_pid(pid);
-        } else if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            kill_process_by_pid(pid);
+        {
+            let mut off_guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(pid) = off_guard.remove(serial) {
+                kill_process_by_pid(pid);
+            } else if off_guard.is_empty()
+                && let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
+            {
+                kill_process_by_pid(pid);
+            }
+            self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(serial);
         }
 
         // Ensure device is awake and responsive (prevents black screen on Tab S10 Ultra / Android 14)
@@ -243,6 +249,7 @@ impl ScrcpyManager {
         let _ = self.adb.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
 
         // Ensure non-zero Android user profile is awake and initialized prior to scrcpy attach
+        self.sync_clone_package_for_slot(serial, user_id).await;
         let (target_uid, _) = self.resolve_account_target(serial, user_id);
         if target_uid != 0 {
             let _ = self.adb.shell_async(serial, &["am", "start-user", &target_uid.to_string()]).await;
@@ -272,11 +279,13 @@ impl ScrcpyManager {
         cmd.env("ADB", self.adb.absolute_adb_path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let mut child: Child = cmd.spawn().with_context(|| format!("Failed to spawn scrcpy for {}", account_name))?;
-        if let Some(pid) = child.id() {
+        let child_pid_for_exit = child.id();
+        if let Some(pid) = child_pid_for_exit {
             if let Some(ref tx) = log_tx {
                 let _ = tx.send(format!("[SCRCPY] Processus scrcpy démarré (PID: {}) pour Compte {} ({}) sur {}. Initialisation du flux...", pid, slot, account_name, if serial.is_empty() { "USB" } else { serial })).await;
             }
             self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).insert((serial.to_string(), user_id), pid);
+            crate::window::placement::register_pid_user(pid, serial, user_id);
             self.assign_to_job(pid);
         }
 
@@ -284,6 +293,7 @@ impl ScrcpyManager {
         if let Some(pid) = child.id() {
             let uid = user_id;
             let acc = account_name.to_string();
+            let ser_for_layout = serial.to_string();
             tokio::spawn(async move {
                 #[cfg(windows)]
                 {
@@ -324,7 +334,8 @@ impl ScrcpyManager {
                         let h = found_hwnd as HWND;
                         let auto_max = crate::window::placement::is_auto_maximize_enabled();
                         let saved = if crate::window::placement::is_layout_persistence_enabled() {
-                            crate::window::placement::get_placement_for_user(uid)
+                            crate::window::placement::get_placement_for_device_user(&ser_for_layout, uid)
+                                .or_else(|| crate::window::placement::get_placement_for_user(uid))
                                 .or_else(|| crate::window::placement::get_placement_for_account(&acc))
                         } else {
                             None
@@ -351,7 +362,7 @@ impl ScrcpyManager {
                     }
                 }
                 #[cfg(not(windows))]
-                let _ = (uid, acc);
+                let _ = (uid, acc, ser_for_layout);
             });
         }
 
@@ -366,16 +377,23 @@ impl ScrcpyManager {
         let ser_watch = serial.to_string();
         tokio::spawn(async move {
             let status = child.wait().await;
+            if let Some(pid) = child_pid_for_exit {
+                crate::window::placement::unregister_pid_user(pid);
+            }
             dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
             dev_disp_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
             if let Some(ref tx) = tx_watch {
-                let _ = tx.send(format!("[SESSION_CLOSED] {}", user_id)).await;
+                if !ser_watch.is_empty() {
+                    let _ = tx.send(format!("[DEVICE_ACCOUNT_STATE] {} {} false", ser_watch, user_id)).await;
+                } else {
+                    let _ = tx.send(format!("[SESSION_CLOSED] {}", user_id)).await;
+                }
                 let code_msg = status.map(|s| format!("(Code: {:?})", s.code())).unwrap_or_else(|e| format!(": {}", e));
                 let _ = tx.send(format!("[DTSync] Session terminée pour User {} {}.", user_id, code_msg)).await;
             }
-            if dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).is_empty() && !mgr_watch.is_mirror_active() {
+            if !mgr_watch.has_active_instance_on(&ser_watch) && !mgr_watch.is_device_mirror_active(&ser_watch) {
                 let _ = mgr_watch.power_off_tablet(&ser_watch);
-                if let Some(ref tx) = tx_watch {
+                if let Some(ref tx) = tx_watch && dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).is_empty() && !mgr_watch.is_mirror_active() {
                     let _ = tx.send("[SCREEN_STATE] true".to_string()).await;
                     let _ = tx.send("[LIVE_FPS] --".to_string()).await;
                 }

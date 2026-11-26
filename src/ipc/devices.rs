@@ -5,8 +5,7 @@ use crate::window;
 
 use super::{
     broadcast_devices_and_accounts, emit_capture_status, report_no_device_reason,
-    resolve_serial_async, spawn_scrcpy_log_forwarder, IpcContext, IpcMessage, MultiDeviceItem,
-    UserEvent,
+    resolve_serial_async, spawn_scrcpy_log_forwarder, IpcContext, IpcMessage, UserEvent,
 };
 
 #[derive(serde::Serialize)]
@@ -26,32 +25,37 @@ struct DiagnosticReport {
 pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> bool {
     match action_norm {
         "toggle_battery_protect" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
+            let msg_clone = msg.clone();
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
+                let serials =
+                    super::resolve_target_serials_async(&adb_ref, &scrcpy_ref, &serial_inner, &msg_clone)
+                        .await;
+                if serials.is_empty() {
                     let _ = proxy_ref.send_event(UserEvent::Log(
                         "[WARN] Aucun appareil connecté pour régler la protection batterie.".into(),
                     ));
                     return;
                 }
-                match adb_ref.toggle_battery_protection_80(&serial).await {
-                    Ok(enabled) => {
-                        let msg = if enabled {
-                            "[SUCCESS] Bypass batterie 80% activé (chauffe USB réduite)."
-                        } else {
-                            "[INFO] Protection batterie 80% désactivée (charge normale 100%)."
-                        };
-                        let _ = proxy_ref.send_event(UserEvent::Log(msg.into()));
-                    }
-                    Err(e) => {
-                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                            "[ERROR] Réglage batterie impossible : {}",
-                            e
-                        )));
+                for serial in serials {
+                    match adb_ref.toggle_battery_protection_80(&serial).await {
+                        Ok(enabled) => {
+                            let msg_txt = if enabled {
+                                format!("[SUCCESS] Bypass batterie 80% activé sur {} (chauffe USB réduite).", serial)
+                            } else {
+                                format!("[INFO] Protection batterie 80% désactivée sur {} (charge normale 100%).", serial)
+                            };
+                            let _ = proxy_ref.send_event(UserEvent::Log(msg_txt));
+                        }
+                        Err(e) => {
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[ERROR] Réglage batterie impossible ({}) : {}",
+                                serial, e
+                            )));
+                        }
                     }
                 }
             });
@@ -162,6 +166,13 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     "[SUCCESS] Appareil {} réactivé.",
                     ser
                 )));
+                let adb_ref = ctx.adb.clone();
+                let scrcpy_ref = ctx.scrcpy.clone();
+                let proxy_ref = ctx.proxy.clone();
+                let paused_ref = ctx.paused_devices.clone();
+                ctx.rt_handle.spawn(async move {
+                    broadcast_devices_and_accounts(&adb_ref, &scrcpy_ref, &proxy_ref, &paused_ref, &ser).await;
+                });
             }
             true
         }
@@ -431,130 +442,177 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             });
             true
         }
-        "toggle_tablet_screen" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+        "toggle_tablet_screen" | "turn_screen_off" | "turn_tablet_screen_off" => {
+            let msg_clone = msg.clone();
+            let force_off = matches!(action_norm, "turn_screen_off" | "turn_tablet_screen_off");
+            let desired_off = if force_off { msg.enabled != Some(false) } else { false };
             let adb_ref = ctx.adb.clone();
             let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
+                let serials =
+                    super::resolve_target_serials_async(&adb_ref, &scrcpy_ref, &serial_inner, &msg_clone)
+                        .await;
+                if serials.is_empty() {
                     let _ = proxy_ref.send_event(UserEvent::Log(
                         "[WARN] Aucun appareil connecté pour contrôler l'écran.".into(),
                     ));
                     return;
                 }
-                match scrcpy_ref.toggle_tablet_screen(&serial).await {
-                    Ok(is_off) => {
-                        let _ = proxy_ref.send_event(UserEvent::TabletScreenState(is_off));
-                        let txt = if is_off {
-                            "[SUCCESS] Dalle de l'appareil éteinte pendant le jeu PC."
+                for serial in serials {
+                    let result = if force_off {
+                        if desired_off {
+                            scrcpy_ref.turn_tablet_screen_off(&serial).await.map(|_| true)
                         } else {
-                            "[SUCCESS] Écran de l'appareil rallumé."
-                        };
-                        let _ = proxy_ref.send_event(UserEvent::Log(txt.into()));
-                    }
-                    Err(e) => {
-                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                            "[ERROR] Contrôle écran impossible : {}",
-                            e
-                        )));
+                            let _ = scrcpy_ref.turn_tablet_screen_on(&serial);
+                            Ok(false)
+                        }
+                    } else {
+                        scrcpy_ref.toggle_tablet_screen(&serial).await
+                    };
+                    match result {
+                        Ok(is_off) => {
+                            let _ = proxy_ref.send_event(UserEvent::TabletScreenState(is_off));
+                            let txt = if is_off {
+                                format!("[SUCCESS] Dalle de {} éteinte pendant le jeu PC.", serial)
+                            } else {
+                                format!("[SUCCESS] Écran de {} rallumé.", serial)
+                            };
+                            let _ = proxy_ref.send_event(UserEvent::Log(txt));
+                        }
+                        Err(e) => {
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[ERROR] Contrôle écran impossible ({}) : {}",
+                                serial, e
+                            )));
+                        }
                     }
                 }
             });
             true
         }
         "toggle_power_button" | "power_menu" | "power_button" | "toggle_power" | "power" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let msg_clone = msg.clone();
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    return;
-                }
-                if let Err(e) = adb_ref.toggle_power_button(&serial).await {
-                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                        "[ERROR] Bouton Power : {}",
-                        e
-                    )));
-                } else {
-                    let _ = proxy_ref.send_event(UserEvent::Log(
-                        "[SUCCESS] Signal Power envoyé à l'appareil.".into(),
-                    ));
+                let serials =
+                    super::resolve_target_serials_async(&adb_ref, &scrcpy_ref, &serial_inner, &msg_clone)
+                        .await;
+                for serial in serials {
+                    if let Err(e) = adb_ref.toggle_power_button(&serial).await {
+                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                            "[ERROR] Bouton Power ({}) : {}",
+                            serial, e
+                        )));
+                    } else {
+                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                            "[SUCCESS] Signal Power envoyé à {}.",
+                            serial
+                        )));
+                    }
                 }
             });
             true
         }
         "toggle_mute" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let msg_clone = msg.clone();
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
+            let target_muted = msg.enabled.unwrap_or(true);
+            let mute_ts_ref = ctx.last_mute_toggle_at.clone();
+            if let Ok(mut guard) = mute_ts_ref.lock() {
+                *guard = Some(std::time::Instant::now());
+            }
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    return;
+                let serials =
+                    super::resolve_target_serials_async(&adb_ref, &scrcpy_ref, &serial_inner, &msg_clone)
+                        .await;
+                let active_ser = serial_inner.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                let mut ui_muted: Option<bool> = None;
+                for serial in serials {
+                    match adb_ref.set_media_muted(&serial, target_muted).await {
+                        Err(e) => {
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[ERROR] Contrôle son ({}) : {}",
+                                serial, e
+                            )));
+                        }
+                        Ok(real_muted) => {
+                            if serial == active_ser || ui_muted.is_none() {
+                                ui_muted = Some(real_muted);
+                            }
+                            let label = if real_muted { "coupé" } else { "réactivé" };
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[SUCCESS] Son de {} {}.",
+                                serial, label
+                            )));
+                        }
+                    }
                 }
-                if let Err(e) = adb_ref.toggle_mute(&serial).await {
-                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                        "[ERROR] Contrôle son : {}",
-                        e
-                    )));
-                } else {
-                    let _ = proxy_ref.send_event(UserEvent::Log(
-                        "[SUCCESS] Son de l'appareil basculé.".into(),
-                    ));
+                if let Ok(mut guard) = mute_ts_ref.lock() {
+                    *guard = Some(std::time::Instant::now());
+                }
+                if let Some(muted) = ui_muted {
+                    let _ = proxy_ref.send_event(UserEvent::MuteState(muted));
                 }
             });
             true
         }
         "toggle_auto_rotation" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let msg_clone = msg.clone();
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
             let enabled = msg.enabled.unwrap_or(true);
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    return;
+                let serials =
+                    super::resolve_target_serials_async(&adb_ref, &scrcpy_ref, &serial_inner, &msg_clone)
+                        .await;
+                for serial in serials {
+                    let _ = adb_ref.set_auto_rotation(&serial, enabled).await;
+                    let (auto_rot, _) = adb_ref.get_screen_rotation(&serial).await;
+                    let _ = proxy_ref.send_event(UserEvent::AutoRotationState(auto_rot));
+                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                        "[INFO] Rotation automatique ({}) : {}.",
+                        serial,
+                        if auto_rot { "Activée" } else { "Désactivée" }
+                    )));
                 }
-                let _ = adb_ref.set_auto_rotation(&serial, enabled).await;
-                let (auto_rot, _) = adb_ref.get_screen_rotation(&serial).await;
-                let _ = proxy_ref.send_event(UserEvent::AutoRotationState(auto_rot));
-                let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                    "[INFO] Rotation automatique : {}.",
-                    if auto_rot { "Activée" } else { "Désactivée" }
-                )));
             });
             true
         }
         "rotate_screen" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let msg_clone = msg.clone();
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
             let rot = msg.rotation.unwrap_or(0);
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    return;
-                }
-                let _ = adb_ref.rotate_screen(&serial, rot).await;
-                let _ = proxy_ref.send_event(UserEvent::AutoRotationState(false));
+                let serials =
+                    super::resolve_target_serials_async(&adb_ref, &scrcpy_ref, &serial_inner, &msg_clone)
+                        .await;
                 let deg = match rot {
                     0 => "Portrait",
                     1 => "Paysage (90°)",
                     2 => "Portrait inversé",
                     _ => "Paysage inversé",
                 };
-                let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                    "[INFO] Orientation réglée : {}.",
-                    deg
-                )));
+                for serial in serials {
+                    let _ = adb_ref.rotate_screen(&serial, rot).await;
+                    let _ = proxy_ref.send_event(UserEvent::AutoRotationState(false));
+                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                        "[INFO] Orientation ({}) réglée : {}.",
+                        serial, deg
+                    )));
+                }
             });
             true
         }
@@ -571,6 +629,13 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     "[ACTION] Appareil renommé : {}",
                     custom_name
                 )));
+                let adb_ref = ctx.adb.clone();
+                let scrcpy_ref = ctx.scrcpy.clone();
+                let proxy_ref = ctx.proxy.clone();
+                let paused_ref = ctx.paused_devices.clone();
+                ctx.rt_handle.spawn(async move {
+                    broadcast_devices_and_accounts(&adb_ref, &scrcpy_ref, &proxy_ref, &paused_ref, &target_serial).await;
+                });
             }
             true
         }
@@ -890,29 +955,30 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                 let preferred_serial = explicit_ser
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or_else(|| current_serial.clone());
+                let is_wifi_ser = |s: &str| s.contains(':') || s.contains("_adb-tls-connect");
                 let active_wifi_dev = devs
                     .iter()
-                    .find(|d| d.serial == preferred_serial && d.serial.contains(':'))
-                    .or_else(|| devs.iter().find(|d| d.serial.contains(':')))
+                    .find(|d| d.serial == preferred_serial && is_wifi_ser(&d.serial))
+                    .or_else(|| devs.iter().find(|d| is_wifi_ser(&d.serial)))
                     .map(|d| d.serial.clone());
                 let active_usb_dev = devs
                     .iter()
-                    .find(|d| d.serial == preferred_serial && !d.serial.contains(':'))
-                    .or_else(|| devs.iter().find(|d| !d.serial.contains(':')))
+                    .find(|d| d.serial == preferred_serial && !is_wifi_ser(&d.serial))
+                    .or_else(|| devs.iter().find(|d| !is_wifi_ser(&d.serial)))
                     .map(|d| d.serial.clone());
-                let is_wifi_connected = if preferred_serial.contains(':') {
+                let is_wifi_connected = if is_wifi_ser(&preferred_serial) {
                     devs.iter().any(|d| d.serial == preferred_serial) || current_serial == preferred_serial
-                } else if devs.iter().any(|d| d.serial == preferred_serial && !d.serial.contains(':')) {
+                } else if devs.iter().any(|d| d.serial == preferred_serial && !is_wifi_ser(&d.serial)) {
                     false
                 } else {
-                    active_wifi_dev.is_some() || current_serial.contains(':')
+                    active_wifi_dev.is_some() || is_wifi_ser(&current_serial)
                 };
                 let is_explicit_disconnect =
                     action == "disconnect_wifi" || action == "disable_wifi_mode";
 
                 if is_explicit_disconnect || (action.contains("toggle") && is_wifi_connected) {
                     let wifi_endpoint = active_wifi_dev.or_else(|| {
-                        if current_serial.contains(':') {
+                        if is_wifi_ser(&current_serial) {
                             Some(current_serial.clone())
                         } else {
                             None
@@ -929,7 +995,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                                 .await
                                 .unwrap_or_default()
                                 .into_iter()
-                                .find(|d| !d.serial.contains(':'))
+                                .find(|d| !is_wifi_ser(&d.serial))
                                 .map(|d| d.serial)
                                 .unwrap_or_default();
                             *serial_target.lock().unwrap_or_else(|p| p.into_inner()) =
@@ -1142,18 +1208,28 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             ctx.rt_handle.spawn(async move {
                 match adb_ref.pair_wireless_device(&pair_endpoint, &code).await {
                     Ok(_) => {
-                        tokio::time::sleep(Duration::from_millis(500)).await;
                         let mut candidates = Vec::new();
-                        let mut mdns_cmd = tokio::process::Command::new(&adb_ref.adb_path);
-                        #[cfg(windows)]
-                        mdns_cmd.creation_flags(0x08000000);
-                        mdns_cmd.arg("mdns").arg("services");
-                        if let Ok(mdns_out) = mdns_cmd.output().await {
-                            let stdout = String::from_utf8_lossy(&mdns_out.stdout);
-                            for (_n, m_ip, m_port) in crate::adb::wifi::parse_mdns_services(&stdout) {
-                                if m_ip == ip_clean && m_port != pair_port {
-                                    candidates.push(format!("{}:{}", m_ip, m_port));
+                        for _attempt in 0..4 {
+                            tokio::time::sleep(Duration::from_millis(600)).await;
+                            let mut mdns_cmd = tokio::process::Command::new(&adb_ref.adb_path);
+                            #[cfg(windows)]
+                            mdns_cmd.creation_flags(0x08000000);
+                            mdns_cmd.stdin(std::process::Stdio::null());
+                            mdns_cmd.kill_on_drop(true);
+                            mdns_cmd.arg("mdns").arg("services");
+                            if let Ok(Ok(mdns_out)) = tokio::time::timeout(Duration::from_secs(3), mdns_cmd.output()).await {
+                                let stdout = String::from_utf8_lossy(&mdns_out.stdout);
+                                for (_n, m_ip, m_port) in crate::adb::wifi::parse_mdns_services(&stdout) {
+                                    if m_ip == ip_clean && m_port != pair_port {
+                                        let ep = format!("{}:{}", m_ip, m_port);
+                                        if !candidates.contains(&ep) {
+                                            candidates.push(ep);
+                                        }
+                                    }
                                 }
+                            }
+                            if !candidates.is_empty() {
+                                break;
                             }
                         }
                         if connect_port != 0 && connect_port != pair_port && connect_port != 5555 {
@@ -1182,8 +1258,10 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                             let mut tcpip_cmd = tokio::process::Command::new(&adb_ref.adb_path);
                             #[cfg(windows)]
                             tcpip_cmd.creation_flags(0x08000000);
+                            tcpip_cmd.stdin(std::process::Stdio::null());
+                            tcpip_cmd.kill_on_drop(true);
                             tcpip_cmd.arg("-s").arg(&wifi_serial).arg("tcpip").arg("5555");
-                            let _ = tcpip_cmd.output().await;
+                            let _ = tokio::time::timeout(Duration::from_secs(4), tcpip_cmd.output()).await;
                             tokio::time::sleep(Duration::from_millis(700)).await;
                             let std_5555 = format!("{}:5555", ip_clean);
                             if let Ok(ser_5555) = adb_ref.connect_wifi_endpoint(&std_5555).await {
@@ -1317,27 +1395,34 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     if is_paired && run_flag.load(std::sync::atomic::Ordering::Relaxed) {
                         let _ = proxy_task
                             .send_event(UserEvent::QrPairingStatus("connecting".to_string()));
-                        tokio::time::sleep(Duration::from_millis(1500)).await;
                         let mut connect_port = 5555u16;
-                        let mut mdns_cmd = tokio::process::Command::new(&adb_path);
-                        #[cfg(windows)]
-                        mdns_cmd.creation_flags(0x08000000);
-                        mdns_cmd.stdin(std::process::Stdio::null());
-                        mdns_cmd.kill_on_drop(true);
-                        mdns_cmd.arg("mdns").arg("services");
-                        if let Ok(Ok(m_out)) = tokio::time::timeout(Duration::from_secs(3), mdns_cmd.output()).await {
-                            let m_txt = String::from_utf8_lossy(&m_out.stdout);
-                            for line in m_txt.lines() {
-                                if line.contains("_adb-tls-connect") && line.contains(&target_ip) {
-                                    for p in line.split_whitespace() {
-                                        if let Some((ip, port_s)) = p.split_once(':')
-                                            && ip == target_ip
-                                            && let Ok(cp) = port_s.parse::<u16>()
-                                        {
-                                            connect_port = cp;
+                        for _attempt in 0..4 {
+                            tokio::time::sleep(Duration::from_millis(750)).await;
+                            let mut mdns_cmd = tokio::process::Command::new(&adb_path);
+                            #[cfg(windows)]
+                            mdns_cmd.creation_flags(0x08000000);
+                            mdns_cmd.stdin(std::process::Stdio::null());
+                            mdns_cmd.kill_on_drop(true);
+                            mdns_cmd.arg("mdns").arg("services");
+                            let mut found_port = false;
+                            if let Ok(Ok(m_out)) = tokio::time::timeout(Duration::from_secs(3), mdns_cmd.output()).await {
+                                let m_txt = String::from_utf8_lossy(&m_out.stdout);
+                                for line in m_txt.lines() {
+                                    if line.contains("_adb-tls-connect") && line.contains(&target_ip) {
+                                        for p in line.split_whitespace() {
+                                            if let Some((ip, port_s)) = p.split_once(':')
+                                                && ip == target_ip
+                                                && let Ok(cp) = port_s.parse::<u16>()
+                                            {
+                                                connect_port = cp;
+                                                found_port = true;
+                                            }
                                         }
                                     }
                                 }
+                            }
+                            if found_port {
+                                break;
                             }
                         }
 
@@ -1438,44 +1523,14 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                         let _ = proxy_ref.send_event(UserEvent::DeviceInfo(dev_info.clone()));
                         save_wifi_device_record(&wifi_serial, &dev_info.model, clean_ip, clean_port, &dev_info.hw_serial);
 
-                        let devs = adb_ref.list_devices_async().await.unwrap_or_default();
-                        let custom_names = window::load_device_names();
-                        let mut items = Vec::new();
-                        for dev in &devs {
-                            let info = adb_ref.get_device_info(&dev.serial).await;
-                            let accounts = adb_ref
-                                .detect_accounts_detailed(&dev.serial, &info.manufacturer)
-                                .await;
-                            let vitals = adb_ref.get_vitals(&dev.serial).await;
-                            let custom_name = custom_names.get(&dev.serial).cloned().unwrap_or_else(|| {
-                                if !dev.model.is_empty() { dev.model.clone() } else { info.model.clone() }
-                            });
-                            let is_paused = paused_ref
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner())
-                                .contains(&dev.serial);
-                            items.push(MultiDeviceItem {
-                                serial: dev.serial.clone(),
-                                model: dev.model.clone(),
-                                custom_name,
-                                manufacturer: info.manufacturer,
-                                form_factor: info.form_factor,
-                                connection_type: info.connection_type,
-                                is_connected: true,
-                                is_mirror_active: scrcpy_ref.is_device_mirror_active(&dev.serial),
-                                is_paused,
-                                battery_percent: vitals.battery_percent,
-                                temperature_c: vitals.temperature_c,
-                                latency_ms: vitals.latency_ms,
-                                accounts,
-                            });
-                        }
-                        if let Ok(json) = serde_json::to_string(&items) {
-                            let _ = proxy_ref.send_event(UserEvent::MultiDevicesList(json));
-                        }
-                        if let Some(active_item) = items.iter().find(|i| i.serial == wifi_serial).or_else(|| items.first()) {
-                            let _ = proxy_ref.send_event(UserEvent::AccountsDetected(active_item.accounts.clone()));
-                        }
+                        broadcast_devices_and_accounts(
+                            &adb_ref,
+                            &scrcpy_ref,
+                            &proxy_ref,
+                            &paused_ref,
+                            &wifi_serial,
+                        )
+                        .await;
                         let saved = crate::adb::wifi::load_saved_devices();
                         if let Ok(json) = serde_json::to_string(&saved) {
                             let _ = proxy_ref.send_event(UserEvent::SavedDevicesList(json));

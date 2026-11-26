@@ -37,6 +37,10 @@ THIRD-PARTY TOOLS & INTELLECTUAL PROPERTY NOTICE
      (`uber-apk-signer.jar`, patrickfav/uber-apk-signer) are licensed under the
      Apache License 2.0.
      Sources: https://github.com/REAndroid/APKEditor and https://github.com/patrickfav/uber-apk-signer
+   - Bundled portable Java runtime (`tools/jre/`, generated via `jlink` from
+     Eclipse Temurin / OpenJDK) is licensed under the GNU General Public License,
+     version 2, with the Classpath Exception (full legal notices inside
+     `tools/jre/legal/`). Source: https://adoptium.net/
 
 2. Ankama & DOFUS Touch Notice:
    - DTSync is an independent, community open-source hardware display and window

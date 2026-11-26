@@ -239,12 +239,16 @@ pub fn classify_detected_accounts_with_clones(
     let has_clone_2 = installed_packages.iter().any(|p| p == "com.ankama.dofustouc2" || p == "com.ankama.dofustouch.dtsync2");
     let has_clone_3 = installed_packages.iter().any(|p| p == "com.ankama.dofustouc3" || p == "com.ankama.dofustouch.dtsync3");
 
-    // 1. Check for attached secondary profile (e.g. user 10 or secondary user)
+    // 1. Check for attached secondary profile (e.g. user 10 or work profile), excluding Xiaomi Second Space (11/12/FLAG_FULL)
     let secondary_user = raw_users.iter().find(|u| {
+        let lower = u.raw_name.to_lowercase();
+        let is_second_space = lower.contains("space") || lower.contains("espace");
         u.id != 0
+            && (u.flags & 0x00000400) == 0
+            && !is_second_space
             && ((u.flags & 0x00000020) != 0
                 || u.id == 10
-                || (u.id >= 10 && u.id <= 99 && (u.flags & 0x00000400) == 0))
+                || ((10..=99).contains(&u.id) && u.id != 11 && u.id != 12 && u.id != 13))
     });
 
     // 2. Identify Clone / Dual App Profile (e.g. User 13 or 999)

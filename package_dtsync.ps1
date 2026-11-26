@@ -60,6 +60,24 @@ foreach ($toolFile in $requiredTools) {
     }
 }
 
+$jreSrc = Join-Path $toolsSrc "jre"
+$jreJavaExe = Join-Path $jreSrc "bin\java.exe"
+if (-not (Test-Path $jreJavaExe)) {
+    $jlinkCmd = Get-Command "jlink.exe" -ErrorAction SilentlyContinue
+    if (-not $jlinkCmd) {
+        throw "Missing bundled mini-JRE at $jreJavaExe and jlink.exe was not found on PATH."
+    }
+    Write-Host "Generating lightweight portable JRE at $jreSrc via jlink..."
+    if (Test-Path $jreSrc) { Remove-Item $jreSrc -Recurse -Force }
+    & $jlinkCmd.Source `
+        --add-modules "java.base,java.desktop,java.logging,java.xml,jdk.crypto.ec" `
+        --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
+        --output $jreSrc
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $jreJavaExe)) {
+        throw "Failed to generate portable JRE via jlink"
+    }
+}
+
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
@@ -90,7 +108,7 @@ Compatibilite : PC Windows 10 / 11 (64-bit) + Android uniquement
      Parametres > A propos > appuyez 7 fois sur Numero de version >
      Options pour les developpeurs > Debogage USB.
    - Pour le clonage en 1 clic ("Preparer (1 clic)") sur Compte 2/3/4 :
-     Java 17+ (Eclipse Temurin / Adoptium) doit etre installe sur le PC.
+     le mini-moteur Java portable est deja inclus dans tools\jre (rien a installer).
 
 2. DEMARRAGE RAPIDE :
    - Gardez le dossier "tools" a cote de "DTSync.exe".
@@ -127,6 +145,7 @@ if (Test-Path $iconSrc) {
 foreach ($toolFile in $requiredTools) {
     Copy-Item (Join-Path $toolsSrc $toolFile) (Join-Path $stagingTools $toolFile) -Force
 }
+Copy-Item $jreSrc (Join-Path $stagingTools "jre") -Recurse -Force
 $toolsReadme = Join-Path $toolsSrc "README.md"
 if (Test-Path $toolsReadme) {
     Copy-Item $toolsReadme (Join-Path $stagingTools "README.md") -Force
@@ -177,6 +196,22 @@ foreach ($toolFile in $requiredTools) {
     if ($needsCopy) {
         Copy-Item $srcTool $dstTool -Force
     }
+}
+$portableJre = Join-Path $portableTools "jre"
+$portableJreExe = Join-Path $portableJre "bin\java.exe"
+$needsJreSync = (-not (Test-Path $portableJreExe))
+if (-not $needsJreSync) {
+    $srcRel = Join-Path $jreSrc "release"
+    $dstRel = Join-Path $portableJre "release"
+    if ((Test-Path $srcRel) -and (Test-Path $dstRel)) {
+        $needsJreSync = ((Get-FileHash $srcRel -Algorithm SHA256).Hash -ne (Get-FileHash $dstRel -Algorithm SHA256).Hash)
+    } else {
+        $needsJreSync = $true
+    }
+}
+if ($needsJreSync) {
+    if (Test-Path $portableJre) { Remove-Item $portableJre -Recurse -Force -ErrorAction SilentlyContinue }
+    Copy-Item $jreSrc $portableJre -Recurse -Force
 }
 [System.IO.File]::WriteAllText((Join-Path $portable "README_DEMARRAGE.txt"), $readmeText, [System.Text.UTF8Encoding]::new($false))
 
