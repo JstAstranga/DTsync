@@ -1,0 +1,873 @@
+import React, { useMemo, useState } from 'react';
+import { useI18n } from './I18nProvider';
+import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
+import {
+  IconActivity,
+  IconBook,
+  IconCamera,
+  IconGrid,
+  IconMonitor,
+  IconPencil,
+  IconPlay,
+  IconRefresh,
+  IconSmartphone,
+  IconStop,
+  IconTrash,
+  IconWifi,
+  IconZap,
+} from './Icons';
+import type { DetectedAccountStatus, MultiDeviceItem } from '../types/dtsync';
+
+function getProfileClass(slot: number, kindDesc: string): string {
+  const lower = kindDesc.toLowerCase();
+  if (slot === 1 || lower.includes('principal') || lower.includes('main')) return 'tile-principal';
+  if (
+    lower.includes('island') ||
+    lower.includes('pro') ||
+    lower.includes('work') ||
+    lower.includes('secondaire')
+  ) {
+    return 'tile-island';
+  }
+  return 'tile-clone';
+}
+
+function getCleanAccountName(acc: DetectedAccountStatus): string {
+  return `Compte ${acc.slot}`;
+}
+
+function getShortStatusLabel(acc: DetectedAccountStatus): string {
+  if (acc.status_badge) return acc.status_badge;
+  if (acc.state === 'Ready' || acc.action_type === 'launch') return 'Prêt';
+  if (acc.state === 'NeedInstall') return 'À configurer';
+  return 'Non installé';
+}
+
+export const DevicesSidebar: React.FC = () => {
+  const { t } = useI18n();
+  const { vitals } = useDtsyncTelemetry();
+  const {
+    deviceInfo,
+    multiDevices,
+    accountsDetected,
+    runningAccounts,
+    accountAliases,
+    accountOrder,
+    savedDevices,
+    collapsedDevices,
+    toggleDeviceCollapse,
+    deviceMirrorStates,
+    slotHotkeys,
+    cloneProgress,
+    openModal,
+    openDeleteCloneModal,
+    openRemoveDeviceModal,
+    openWifiConnectModal,
+    deleteSavedDevice,
+    launchAccount,
+    restartAccount,
+    stopAccount,
+    focusAccount,
+    saveAccountAlias,
+    reorderAccounts,
+    toggleDeviceMirror,
+    disconnectDevice,
+    resumeDevice,
+    disconnectAllDevices,
+    refreshDevicesAndAccounts,
+    launchQuickSession,
+    launchDeviceAll,
+    renameDevice,
+    createClone,
+    installDofus,
+    openPlayStore,
+    connectSavedDevice,
+    toggleDeviceAutoConnect,
+    toggleAutoConnectAll,
+    cycleNext,
+    cyclePrev,
+    takeScreenshot,
+  } = useDtsync();
+
+  const [autoAllEnabled, setAutoAllEnabled] = useState<boolean>(false);
+  const [editingDeviceSerial, setEditingDeviceSerial] = useState<string | null>(null);
+  const [editingDeviceText, setEditingDeviceText] = useState<string>('');
+  const [editingAccountUid, setEditingAccountUid] = useState<number | null>(null);
+  const [editingAccountText, setEditingAccountText] = useState<string>('');
+  const [draggedUid, setDraggedUid] = useState<number | null>(null);
+  const [draggedDeviceSerial, setDraggedDeviceSerial] = useState<string | null>(null);
+
+  const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
+    if (multiDevices.length > 0) return multiDevices;
+    if (deviceInfo.is_connected) {
+      return [
+        {
+          serial: deviceInfo.serial || 'primary',
+          model: deviceInfo.model || 'Android Device',
+          custom_name: '',
+          manufacturer: deviceInfo.manufacturer || '',
+          form_factor: deviceInfo.form_factor || 'tablet',
+          connection_type: deviceInfo.connection_type || 'USB',
+          is_connected: true,
+          is_mirror_active: false,
+          is_paused: false,
+          battery_percent: vitals.battery_percent,
+          temperature_c: vitals.temperature_c,
+          latency_ms: vitals.latency_ms,
+          usb_speed: vitals.usb_speed ?? null,
+          accounts: accountsDetected,
+        },
+      ];
+    }
+    return [];
+  }, [multiDevices, deviceInfo, vitals, accountsDetected]);
+
+  const readyCount = useMemo(() => {
+    const allAccounts = effectiveDevices.flatMap((d) => d.accounts || []);
+    return allAccounts.filter((a) => a.state === 'Ready').length;
+  }, [effectiveDevices]);
+
+  const totalSlotsCount = useMemo(() => {
+    const allAccounts = effectiveDevices.flatMap((d) => d.accounts || []);
+    return allAccounts.length || 4;
+  }, [effectiveDevices]);
+
+  const sortAccountsByOrder = (accs: DetectedAccountStatus[]): DetectedAccountStatus[] => {
+    if (!accountOrder || accountOrder.length === 0) return accs;
+    return [...accs].sort((a, b) => {
+      const uidA = a.user_id ?? (a.slot - 1) * 10;
+      const uidB = b.user_id ?? (b.slot - 1) * 10;
+      const idxA = accountOrder.indexOf(uidA);
+      const idxB = accountOrder.indexOf(uidB);
+      if (idxA === -1 && idxB === -1) return a.slot - b.slot;
+      if (idxA === -1) return 1;
+      if (idxB === -1) return -1;
+      return idxA - idxB;
+    });
+  };
+
+  const handleToggleAutoAll = () => {
+    const next = !autoAllEnabled;
+    setAutoAllEnabled(next);
+    toggleAutoConnectAll(next);
+  };
+
+  const beginDeviceEdit = (dev: MultiDeviceItem) => {
+    (window as unknown as Record<string, unknown>)._isEditingDeviceName = true;
+    setEditingDeviceSerial(dev.serial);
+    setEditingDeviceText(dev.custom_name || dev.model || dev.serial);
+  };
+
+  const commitDeviceEdit = (dev: MultiDeviceItem) => {
+    (window as unknown as Record<string, unknown>)._isEditingDeviceName = false;
+    const original = dev.custom_name || dev.model || dev.serial;
+    const next = editingDeviceText.trim();
+    setEditingDeviceSerial(null);
+    if (next && next !== original) {
+      renameDevice(dev.serial, next);
+    }
+  };
+
+  const cancelDeviceEdit = () => {
+    (window as unknown as Record<string, unknown>)._isEditingDeviceName = false;
+    setEditingDeviceSerial(null);
+  };
+
+  const beginAccountEdit = (uid: number, currentTitle: string) => {
+    setEditingAccountUid(uid);
+    setEditingAccountText(currentTitle);
+  };
+
+  const commitAccountEdit = (uid: number) => {
+    const next = editingAccountText.trim();
+    setEditingAccountUid(null);
+    if (next) {
+      saveAccountAlias(uid, next);
+    }
+  };
+
+  const handleCardDrop = (targetUid: number, targetSerial: string) => {
+    if (draggedUid === null || draggedDeviceSerial !== targetSerial || draggedUid === targetUid) {
+      setDraggedUid(null);
+      setDraggedDeviceSerial(null);
+      return;
+    }
+    const baseOrder = accountOrder.length > 0 ? [...accountOrder] : [0, 10, 13, 14];
+    if (!baseOrder.includes(draggedUid)) baseOrder.push(draggedUid);
+    if (!baseOrder.includes(targetUid)) baseOrder.push(targetUid);
+    const fromIdx = baseOrder.indexOf(draggedUid);
+    const toIdx = baseOrder.indexOf(targetUid);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const [moved] = baseOrder.splice(fromIdx, 1);
+      baseOrder.splice(toIdx, 0, moved);
+      reorderAccounts(baseOrder);
+    }
+    setDraggedUid(null);
+    setDraggedDeviceSerial(null);
+  };
+
+  return (
+    <aside className="w-[300px] lg:w-[336px] xl:w-[368px] shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col min-h-0">
+      <div
+        id="multi-device-toolbar"
+        className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex flex-col gap-2 shrink-0"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-[14px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+              {t('devices_label', 'Appareils')}
+            </h2>
+            <span
+              id="panel-detected-count"
+              className="px-2 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent)] tabular-nums shrink-0"
+              title={t('panel_detected_count', 'Comptes Détectés')}
+            >
+              {readyCount}/{totalSlotsCount}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openModal('account-guide')}
+            className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <IconBook size={12} />
+            <span>Guide</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            id="btn-auto-all-toggle"
+            type="button"
+            onClick={handleToggleAutoAll}
+            className={`btn-toggle-pill ${
+              autoAllEnabled ? 'active' : 'inactive'
+            } flex-1 py-1.5 px-2 rounded-md text-[11px] font-medium border flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap`}
+            title="Activer l'auto-connexion sur les appareils enregistrés"
+          >
+            <IconZap size={12} />
+            <span>Auto : {autoAllEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+
+          <button
+            id="btn-refresh-devices"
+            type="button"
+            onClick={refreshDevicesAndAccounts}
+            className="py-1.5 px-2.5 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <IconRefresh size={12} />
+            <span>Actualiser</span>
+          </button>
+
+          <button
+            id="btn-disconnect-all"
+            type="button"
+            onClick={disconnectAllDevices}
+            className="btn-disconnect-all py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
+          >
+            Déco Tout
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3">
+        {cloneProgress && (
+          <div className="shrink-0 rounded-lg bg-[var(--bg-card)] border border-[var(--accent-border)] p-2.5 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[12px]">
+              <span className="font-semibold text-[var(--accent)]">{cloneProgress.label}</span>
+              <span className="tabular-nums text-[var(--text-secondary)]">
+                {cloneProgress.percent}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent)] transition-[width] duration-300"
+                style={{ width: `${cloneProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {effectiveDevices.length === 0 ? (
+          <>
+            {deviceInfo.connection_type?.includes('Autorisation') && (
+              <div className="rounded-xl bg-amber-500/12 border border-amber-500/45 p-3.5 flex flex-col gap-1.5 text-[12px]">
+                <div className="font-semibold text-amber-300">
+                  Autorisation USB requise sur votre appareil
+                </div>
+                <p className="text-[var(--text-secondary)] leading-snug">
+                  Déverrouillez votre tablette ou téléphone et appuyez sur{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    « Toujours autoriser depuis cet ordinateur »
+                  </strong>
+                  .
+                </p>
+              </div>
+            )}
+
+            <div className="zero-device-wizard shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent)] shrink-0">
+                  <IconSmartphone size={16} />
+                </div>
+                <div>
+                  <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Bienvenue sur DTSync
+                  </div>
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    Aucun appareil Android détecté pour le moment.
+                  </p>
+                </div>
+              </div>
+
+              <ol className="text-[12px] text-[var(--text-secondary)] space-y-2 pl-4 list-decimal leading-relaxed">
+                <li dangerouslySetInnerHTML={{ __html: t('zero_step1') }} />
+                <li dangerouslySetInnerHTML={{ __html: t('zero_step2') }} />
+                <li dangerouslySetInnerHTML={{ __html: t('zero_step3') }} />
+              </ol>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={openWifiConnectModal}
+                  className="flex-1 py-2 px-2.5 rounded-md text-[12px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] hover:bg-[var(--cta-bg-hover)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <IconWifi size={13} />
+                  <span>Connecter via Wi-Fi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openModal('usb-guide')}
+                  className="py-2 px-3 rounded-md text-[12px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <IconBook size={13} />
+                  <span>Guide USB</span>
+                </button>
+              </div>
+            </div>
+
+            {savedDevices.length > 0 && (
+              <div className="shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3 flex flex-col gap-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Appareils Wi-Fi enregistrés
+                </div>
+                {savedDevices.map((sd) => (
+                  <div
+                    key={sd.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12px] font-medium text-[var(--text-primary)] truncate">
+                        {sd.name || sd.model || sd.ip}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
+                        {sd.ip}:{sd.port || 5555}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => connectSavedDevice(sd)}
+                        className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer"
+                      >
+                        {t('btn_connect', 'Connecter')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSavedDevice(sd.id)}
+                        className="p-1.5 rounded bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                        title="Supprimer cet appareil mémorisé"
+                        aria-label={`Supprimer ${sd.name || sd.ip}`}
+                      >
+                        <IconTrash size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          effectiveDevices.map((dev) => {
+            const displayName = dev.custom_name || dev.model || dev.serial;
+            const isWifi =
+              (dev.connection_type || '').toLowerCase().includes('wi-fi') ||
+              dev.serial.includes(':');
+            const isUsb3 =
+              !isWifi &&
+              ((dev.connection_type || '').includes('3.0') ||
+                (dev.usb_speed || '').includes('3.0'));
+            const isCollapsed = Boolean(collapsedDevices[dev.serial]);
+            const isMirroring = deviceMirrorStates[dev.serial] ?? dev.is_mirror_active;
+            const savedMatch = savedDevices.find(
+              (sd) => sd.id === dev.serial || sd.ip === dev.serial.split(':')[0],
+            );
+            const sortedAccounts = sortAccountsByOrder(dev.accounts || []);
+
+            return (
+              <section
+                key={dev.serial}
+                data-original-name={dev.model || dev.serial}
+                className="device-group-bento shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] overflow-hidden"
+              >
+                <div className="device-group-top-row px-3 py-2 bg-[var(--bg-inset)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        dev.is_paused ? 'bg-amber-400' : 'bg-[var(--status-ok)]'
+                      }`}
+                    />
+                    {editingDeviceSerial === dev.serial ? (
+                      <input
+                        type="text"
+                        value={editingDeviceText}
+                        autoFocus
+                        onChange={(e) => setEditingDeviceText(e.target.value)}
+                        onBlur={() => commitDeviceEdit(dev)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitDeviceEdit(dev);
+                          if (e.key === 'Escape') cancelDeviceEdit();
+                        }}
+                        className="device-name-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => beginDeviceEdit(dev)}
+                        className="device-name-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
+                        title="Cliquer pour renommer cet appareil"
+                      >
+                        <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                          {displayName}
+                        </span>
+                        <span className="device-edit-pencil text-[var(--text-muted)] opacity-60 group-hover:opacity-100">
+                          <IconPencil size={11} />
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openRemoveDeviceModal({
+                          serial: dev.serial,
+                          name: displayName,
+                          isWifi,
+                          savedId: savedMatch?.id,
+                        })
+                      }
+                      className="btn-remove-device p-1 rounded text-[11px] bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
+                      title="Supprimer entièrement cet appareil de DTSync"
+                      aria-label={`Supprimer ${displayName}`}
+                    >
+                      <IconTrash size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleDeviceCollapse(dev.serial)}
+                      className="btn-device-collapse px-1.5 py-0.5 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                      title={isCollapsed ? 'Déplier' : 'Réduire'}
+                    >
+                      {isCollapsed ? '▸' : '▾'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Device Connection & Compact Health Line */}
+                <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
+                  <span
+                    className={`device-status-badge device-status-connected inline-flex items-center gap-1 font-medium ${
+                      dev.is_paused ? 'text-amber-300' : 'text-[var(--accent)]'
+                    }`}
+                  >
+                    {dev.is_paused
+                      ? 'En pause'
+                      : isWifi
+                        ? 'Wi-Fi ADB'
+                        : isUsb3
+                          ? 'USB 3.0'
+                          : 'USB 2.0'}
+                  </span>
+
+                  <div className="flex items-center gap-2 text-[var(--text-secondary)] tabular-nums">
+                    <span className="device-vital-badge">
+                      {typeof dev.battery_percent === 'number' ? `${dev.battery_percent}%` : '--%'}
+                    </span>
+                    <span className="text-[var(--border-strong)]">·</span>
+                    <span className="device-vital-badge">
+                      {typeof dev.temperature_c === 'number'
+                        ? `${dev.temperature_c.toFixed(1)}°C`
+                        : '--°C'}
+                    </span>
+                    <span className="text-[var(--border-strong)]">·</span>
+                    <span className="device-vital-badge">
+                      {typeof dev.latency_ms === 'number' ? `${dev.latency_ms}ms` : '--ms'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Device Actions */}
+                <div className="device-group-actions-row px-3 py-2 border-b border-[var(--border-subtle)] flex flex-col gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => launchDeviceAll(dev.serial)}
+                      className="py-1.5 px-2.5 rounded-md text-[12px] font-semibold bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap truncate"
+                      title="Lancer tous les comptes de cet appareil"
+                    >
+                      <IconPlay size={12} />
+                      <span>{t('btn_launch_all_short', 'Lancer tous')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => launchQuickSession(dev.serial)}
+                      className="py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap truncate"
+                    >
+                      <IconGrid size={12} />
+                      <span>{t('btn_quick_tile', 'Grille')}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleDeviceMirror(dev.serial)}
+                      className={`btn-device-mirror-action btn-device-mirror-quick btn-mirror ${
+                        isMirroring ? 'active' : ''
+                      } py-1 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap truncate`}
+                    >
+                      <IconMonitor size={12} />
+                      <span>Miroir</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        toggleDeviceAutoConnect(
+                          savedMatch?.id || dev.serial,
+                          !(savedMatch?.auto_connect),
+                        )
+                      }
+                      className={`btn-auto-device-pill py-1 px-2 rounded-md text-[11px] font-medium border flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap truncate ${
+                        savedMatch?.auto_connect
+                          ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                          : 'bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <IconActivity size={11} />
+                      <span>Auto</span>
+                    </button>
+
+                    {dev.is_paused ? (
+                      <button
+                        type="button"
+                        onClick={() => resumeDevice(dev.serial)}
+                        className="py-1 px-2 rounded-md text-[11px] font-medium bg-[var(--accent-muted)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer whitespace-nowrap truncate"
+                      >
+                        Réactiver
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => disconnectDevice(dev.serial)}
+                        className="btn-device-disconnect py-1 px-2 rounded-md text-[11px] font-medium bg-[var(--bg-inset)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer whitespace-nowrap truncate"
+                      >
+                        Déco
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Accounts List */}
+                {!isCollapsed && (
+                  <div className="p-2 flex flex-col gap-1.5">
+                    {sortedAccounts.map((acc, idx) => {
+                      const uid = acc.user_id ?? (acc.slot - 1) * 10;
+                      const scopedKey = `${dev.serial}:${uid}`;
+                      const isRunning = Boolean(
+                        acc.is_running ||
+                          runningAccounts[scopedKey] ||
+                          runningAccounts[String(uid)],
+                      );
+                      const cleanDefault = getCleanAccountName(acc);
+                      const aliasName = accountAliases[String(uid)] || cleanDefault;
+                      const hotkey = slotHotkeys[idx + 1] || `F${idx + 1}`;
+                      const profileClass = getProfileClass(acc.slot, acc.kind_desc || '');
+                      const shortStatus = getShortStatusLabel(acc);
+                      const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
+                      const isCloneMissing =
+                        acc.state === 'MissingClone' || acc.action_type === 'clone';
+                      const isNeedInstall =
+                        acc.state === 'NeedInstall' || acc.action_type === 'install';
+                      const isClonedProfile = acc.slot >= 2 && uid !== 0;
+
+                      return (
+                        <div
+                          key={`${dev.serial}-${acc.slot}-${uid}`}
+                          draggable={isReady}
+                          onDragStart={() => {
+                            setDraggedUid(uid);
+                            setDraggedDeviceSerial(dev.serial);
+                          }}
+                          onDragOver={(e) => {
+                            if (draggedDeviceSerial === dev.serial) e.preventDefault();
+                          }}
+                          onDrop={() => handleCardDrop(uid, dev.serial)}
+                          className={`account-card ${profileClass} ${
+                            isRunning ? 'running' : ''
+                          } rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-2 flex flex-col gap-1.5 transition-colors`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0"
+                                title={`Raccourci ${hotkey}`}
+                              >
+                                {hotkey}
+                              </span>
+
+                              <div className="acc-title-wrapper min-w-0 flex items-center gap-1 flex-1">
+                                {editingAccountUid === uid ? (
+                                  <input
+                                    id={`acc-title-${uid}`}
+                                    type="text"
+                                    value={editingAccountText}
+                                    autoFocus
+                                    onChange={(e) => setEditingAccountText(e.target.value)}
+                                    onBlur={() => commitAccountEdit(uid)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') commitAccountEdit(uid);
+                                      if (e.key === 'Escape') setEditingAccountUid(null);
+                                    }}
+                                    className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none"
+                                  />
+                                ) : (
+                                  <button
+                                    id={`acc-title-${uid}`}
+                                    type="button"
+                                    onClick={() => beginAccountEdit(uid, aliasName)}
+                                    className="acc-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
+                                  >
+                                    <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                                      {aliasName}
+                                    </span>
+                                    <span className="acc-edit-icon text-[var(--text-muted)] opacity-50 group-hover:opacity-100">
+                                      <IconPencil size={11} />
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <span
+                              id={`badge-user-${uid}`}
+                              className={`${
+                                isRunning ? 'running' : ''
+                              } px-2 py-0.5 rounded text-[11px] font-medium shrink-0 whitespace-nowrap ${
+                                isRunning
+                                  ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
+                                  : isReady
+                                    ? 'bg-[var(--bg-card)] text-[var(--status-ok)] border border-[var(--border-subtle)]'
+                                    : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                              }`}
+                            >
+                              {isRunning ? t('acc_running', 'En jeu') : isReady ? t('acc_ready', 'Prêt') : shortStatus}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {isReady ? (
+                              <>
+                                <button
+                                  id={`btn-launch-${uid}`}
+                                  type="button"
+                                  data-user-id={uid}
+                                  data-action="launch_account"
+                                  onClick={() =>
+                                    isRunning
+                                      ? focusAccount(uid, acc.slot, dev.serial)
+                                      : launchAccount(uid, aliasName, acc.slot, dev.serial)
+                                  }
+                                  className={`btn-card-launch launch-account flex-1 py-1.5 px-2.5 rounded text-[12px] font-medium border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                    isRunning
+                                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  {!isRunning && <IconPlay size={11} />}
+                                  <span>{isRunning ? 'Afficher' : 'Lancer'}</span>
+                                </button>
+
+                                {isRunning && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => takeScreenshot(acc.slot, false)}
+                                      className="px-2 py-1.5 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                                      title={`Capture d'écran de ${aliasName}`}
+                                    >
+                                      <IconCamera size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        restartAccount(uid, aliasName, acc.slot, dev.serial)
+                                      }
+                                      className="btn-restart px-2 py-1.5 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+                                      title="Relancer cette session"
+                                    >
+                                      <IconRefresh size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => stopAccount(uid, dev.serial)}
+                                      className="px-2 py-1.5 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                                      title="Fermer ce compte"
+                                    >
+                                      <IconStop size={11} />
+                                    </button>
+                                  </>
+                                )}
+
+                                {isClonedProfile && !isRunning && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openDeleteCloneModal({
+                                        userId: uid,
+                                        slot: acc.slot,
+                                        name: aliasName,
+                                        serial: dev.serial,
+                                      })
+                                    }
+                                    className="px-2 py-1.5 rounded text-[11px] bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                                    title="Supprimer cet emplacement"
+                                  >
+                                    <IconTrash size={12} />
+                                  </button>
+                                )}
+                              </>
+                            ) : isCloneMissing ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => createClone(dev.serial, acc.slot)}
+                                  className="flex-1 py-1.5 px-2.5 rounded text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <IconZap size={12} />
+                                  <span>Préparer (1 clic)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openModal('account-guide')}
+                                  className="py-1.5 px-2 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                  Guide
+                                </button>
+                              </>
+                            ) : isNeedInstall ? (
+                              <button
+                                type="button"
+                                onClick={() => installDofus(uid, acc.slot, dev.serial)}
+                                className="auto-install-gold flex-1 py-1.5 px-2 rounded text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-amber-500/40 text-amber-300 cursor-pointer"
+                              >
+                                Installer DOFUS Touch
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openPlayStore()}
+                                  className="flex-1 py-1.5 px-2 rounded text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                                >
+                                  Play Store
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openModal('account-guide')}
+                                  className="py-1.5 px-2 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                                >
+                                  Guide
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })
+        )}
+
+        {effectiveDevices.length > 0 && savedDevices.length > 0 && (
+          <div className="saved-devices-secondary-card shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <span>Appareils Wi-Fi mémorisés</span>
+              <span>{savedDevices.length}</span>
+            </div>
+            {savedDevices.map((sd) => (
+              <div
+                key={sd.id}
+                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2 py-1.5 text-[12px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[var(--text-primary)] font-medium truncate">
+                    {sd.name || sd.model || sd.ip}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-muted)] tabular-nums truncate">
+                    {sd.ip}:{sd.port || 5555}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => connectSavedDevice(sd)}
+                    className="px-2 py-1 rounded bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] text-[11px] font-medium cursor-pointer"
+                  >
+                    {t('btn_connect', 'Connecter')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSavedDevice(sd.id)}
+                    className="p-1 rounded bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                    title="Supprimer cet appareil mémorisé"
+                    aria-label={`Supprimer ${sd.name || sd.ip}`}
+                  >
+                    <IconTrash size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Clean Window Navigation Strip (without duplicating Launch All CTA) */}
+      <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={cyclePrev}
+          className="flex-1 py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          title="Fenêtre précédente"
+        >
+          ← Précédente
+        </button>
+        <button
+          type="button"
+          onClick={cycleNext}
+          className="flex-1 py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          title="Fenêtre suivante"
+        >
+          Suivante →
+        </button>
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,54 @@
+# Rust & Build Artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Frontend Build & Dependencies
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
+# Runtime Caches, Extracted APKs & WebView2 State
+/cache/
+*.apk
+*.apks
+*.aab
+*.xapk
+dofus_splits/
+work_*/
+signed_*/
+dist_*/
+clone_test/
+*.WebView2/
+*.log
+*.tmp
+
+# Packaged Binaries & Archives
+/dist/
+*.zip
+*.7z
+*.exe
+
+# Compiled Runtime Tools (keep LICENSE.txt and README.md, place official binaries locally)
+/tools/*.exe
+/tools/*.dll
+/tools/*.jar
+/tools/*.vbs
+/tools/*.png
+/tools/scrcpy-server
+
+# Local Backups, Audits & Scratch Working Files
+/.agent/
+/backups/
+/audit/
+/scratch/
+pre_audit_v1/
+dev_scripts/
+tools_archive/
+
+# OS & Editor Noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

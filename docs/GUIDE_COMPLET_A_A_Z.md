@@ -1,0 +1,342 @@
+# Guide Complet A à Z : Maîtriser chaque fonction et option de DTSync
+
+Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque réglage** de **DTSync** pour jouer à **DOFUS Touch** en multi-comptes sur PC depuis vos vrais appareils Android (USB et Wi-Fi).
+
+> Conformité Fair-Play : consultez [CGU Ankama & Conformité Technique](CGU_ANKAMA_ET_CONFORMITE.md). DTSync n'exécute aucun émulateur, aucun bot et aucune macro : **1 clic = 1 action humaine sur 1 compte**.
+
+---
+
+## Table des matières
+
+1. [Vue générale des 5 zones de l'interface](#1-vue-générale-des-5-zones-de-linterface)
+2. [Barre supérieure : boutons d'accès rapide et personnalisation](#2-barre-supérieure--boutons-daccès-rapide-et-personnalisation)
+3. [Bandeau de télémétrie matérielle en direct](#3-bandeau-de-télémétrie-matérielle-en-direct)
+4. [Configuration initiale USB (Guide USB & Test Live)](#4-configuration-initiale-usb-guide-usb--test-live)
+5. [Connexion sans fil Wi-Fi (QR Code, Câble USB, Code 6 chiffres & Scanner LAN)](#5-connexion-sans-fil-wi-fi)
+6. [Architecture Multi-Comptes (jusqu'à 4 comptes par appareil) & Connexion OAuth](#6-architecture-multi-comptes--connexion-oauth)
+7. [Colonne de gauche : gestion complète des appareils et comptes](#7-colonne-de-gauche--gestion-des-appareils-et-comptes)
+8. [Colonne centrale : Équipes (Teams), agencement et barre Média](#8-colonne-centrale--équipes-teams-lancement-et-barre-média)
+9. [Colonne de droite : ciblage d'appareil et profils personnalisés](#9-colonne-de-droite--ciblage-et-profils-personnalisés)
+10. [Onglet 1 : Qualité (Codec H.264/H.265 & Fluidité FPS)](#10-onglet-qualité--codec-vidéo-et-profils-de-fluidité)
+11. [Onglet 2 : Format (Résolution, Angle caméra, Mémorisation & Disposition)](#11-onglet-format--résolution-angle-de-caméra-et-fenêtres)
+12. [Onglet 3 : Système (Capture, Orientation, Énergie, Diagnostic & Raccourcis)](#12-onglet-système--capture-orientation-énergie-diagnostic-et-raccourcis)
+13. [Onglet 4 : Almanax (Jour J, Prévisions 7 jours & Team x4)](#13-onglet-almanax--offrandes-et-prévisions-7-jours)
+14. [Onglet 5 : Tâches (Planificateur journalier d'équipe)](#14-onglet-tâches--planificateur-journalier-déquipe)
+15. [Pied de page : Journal d'activité interactif](#15-pied-de-page--journal-dactivité-interactif)
+16. [Raccourcis clavier, souris gamer & FAQ dépannage](#16-raccourcis-clavier-souris-et-dépannage)
+
+---
+
+## 1. Vue générale des 5 zones de l'interface
+
+![Dashboard Principal DTSync](images/01-dashboard-principal.png)
+
+L'interface se divise en **5 blocs permanents** :
+1. **En-tête + bandeau télémétrie (en haut)** : boutons système rapides (`100% CGU`, `Guide USB`, `Connecter via Wi-Fi`, `Santé`, thèmes, langue) et capteurs matériels live.
+2. **Colonne Appareils (à gauche)** : gestion individuelle de chaque téléphone/tablette branché, de ses comptes (`F1` à `F4`), des appareils Wi-Fi mémorisés et navigation `← Précédente` / `Suivante →`.
+3. **Zone Équipe active (au centre)** : sélection et composition des groupes de jeu, filtres USB/Wi-Fi, boutons d'agencement, bouton principal **Lancer Tous les Comptes** et barre de capture d'écran/vidéo.
+4. **Panneau Réglages & Compagnon (à droite)** : 5 onglets (`Qualité`, `Format`, `Système`, `Almanax`, `Tâches`).
+5. **Journal d'activité (en bas)** : bandeau de suivi en direct, dépliable à la souris pour filtrer ou exporter les logs.
+
+---
+
+## 2. Barre supérieure : boutons d'accès rapide et personnalisation
+
+| Élément | Rôle et fonctionnement détaillé |
+| :--- | :--- |
+| **Logo & Titre `DTSync`** | Identité de l'application (*Multi-Comptes*). |
+| **`100% CGU`** | Ouvre la fenêtre **Charte Fair-Play & Conformité Ankama** expliquant le fonctionnement 100 % matériel réel et manuel (`1 clic = 1 action`). |
+| **`Guide USB`** | Ouvre l'assistant USB avec **test automatique en temps réel**. Affiche un badge vert **`USB OK`** dès qu'un câble data avec débogage USB autorisé est détecté, ou ambre **`Autoriser`** si la tablette attend votre confirmation RSA à l'écran. |
+| **`Connecter via Wi-Fi` / `Wi-Fi connecté`** | Ouvre la modale Wi-Fi complète (`QR Code`, `Câble USB 1 clic`, `Code à 6 chiffres`). Passe au vert (**`Wi-Fi connecté`**) dès qu'un appareil sans fil est actif. |
+| **`REC MM:SS`** *(si actif)* | N'apparaît que pendant un enregistrement vidéo `.mkv`. Affiche le chronomètre et stoppe la capture vidéo au clic. |
+| **`Santé`** | Lance le **Diagnostic Santé & Matériel** en 1 clic : teste le câble/port USB, la version Android, le niveau de batterie, la température et l'état du serveur ADB. |
+| **Menu Thèmes** | Bascule instantanément entre 11 thèmes : *Obsidian* (défaut), *Slate*, *Tactical*, *Amakna*, *Bonta*, *Brakmar*, *Pandala*, *Tokyo Night*, *Nord Frost*, *Catppuccin* et *Dracula*. |
+| **`FR` / `EN` / `ES`** | Traduit l'interface en Français, Anglais ou Espagnol et mémorise votre choix. |
+
+---
+
+## 3. Bandeau de télémétrie matérielle en direct
+
+Situé juste sous la barre de titre, il surveille en continu l'appareil sélectionné :
+
+* **Nom de l'appareil actif** (ex. `Tablette Pro` + `+1` si d'autres appareils sont connectés).
+* **`BAT`** : pourcentage de batterie actuel de l'appareil Android.
+* **`TMP`** : température de la batterie en °C (vert/cyan en dessous de `40,5°C`, ambre au-delà pour prévenir toute surchauffe).
+* **`CPU` / `GPU` / `RAM`** : charge processeur, charge graphique et mémoire libre disponible sur l'appareil Android.
+* **`FPS`** : fréquence d'images **réelle et en direct** mesurée directement depuis la sortie `--print-fps` de `scrcpy` lorsqu'une session de jeu ou le Miroir tourne (`--` au repos). Cette lecture exploite uniquement la sortie console déjà générée localement par `scrcpy` et **n'ajoute aucune charge ni latence**.
+* **`NET`** : débit vidéo actuel (ou état `Prêt`), type de liaison (`USB` ou `Wi-Fi`) et codec actif (`H.264` ou `H.265`).
+* **`LAT`** : latence de réponse ADB en millisecondes (`ms`).
+
+---
+
+## 4. Configuration initiale USB (`Guide USB` & Test Live)
+
+![Guide Débogage USB et Test Live](images/02-guide-usb-test.png)
+
+### Étapes pas à pas sur Android
+1. Ouvrez **Paramètres > À propos de l'appareil** (ou *À propos du téléphone*).
+2. Appuyez **7 fois de suite sur Numéro de version** (ou *Version MIUI / HyperOS* sur Xiaomi) jusqu'au message confirmant l'activation des options développeur.
+3. Revenez dans **Paramètres > Options pour les développeurs** et activez **Débogage USB**.
+   * *Cas particulier Xiaomi / POCO / Redmi :* activez aussi **Débogage USB (Paramètres de sécurité)** dans la même page pour autoriser les clics clavier/souris et les profils.
+4. Branchez un **câble USB avec fils de données** (évitez les câbles de charge simple) sur votre PC.
+5. Déverrouillez votre tablette/téléphone et acceptez la fenêtre système **« Toujours autoriser depuis cet ordinateur »**.
+
+### Options dans la fenêtre `Guide USB`
+* **Bandeau de diagnostic live** : affiche en vert `Débogage USB activé et prêt` ou vous indique la cause exacte (`Autorisation RSA en attente`, `Câble hors-ligne`, `Non détecté`).
+* **`Tester USB`** : relance immédiatement la détection.
+* **`Voir tuto USB` / `Configurer un autre appareil (Tutoriel)`** : déplie les instructions détaillées par constructeur (**Samsung**, **Xiaomi**, **Google Pixel / Android Pur**, **Honor / Huawei**).
+* **`Passer en Wi-Fi`** : raccourci direct vers l'onglet USB -> Wi-Fi sans fil.
+
+---
+
+## 5. Connexion sans fil Wi-Fi
+
+Cliquez sur **`Connecter via Wi-Fi`** dans la barre supérieure :
+
+![Connexion Wi-Fi QR Code et Appareils mémorisés](images/03-wifi-qr-et-usb.png)
+
+### Méthode 1 : `1. QR Code (Le plus facile)` (Android 11+, sans câble)
+1. Vérifiez que le PC et l'appareil Android sont sur le **même réseau Wi-Fi**.
+2. Sur Android : **Paramètres > Options pour les développeurs > Débogage sans fil** (touchez le texte du menu pour l'ouvrir).
+3. Touchez **« Associer l'appareil avec un code QR »** et scannez le QR Code affiché dans DTSync : l'appairage et la connexion s'effectuent automatiquement.
+4. **`Régénérer QR`** : crée un nouveau code temporaire si le précédent a expiré (`120 s`).
+
+### Méthode 2 : `2. Câble USB (1 clic)` + Scanner LAN
+Recommandé sous Android 9/10 ou sur les box Wi-Fi qui filtrent le trafic mDNS :
+1. Branchez le câble USB (le bandeau affiche `Débogage USB activé`).
+2. Cliquez sur **`Activer le Wi-Fi maintenant (puis débrancher)`** : DTSync ouvre le port `5555` (`adb tcpip 5555`) et connecte l'IP locale de votre appareil.
+3. Dès la confirmation verte, **débranchez votre câble USB**.
+4. **Scanner réseau (`Scanner le réseau` / `IP USB`)** : balaye votre réseau local (mDNS et port `5555`) pour retrouver et remplir en 1 clic l'IP d'un appareil déjà actif en Wi-Fi (`Remplir IP` ou `Connecter`).
+5. **`Couper le Wi-Fi`** *(affiché lorsqu'une session Wi-Fi est active)* : déconnecte proprement la liaison sans fil ADB.
+
+### Méthode 3 : `3. Code à 6 chiffres`
+Si l'appareil photo ne parvient pas à lire le QR Code :
+1. Sur Android dans **Débogage sans fil**, touchez **« Associer l'appareil avec un code d'association »**.
+2. Saisissez l'**Adresse IP**, le **Port d'appairage** et le **Code à 6 chiffres** dans DTSync.
+3. Cliquez sur **`Appairer & Connecter`** *(ou **`Connexion Directe`** si votre appareil est déjà appairé et écoute sur le port ADB saisi)*.
+
+### Section `Autres appareils enregistrés`
+Liste vos appareils déjà appairés en Wi-Fi (dédoublonnés automatiquement même si l'IP DHCP change) avec deux actions :
+* **`Connecter`** : rétablit la liaison Wi-Fi en 1 clic.
+* **`Oublier`** : supprime définitivement l'entrée de la mémoire et coupe sa connexion Wi-Fi.
+
+---
+
+## 6. Architecture Multi-Comptes & Connexion OAuth
+
+Cliquez sur **`Guide`** (colonne de gauche) ou **`Guide comptes`** (au centre) :
+
+![Architecture Multi-Comptes et Connexion OAuth](images/04-multi-comptes-oauth.png)
+
+### Fonctionnement Android multi-fenêtres
+Pour afficher plusieurs fenêtres DOFUS Touch côte à côte sans fermer les autres, Android utilise des **profils attachés simultanés** (`User 0` principal + profil professionnel *Island / Shelter* + emplacements isolés), contrairement au *Second Espace* complet qui masque les autres sessions.
+
+* **Compte 1 (Application officielle)** : version Play Store installée sur le profil principal (`User 0`).
+* **Compte 2 / 3 / 4 (`Préparer Compte 2 / 3 / 4`)** : permet de préparer en 1 clic jusqu'à 4 sessions indépendantes sur le même appareil (sans inclure aucun fichier de jeu dans le code source de DTSync : le système duplique localement l'application officielle déjà présente sur votre tablette).
+
+### Règle critique lors de la 1re connexion d'un compte additionnel (OAuth)
+Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authentification officielle Ankama, Android affiche le sélecteur **« Ouvrir avec »** :
+1. Touchez d'abord l'application colorée correspondante (**`DOFUS Touch #1`**, **`#2`** ou **`#3`**).
+2. Appuyez ensuite **toujours sur « Une seule fois » (*Just once*)** et **jamais sur « Toujours » (*Always*)**.
+3. En cas de clic accidentel sur *Toujours*, cliquez sur **`Réinitialiser via ADB`** dans cette modale (ou sur Android : *Paramètres > Applications > ⋮ > Réinitialiser les préférences d'applications*).
+
+---
+
+## 7. Colonne de gauche : gestion des appareils et comptes
+
+### Barre d'outils supérieure
+* **Compteur `X/Y`** : nombre de comptes prêts sur le nombre total d'emplacements disponibles.
+* **`Guide`** : ouvre le guide Multi-Comptes.
+* **`Auto : ON / OFF`** : active ou désactive la reconnexion automatique au démarrage pour les appareils Wi-Fi mémorisés.
+* **`Actualiser`** : force une re-détection immédiate des appareils et comptes via ADB.
+* **`Déco Tout`** : ferme toutes les sessions ouvertes et déconnecte les appareils actifs sans supprimer les favoris.
+
+### Carte d'appareil connecté (ex. `Tablette Pro`)
+* **En-tête** : voyant d'état (vert = actif, ambre = en pause), nom cliquable pour renommer avec icône crayon, bouton **Supprimer (icône corbeille)** et flèche **Réduire/Déplier (`▾` / `▸`)**.
+  * *Que fait le bouton corbeille de l'appareil ?* Ouvre une confirmation `#remove-device-modal` : ferme ses fenêtres ouvertes, coupe son Wi-Fi ADB si actif, efface son entrée dans `Appareils Wi-Fi mémorisés`, supprime son nom personnalisé et nettoie ses références dans les équipes. *(Si un câble USB reste branché, l'appareil reste masqué jusqu'au débranchement/rebranchement du câble.)*
+* **Ligne santé** : type de lien (`USB 3.0`, `USB 2.0`, `Wi-Fi ADB` ou `En pause`), batterie `%`, température `°C` et latence `ms`.
+* **Boutons d'action de l'appareil** :
+  * **`Lancer tous`** : ouvre simultanément tous les comptes prêts de cet appareil.
+  * **`Grille 1-Clic`** : lance tous les comptes prêts de l'appareil puis range leurs fenêtres en grille.
+  * **`Miroir`** : affiche l'écran Android principal de cet appareil sur PC (passe au rouge quand actif).
+  * **`Auto`** : active/désactive l'auto-connexion Wi-Fi spécifiquement pour cet appareil.
+  * **`Déco` / `Réactiver`** : met l'appareil en pause ou coupe son Wi-Fi temporairement sans l'effacer.
+
+### Cartes comptes (`Compte 1` à `Compte 4`)
+* **Badge raccourci (`F1` à `F4`)** : montre la touche de focus assignée à l'emplacement.
+* **Nom cliquable + crayon** : renommez chaque compte avec le pseudo de votre personnage (mémorisé automatiquement).
+* **Glisser-déposer (Drag & Drop)** : faites glisser un compte sur un autre compte du même appareil pour réordonner vos fenêtres et vos touches `F1`-`F4` selon votre **ordre d'initiative** en combat !
+* **Boutons selon l'état** :
+  * *Si `Prêt`* : **`▶ Lancer`**.
+  * *Si `En jeu`* : **`Afficher`** (ramène la fenêtre au premier plan), **icône appareil photo** (capture PNG de ce slot), **icône rechargement** (relance proprement le compte), **icône stop** (ferme ce compte).
+  * *Si `À cloner`* : **`Préparer (1 clic)`** + **`Guide`**.
+  * *Si `À installer` / `Non installé`* : **`Installer DOFUS Touch`** ou **`Play Store`**.
+  * **Icône corbeille sur Compte 2 / 3 / 4** *(lorsqu'arrêté)* : désinstalle proprement ce compte secondaire/cloné sans toucher à votre `Compte 1` principal.
+
+### Bas de colonne
+* **`Appareils Wi-Fi mémorisés`** : affiche les tablettes enregistrées avec leur nom, leur `IP:Port`, un bouton **`Connecter`** et un bouton **corbeille** pour les oublier.
+* **`← Précédente` / `Suivante →`** : fait défiler les fenêtres de jeu ouvertes dans l'ordre d'initiative.
+
+---
+
+## 8. Colonne centrale : Équipes (Teams), lancement et barre Média
+
+### En-tête `Équipe active` & Presets
+* **`Flotte Complète`** : regroupe automatiquement tous les comptes prêts de tous les appareils connectés.
+* **`+ Nouvelle Team`** : ouvre le créateur d'équipe personnalisée (nom, icône, sélection individuelle des comptes sur un ou plusieurs appareils USB/Wi-Fi).
+* **`Modifier` / `Supprimer`** *(sur une Team personnalisée)* : ajuste ou supprime le preset de groupe sans toucher aux applications sur Android.
+* **`Guide comptes`** : raccourci vers l'assistant Multi-Comptes / OAuth.
+
+### Barre de filtre & agencement rapide
+* **`Tous les appareils (N)`** ou **boutons par appareil** : filtre les cartes affichées au centre sans déconnecter le reste.
+* **`Grille`** : aligne toutes les fenêtres ouvertes en mosaïque sans chevauchement sur l'écran Windows.
+* **`Focus`** : place le compte actif en grand à **72 %** de la largeur et empile les comptes secondaires en vignettes sur le côté.
+
+### Checklist des comptes
+Chaque ligne permet de cocher/décrocher rapidement un compte de la Team active, affiche sa touche `F1`-`F4`, son type de profil, son état (`Prêt`, `En jeu`, `À activer`) et un bouton individuel **`Lancer` / `Afficher`**, ainsi qu'un bouton **`Miroir`** par appareil.
+
+### Panneau d'action principal (en bas au centre)
+* **`▶ Lancer Tous les Comptes`** *(ou nom de la Team active)* : lance tous les comptes cochés sur des ports `scrcpy` locaux isolés.
+* **`Relancer Team`** : redémarre tous les comptes de la Team active.
+* **`Fermer Team`** : ferme toutes les fenêtres de la Team active.
+* **`Miroir`** : active/coupe le miroir de l'appareil ciblé.
+* **Barre Média** :
+  * **`Capture`** : prend une capture d'écran PNG sans bordure Windows (au premier clic, demande le dossier de sauvegarde et le mémorise).
+  * **`Enregistrer` / `Arrêter`** : enregistre une vidéo `.mkv` de l'écran Android.
+  * **Bouton Dossier (`...\Captures`)** : ouvre le dossier de sauvegarde directement dans l'Explorateur Windows.
+  * **`Changer dossier`** : sélectionne un nouveau dossier de destination.
+
+---
+
+## 9. Colonne de droite : ciblage et profils personnalisés
+
+En haut de la colonne de droite se trouvent deux contrôles transversaux :
+* **Appareil ciblé + case `Tous`** : quand **`Tous`** est coché, vos réglages vidéo (`Qualité`, `Format`, `Angle caméra`) s'appliquent à tous vos appareils en même temps ; décochez pour régler un appareil individuellement (utile si vous combinez une tablette 2K en USB et une tablette d'appoint en Wi-Fi 720p).
+* **`Profils : Choisir...` + `Sauver` + `Appliquer`** *(+ supprimer)* : enregistrez vos propres combinaisons (`Codec + Fluidité + Format`) sous un nom personnalisé (ex. *Donjon 4 Comptes*) pour les recharger en un clic.
+
+---
+
+## 10. Onglet Qualité : Codec vidéo et profils de fluidité
+
+Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboard-principal.png) :
+
+### Codec Vidéo
+* **`H.264 (AVC) - Latence Zéro (Recommandé)`** : décodage matériel le plus rapide et universel sur PC/tablette. Recommandé en PvP ou combats rapides.
+* **`H.265 (HEVC) - Haute Compression`** : réduit fortement le débit Wi-Fi/USB à qualité égale (utile si votre Wi-Fi est chargé ou avec 4+ comptes, requiert un GPU récent).
+
+### Profils de Fluidité
+* **`Mode Éco`** : `30 FPS` (`3` à `6 Mbps`) — chauffe minimale, autonomie maximale.
+* **`Équilibré`** : `45 FPS` (`4` à `8 Mbps`) — très fluide pour du PvM détendu.
+* **`Performance`** : `60 FPS` (`6` à `12 Mbps`) — fluidité parfaite sans latence.
+* **`120 FPS`** : `120 FPS` (`8` à `16 Mbps`) — exploitant les écrans PC 120Hz/144Hz et tablettes hautes performances.
+
+---
+
+## 11. Onglet Format : Résolution, Angle de caméra et Fenêtres
+
+![Onglet Format, Angle d'affichage et Disposition](images/05-onglet-format-raccourcis.png)
+
+### Format & Résolution
+* **`Tablette 2K`** (`2960x1848 net`) : finesse d'affichage maximale (recommandé sur grand moniteur 1440p/4K).
+* **`Tablette 1080p`** : Full HD 16:9 / 16:10 équilibré.
+* **`Format 900p`** : idéal en multi-comptes (4 à 8 comptes) pour alléger le GPU de la tablette.
+* **`Compact 720p`** : mode ultra-léger pour PC modeste ou Wi-Fi lent.
+
+### Angle d'Affichage En Jeu
+* **`Éloigné` (*Grand angle*)** : ajuste la fenêtre et le ratio d'aspect virtuel pour maximiser le champ de vision et supprimer les bandes noires inutiles.
+* **`Standard` (*Équilibré*)** : ratio naturel équilibré.
+* **`Rapproché` (*Gros plan*)** : remplit la fenêtre au maximum.
+
+### Disposition des fenêtres
+* **`Mémoriser taille & position`** : sauvegarde en continu l'emplacement exact de chaque fenêtre de jeu Windows et le restaure automatiquement à l'ouverture suivante.
+* **`Agrandir automatiquement`** : maximise ou ajuste automatiquement la fenêtre à l'écran lors de son ouverture.
+* **`Grille`** / **`Focus`** : réorganise immédiatement toutes les fenêtres ouvertes selon le mode choisi.
+* **`Réinit.`** : remet à zéro toutes les positions et tailles mémorisées.
+
+---
+
+## 12. Onglet Système : Capture, Orientation, Énergie, Diagnostic et Raccourcis
+
+![Onglet Système, Capture Vidéo et Réglages](images/06-onglet-systeme-capture.png)
+
+### Capture & Vidéo
+* Raccourcis directs **`Choisir dossier`**, **`Ouvrir`**, **`Capture PNG`** et **`Enregistrer`** (`.mkv`).
+
+### Écran & Orientation
+* **`Rotation automatique`** *(interrupteur)* : active ou verrouille la rotation automatique Android.
+* **`Paysage (16:9)`** / **`Portrait (9:16)`** : force immédiatement l'orientation souhaitée.
+
+### Énergie & Matériel
+* **`Éteindre dalle tablette (Alt+O)`** : coupe l'écran physique de la tablette tout en continuant d'afficher et contrôler vos comptes sur PC. Évite le burn-in AMOLED/LCD et divise la chauffe et la consommation batterie.
+* **`Bypass USB 80%`** : active la protection de charge batterie (quand supportée par l'appareil) lors des sessions prolongées sur câble USB.
+* **`Clavier physique UHID`** : transmet vos touches PC nativement en tant que clavier matériel Android (`--keyboard=uhid`), évitant que le clavier tactile virtuel n'apparaisse à l'écran en jeu.
+* **`Éco arrière-plan`** : réduit l'effort graphique/CPU sur les fenêtres inactives.
+* **`Couper le son tablette`** : coupe le volume local sur la tablette.
+* **`Miroir Appareil`** : ouvre/ferme le miroir complet de l'appareil principal.
+* **`Bouton Power`** : simule un appui court sur le bouton d'alimentation Android (`Allumer / Veille`).
+
+### Diagnostic & Sauvegarde
+* **`Diagnostic 1-clic`** : lance l'analyse matérielle complète.
+* **`Tuto Débogage USB`** : rouvre l'assistant USB.
+* **`Vider le Cache`** : nettoie le cache temporaire applicatif.
+* **`Redétecter USB`** : relance le scan des périphériques USB/souris connectés.
+* **`Exporter Config` / `Importer Config`** : sauvegarde ou restaure toutes vos préférences (Teams, raccourcis, positions, profils) dans un fichier `.json`.
+
+### Accès Direct Comptes (Raccourcis clavier)
+* **`Défilement Comptes`** (par défaut **`²`** pour suivant, **`Shift+²`** pour précédent) : cliquez sur le bouton pour définir n'importe quelle autre touche (`Échap` pour annuler).
+* **`C1` / `C2` / `C3` / `C4`** (par défaut **`F1`**, **`F2`**, **`F3`**, **`F4`**) : cliquez sur une case pour réassigner le raccourci direct d'un emplacement.
+
+---
+
+## 13. Onglet Almanax : Offrandes et prévisions 7 jours
+
+![Onglet Almanax Jour J et Prévisions 7 Jours](images/07-onglet-almanax.png)
+
+* **Basculer `1 Perso` / `Team x4`** : ajuste automatiquement les quantités affichées (`x1` ou `x4`) pour acheter vos ressources d'avance en HDV sans calcul mental.
+* **Offrande d'aujourd'hui + 7 jours d'avance (`J` à `J+7`)** : icône officielle, nom du Méryde, ressource + quantité et bonus du jour.
+* **Fiche détaillée au clic** : cliquez sur n'importe quel jour pour lire le nom exact de la quête, la description complète du bonus et l'histoire du Méryde.
+* **`Ouvrir volet`** : ouvre le grand panneau latéral coulissant Almanax.
+* **`Actualiser`** : force le rafraîchissement des données.
+
+---
+
+## 14. Onglet Tâches : Planificateur journalier d'équipe
+
+![Onglet Tâches Quotidiennes et Journal d'activité](images/08-onglet-taches-et-journal.png)
+
+* **Grille équipe `C1`..`CN`** : affiche une colonne par compte prêt (avec le pseudo personnalisé en infobulle au survol).
+* **Tâches incluses par défaut** : **Almanax**, **Dopeuls**, **Kolizéum / Quêtes Journa**.
+* **Personnalisation libre** : ajoutez vos propres quêtes/donjons du jour via le champ en bas, supprimez les tâches ajoutées, ou cliquez sur **`Réinitialiser`**.
+* **Remise à zéro quotidienne** : toutes les coches se réinitialisent automatiquement à chaque nouveau jour calendaire.
+
+---
+
+## 15. Pied de page : Journal d'activité interactif
+
+Visible tout en bas sur [08-onglet-taches-et-journal.png](images/08-onglet-taches-et-journal.png) :
+
+* **Barre réduite** : affiche toujours en direct le dernier événement lisible en français.
+* **Tiroir dépliable & redimensionnable** : cliquez sur la barre pour ouvrir/fermer le journal complet et tirez la poignée supérieure pour ajuster sa hauteur.
+* **Filtres** : **`Tous`**, **`Système`**, **`Jeu`** *(dont les tags `INITIATIVE`)*, **`Alertes`**.
+* **Recherche `Filtrer...`** : filtre instantané par mot-clé.
+* **`Technique`** : affiche ou masque les événements internes détaillés (`[OAUTH]`, traces ADB).
+* **`Copier` / `.log`** : copie les logs dans le presse-papiers ou exporte un fichier `.log`.
+* **`Vider`** : efface l'affichage courant.
+
+---
+
+## 16. Raccourcis clavier, souris et dépannage
+
+### Raccourcis principaux
+| Touche / Action | Effet |
+| :--- | :--- |
+| **`F1` à `F4`** *(personnalisable)* | Met le focus instantanément sur le Compte 1 à 4 |
+| **`²` / `Shift+²`** *(personnalisable)* | Passe à la fenêtre de jeu suivante / précédente |
+| **Boutons latéraux Souris (4 / 5)** | Passe au compte précédent / suivant lorsque les fenêtres sont actives |
+| **`Alt+O`** | Coupe/gère la dalle écran physique de la tablette (selon mode `scrcpy`) |
+
+### Questions fréquentes
+* **Le PC ne détecte pas la tablette en USB :** ouvrez **`Guide USB`**. Si le statut indique *Autoriser*, déverrouillez votre tablette et acceptez l'empreinte RSA. Si le statut indique *Non détecté*, testez un autre câble USB certifié transfert de données.
+* **L'écran Miroir ou un compte secondaire reste noir :** vérifiez que le jeu ou l'application n'est pas placé dans le *Dossier Sécurisé* Samsung Knox (qui bloque la capture vidéo `FLAG_SECURE`). Utilisez plutôt le profil professionnel (*Island / Shelter*) ou les emplacements isolés DTSync.
+* **`FPS --` reste affiché :** normal tant qu'aucune fenêtre de jeu ou Miroir ne diffuse d'image vidéo active.
+* **Des touches (`Ctrl`, `Alt`, `Shift`) semblent rester coincées après un Alt+Tab :** DTSync libère automatiquement ces touches lors du basculement de fenêtre ; un simple appui sur la touche ou un clic dans la fenêtre cible resynchronise immédiatement l'état clavier.

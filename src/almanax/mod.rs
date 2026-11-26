@@ -1,0 +1,252 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// Structured data for a single day of DOFUS Touch Almanax
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AlmanaxDay {
+    pub date: String,          // e.g. "2026-11-17"
+    pub day_offset: i32,       // 0 for today, 1 for tomorrow, etc.
+    pub day_label: String,     // e.g. "Aujourd'hui (17 Nov.)" or "Demain (18 Nov.)"
+    pub meryde_name: String,   // e.g. "Messikriss"
+    pub meryde_desc: String,   // e.g. "Messikriss est le Méryde de la conservation..."
+    pub bonus_title: String,   // e.g. "Gibier abondant"
+    pub bonus_desc: String,    // e.g. "Les quantités de viande récupérées par les Chasseurs..."
+    pub quest_name: String,    // e.g. "Offrande à Messikriss"
+    pub item_name: String,     // e.g. "Chair de Mansot"
+    pub item_quantity: u32,    // e.g. 1
+    pub item_icon_url: String, // e.g. "https://static.ankama.com/dofus-touch/www/game/items/200/63381.w75h75.png"
+}
+
+/// Parse a DOFUS Touch Almanax HTML page into structured data
+pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Result<AlmanaxDay> {
+    // 1. Extract daily Méryde name and description from #almanax_boss_desc
+    let mut meryde_name = "Méryde".to_string();
+    let mut meryde_desc = String::new();
+
+    if let Some(boss_start) = html.find("id=\"almanax_boss_desc\"") {
+        let boss_slice = &html[boss_start..];
+        if let Some(end_div) = boss_slice.find("</div>") {
+            let boss_block = &boss_slice[..end_div];
+            
+            if let Some(title_start) = boss_block.find("class=\"title\">") {
+                let after_title = &boss_block[title_start + "class=\"title\">".len()..];
+                if let Some(title_end) = after_title.find('<') {
+                    let raw_title = after_title[..title_end].trim();
+                    if !raw_title.is_empty() {
+                        meryde_name = raw_title.to_string();
+                    }
+                }
+            }
+
+            // Extract description: remove <span class="title">...</span> and strip HTML tags
+            let desc_stripped = if let Some(first_tag_close) = boss_block.find("</span>") {
+                &boss_block[first_tag_close + "</span>".len()..]
+            } else {
+                boss_block
+            };
+
+            meryde_desc = clean_html_text(desc_stripped);
+        }
+    }
+
+    // 2. Locate DOFUS Touch achievement block
+    // ankama page has: <h4>Bonus et Quêtes DOFUS Touch</h4>
+    let touch_marker = "Bonus et Quêtes DOFUS Touch";
+    let touch_idx = html.find(touch_marker)
+        .context("Bloc DOFUS Touch non trouvé sur la page Almanax")?;
+
+    let touch_part = &html[touch_idx..];
+    let end_part = touch_part.find("<div class=\"bot\"></div>")
+        .unwrap_or(touch_part.len().min(4000));
+    let touch_block = &touch_part[..end_part];
+
+    // 3. Extract bonus title: "Bonus : <Title>"
+    let mut bonus_title = "Bonus spécial".to_string();
+    if let Some(bonus_pos) = touch_block.find("Bonus :") {
+        let after_bonus = &touch_block[bonus_pos + "Bonus :".len()..];
+        if let Some(end_line) = after_bonus.find('<') {
+            let b_title = after_bonus[..end_line].trim();
+            if !b_title.is_empty() {
+                bonus_title = b_title.to_string();
+            }
+        }
+    }
+
+    // 4. Extract bonus detail: inside <div class="more"> ... <div class="more-infos">
+    let mut bonus_desc = String::new();
+    if let Some(more_pos) = touch_block.find("<div class=\"more\">") {
+        let after_more = &touch_block[more_pos + "<div class=\"more\">".len()..];
+        let end_more = after_more.find("<div class=\"more-infos\">")
+            .unwrap_or(after_more.find("</div>").unwrap_or(after_more.len()));
+        bonus_desc = clean_html_text(&after_more[..end_more]);
+    }
+
+    // 5. Extract quest name: <p>Quête : Offrande à ...</p>
+    let mut quest_name = format!("Offrande à {}", meryde_name);
+    if let Some(quest_pos) = touch_block.find("Quête :") {
+        let after_quest = &touch_block[quest_pos + "Quête :".len()..];
+        if let Some(end_p) = after_quest.find('<') {
+            let q_name = after_quest[..end_p].trim();
+            if !q_name.is_empty() {
+                quest_name = format!("Quête : {}", q_name);
+            }
+        }
+    }
+
+    // 6. Extract item image sprite: <img src="https://static.ankama.com/dofus-touch/www/game/items/..." />
+    let mut item_icon_url = String::new();
+    if let Some(img_pos) = touch_block.find("<img src=\"") {
+        let after_img = &touch_block[img_pos + "<img src=\"".len()..];
+        if let Some(end_quote) = after_img.find('"') {
+            item_icon_url = after_img[..end_quote].trim().to_string();
+        }
+    }
+
+    // 7. Extract offering: "Récupérer X Item et rapporter l'offrande"
+    let mut item_quantity = 1u32;
+    let mut item_name = "Ressource".to_string();
+
+    if let Some(recup_pos) = touch_block.find("Récupérer ") {
+        let after_recup = &touch_block[recup_pos + "Récupérer ".len()..];
+        if let Some(et_pos) = after_recup.find(" et rapporter") {
+            let offering_raw = after_recup[..et_pos].trim();
+            // offering_raw is e.g. "1 Chair de Mansot" or "20 Avoine"
+            let mut parts = offering_raw.splitn(2, ' ');
+            if let Some(qty_str) = parts.next() {
+                if let Ok(q) = qty_str.parse::<u32>() {
+                    item_quantity = q;
+                    if let Some(name_str) = parts.next() {
+                        item_name = name_str.trim().to_string();
+                    }
+                } else {
+                    item_name = offering_raw.to_string();
+                }
+            }
+        }
+    }
+
+    // Format day label in French
+    let day_label = match offset {
+        0 => "Aujourd'hui".to_string(),
+        1 => "Demain (+1j)".to_string(),
+        n => format!("Dans {} jours (+{}j)", n, n),
+    };
+
+    Ok(AlmanaxDay {
+        date: date_str.to_string(),
+        day_offset: offset,
+        day_label,
+        meryde_name,
+        meryde_desc,
+        bonus_title,
+        bonus_desc,
+        quest_name,
+        item_name,
+        item_quantity,
+        item_icon_url,
+    })
+}
+
+/// Strips HTML tags and normalizes whitespace
+fn clean_html_text(raw: &str) -> String {
+    let mut result = String::with_capacity(raw.len());
+    let mut inside_tag = false;
+
+    for c in raw.chars() {
+        if c == '<' {
+            inside_tag = true;
+            result.push(' ');
+        } else if c == '>' {
+            inside_tag = false;
+        } else if !inside_tag {
+            result.push(c);
+        }
+    }
+
+    // Normalize multiple spaces into single space
+    result
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+}
+
+pub fn is_valid_almanax_date(date_str: &str) -> bool {
+    let b = date_str.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter().enumerate().all(|(i, &c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Fetch a single date's HTML using Windows native curl.exe with standard User-Agent
+pub fn fetch_day_html(date_str: &str) -> Result<String> {
+    if !is_valid_almanax_date(date_str) {
+        anyhow::bail!("Format de date Almanax invalide: {}", date_str);
+    }
+    let url = format!("https://www.krosmoz.com/fr/almanax/{}?game=dofustouch", date_str);
+
+    let curl_path = std::env::var("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("System32").join("curl.exe"))
+        .ok()
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("curl.exe"));
+
+    let output = Command::new(curl_path)
+        .args([
+            "-s",
+            "-L",
+            "--max-time",
+            "10",
+            "--proto",
+            "=https",
+            "-A",
+            USER_AGENT,
+            &url,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .with_context(|| format!("Échec d'exécution de curl.exe pour l'Almanax ({})", date_str))?;
+
+    if !output.status.success() {
+        anyhow::bail!("curl.exe a retourné un code d'erreur {:?}", output.status.code());
+    }
+
+    let html = String::from_utf8_lossy(&output.stdout).to_string();
+    if html.is_empty() {
+        anyhow::bail!("Réponse HTML vide reçue pour l'Almanax ({})", date_str);
+    }
+
+    Ok(html)
+}
+
+/// Fetch and parse multiple days (e.g. today and the next 7 days)
+pub fn fetch_almanax_days(dates: &[String]) -> Result<Vec<AlmanaxDay>> {
+    let mut results = Vec::new();
+
+    for (offset, date_str) in dates.iter().enumerate() {
+        match fetch_day_html(date_str) {
+            Ok(html) => {
+                match parse_touch_almanax_html(&html, date_str, offset as i32) {
+                    Ok(day) => results.push(day),
+                    Err(e) => {
+                        eprintln!("[Almanax] Erreur parsing date {}: {}", date_str, e);
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("[Almanax] Erreur téléchargement date {}: {}", date_str, e);
+            }
+        }
+    }
+
+    if results.is_empty() {
+        anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
+    }
+
+    Ok(results)
+}

@@ -1,0 +1,493 @@
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows_sys::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, SetPriorityClass,
+    BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_SET_INFORMATION,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    BringWindowToTop, EnumWindows, GetAncestor, GetForegroundWindow,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GA_ROOT,
+    HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+};
+
+#[allow(clippy::upper_case_acronyms)]
+type BOOL = i32;
+
+unsafe extern "system" fn enum_dtsync_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 { return 1; }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 { return 1; }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let read = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+        if read > 0 {
+            let title = OsString::from_wide(&buf[..read as usize]).to_string_lossy().to_string();
+            if title.contains("DTSync - ")
+                && !title.contains("Multi-Comptes")
+                && !title.contains("Miroir")
+                && lparam != 0 {
+                    let list = &mut *(lparam as *mut Vec<(HWND, String)>);
+                    list.push((hwnd, title));
+                }
+        }
+        1
+    }
+}
+
+pub fn get_window_sort_key(title: &str) -> (u32, String) {
+    if let Some(pos) = title.find("(F")
+        && let Some(num_char) = title[pos + 2..].chars().next()
+        && let Some(digit) = num_char.to_digit(10)
+    {
+        return (digit, title.to_string());
+    }
+    let slot = if title.contains("Principal") || title.contains("Compte 1") {
+        1
+    } else if title.contains("Compte 2") || title.contains("Clone 1") || title.contains("dtsync1") {
+        2
+    } else if title.contains("Compte 3") || title.contains("Clone 2") || title.contains("dtsync2") {
+        3
+    } else if title.contains("Compte 4") || title.contains("Clone 3") || title.contains("dtsync3") {
+        4
+    } else if title.contains("Clone") {
+        3
+    } else {
+        99
+    };
+    (slot, title.to_string())
+}
+
+pub fn find_window_for_capture(target_slot: Option<u8>) -> Option<(isize, String)> {
+    let games = list_game_windows();
+    if let Some(slot) = target_slot
+        && slot > 0
+    {
+        let marker = format!("(F{})", slot);
+        if let Some(found) = games.iter().find(|(_, title)| title.contains(&marker)) {
+            return Some(found.clone());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let fg = unsafe { GetForegroundWindow() } as isize;
+        if let Some(found) = games.iter().find(|(h, _)| *h == fg) {
+            return Some(found.clone());
+        }
+    }
+    if let Some(first_game) = games.into_iter().next() {
+        return Some(first_game);
+    }
+    get_mirror_window_hwnd().map(|h| (h, "Miroir Appareil".to_string()))
+}
+
+pub fn list_game_windows() -> Vec<(isize, String)> {
+    let mut windows: Vec<(HWND, String)> = Vec::new();
+    unsafe { EnumWindows(Some(enum_dtsync_windows), &mut windows as *mut _ as LPARAM); }
+    let mut result: Vec<(isize, String)> = windows.into_iter().map(|(h, t)| (h as isize, t)).collect();
+    result.sort_by_key(|(_, title)| get_window_sort_key(title));
+    result
+}
+
+pub fn is_mirror_title(title: &str) -> bool {
+    title.contains("Miroir Tablette")
+        || title.contains("Miroir Appareil")
+        || title.contains("DTSync - Miroir")
+        || title.contains("Miroir")
+}
+
+unsafe extern "system" fn enum_find_mirror(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 { return 1; }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 { return 1; }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let read = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+        if read > 0 {
+            let title = OsString::from_wide(&buf[..read as usize]).to_string_lossy().to_string();
+            if is_mirror_title(&title) && lparam != 0 {
+                let out = &mut *(lparam as *mut Option<HWND>);
+                *out = Some(hwnd);
+                return 0; // stop enumeration
+            }
+        }
+        1
+    }
+}
+
+pub fn get_mirror_window_hwnd() -> Option<isize> {
+    let mut target: Option<HWND> = None;
+    unsafe {
+        EnumWindows(Some(enum_find_mirror), &mut target as *mut _ as LPARAM);
+    }
+    target.map(|h| h as isize)
+}
+
+pub fn send_alt_o_to_mirror() -> bool {
+    if let Some(hwnd) = get_mirror_window_hwnd() {
+        focus_window(hwnd);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        unsafe {
+            keybd_event(VK_MENU as u8, 0, 0, 0);
+            keybd_event(b'O', 0, 0, 0);
+            keybd_event(b'O', 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
+        release_stuck_modifiers();
+        true
+    } else {
+        false
+    }
+}
+
+unsafe fn get_root_window_title(hwnd: HWND) -> Option<String> {
+    if hwnd.is_null() { return None; }
+    unsafe {
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let target = if !root.is_null() { root } else { hwnd };
+        let mut buf = [0u16; 512];
+        let read = GetWindowTextW(target, buf.as_mut_ptr(), 512);
+        if read > 0 {
+            Some(OsString::from_wide(&buf[..read as usize]).to_string_lossy().to_string())
+        } else {
+            None
+        }
+    }
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn is_mirror_window(hwnd: HWND) -> bool {
+    unsafe { get_root_window_title(hwnd).map(|t| is_mirror_title(&t)).unwrap_or(false) }
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn is_dtsync_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() { return false; }
+    unsafe {
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let target = if !root.is_null() { root } else { hwnd };
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(target, &mut pid);
+        if pid == std::process::id() && pid != 0 { return true; }
+        if let Some(t) = get_root_window_title(target)
+            && (t.contains("DTSync") || t.contains("Dofus Touch") || t.contains("DOFUS Touch") || t.contains("Miroir Tablette") || t.contains("Miroir Appareil")) {
+                return true;
+        }
+        let games = list_game_windows();
+        games.iter().any(|(h, _)| *h == target as isize)
+    }
+}
+
+pub fn is_game_or_dashboard_active() -> bool {
+    unsafe { is_dtsync_window(GetForegroundWindow()) }
+}
+
+pub fn release_stuck_modifiers() {
+    unsafe {
+        keybd_event(VK_CONTROL as u8, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_SHIFT as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+pub fn send_paste_to_foreground() {
+    unsafe {
+        keybd_event(VK_CONTROL as u8, 0, 0, 0);
+        keybd_event(b'V', 0, 0, 0);
+        keybd_event(b'V', 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_CONTROL as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+static BACKGROUND_THROTTLING_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_background_throttling(enabled: bool) {
+    BACKGROUND_THROTTLING_ENABLED.store(enabled, Ordering::Relaxed);
+    if enabled {
+        let fg = unsafe { GetForegroundWindow() };
+        apply_background_throttling(fg);
+    } else {
+        restore_all_process_priorities();
+    }
+}
+
+pub fn is_background_throttling_enabled() -> bool {
+    BACKGROUND_THROTTLING_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn apply_background_throttling(fg_hwnd: HWND) {
+    if !is_background_throttling_enabled() {
+        return;
+    }
+    let windows = list_game_windows();
+    for (hwnd_val, _) in windows {
+        let h = hwnd_val as HWND;
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+            if pid > 0 {
+                let proc_handle = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+                if !proc_handle.is_null() {
+                    let priority = if h == fg_hwnd {
+                        NORMAL_PRIORITY_CLASS
+                    } else {
+                        BELOW_NORMAL_PRIORITY_CLASS
+                    };
+                    SetPriorityClass(proc_handle, priority);
+                    CloseHandle(proc_handle);
+                }
+            }
+        }
+    }
+}
+
+pub fn restore_all_process_priorities() {
+    let windows = list_game_windows();
+    for (hwnd_val, _) in windows {
+        let h = hwnd_val as HWND;
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+            if pid > 0 {
+                let proc_handle = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+                if !proc_handle.is_null() {
+                    SetPriorityClass(proc_handle, NORMAL_PRIORITY_CLASS);
+                    CloseHandle(proc_handle);
+                }
+            }
+        }
+    }
+}
+
+pub fn focus_window(hwnd: isize) {
+    unsafe {
+        let h = hwnd as HWND;
+        if h.is_null() || IsWindowVisible(h) == 0 { return; }
+        if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } else { ShowWindow(h, SW_SHOW); }
+
+        let fg = GetForegroundWindow();
+        let fg_thread = if !fg.is_null() { GetWindowThreadProcessId(fg, std::ptr::null_mut()) } else { 0 };
+        let cur_thread = GetCurrentThreadId();
+        let target_thread = GetWindowThreadProcessId(h, std::ptr::null_mut());
+
+        keybd_event(VK_MENU as u8, 0, 0, 0);
+        keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+
+        if fg_thread != 0 && fg_thread != target_thread {
+            AttachThreadInput(cur_thread, fg_thread, 1);
+            AttachThreadInput(cur_thread, target_thread, 1);
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+            AttachThreadInput(cur_thread, fg_thread, 0);
+            AttachThreadInput(cur_thread, target_thread, 0);
+        } else {
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+        }
+        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+
+        // Anti-modifier lock: release logical Ctrl/Alt/Shift keys to prevent stuck keys after switching
+        release_stuck_modifiers();
+
+        if is_background_throttling_enabled() {
+            apply_background_throttling(h);
+        }
+    }
+}
+
+fn cycle_window(forward: bool) {
+    let windows = list_game_windows();
+    if windows.is_empty() { return; }
+    let fg = unsafe { GetForegroundWindow() };
+    let root_fg = if !fg.is_null() { unsafe { let r = GetAncestor(fg, GA_ROOT); if !r.is_null() { r } else { fg } } } else { std::ptr::null_mut() };
+    let cur_pos = windows.iter().position(|(h, _)| *h == root_fg as isize);
+    let next_idx = match (cur_pos, forward) {
+        (Some(pos), true) => (pos + 1) % windows.len(),
+        (Some(pos), false) => if pos == 0 { windows.len() - 1 } else { pos - 1 },
+        (None, true) => 0,
+        (None, false) => windows.len() - 1,
+    };
+    focus_window(windows[next_idx].0);
+}
+
+pub fn cycle_next() { cycle_window(true); }
+pub fn cycle_prev() { cycle_window(false); }
+
+pub fn focus_account(user_id: u32) {
+    let windows = list_game_windows();
+    if windows.is_empty() { return; }
+    let (slot, f_tag) = match user_id {
+        0 | 1 => (1, "(F1)"),
+        10 | 2 => (2, "(F2)"),
+        13 | 3 => (3, "(F3)"),
+        4 => (4, "(F4)"),
+        5 => (5, "(F5)"),
+        6 => (6, "(F6)"),
+        other => (other, ""),
+    };
+    if !f_tag.is_empty() && let Some((hwnd, _)) = windows.iter().find(|(_, t)| t.contains(f_tag)) {
+        focus_window(*hwnd);
+        return;
+    }
+    let is_role = |t: &str| match slot {
+        1 => t.contains("Principal") || t.contains("User 0") || t.contains("Ctrl+1") || t.contains("(F1)"),
+        2 => t.contains("Clone 1") || t.contains("dtsync1") || t.contains("User 2") || t.contains("Ctrl+2") || t.contains("(F2)"),
+        3 => t.contains("Clone 2") || t.contains("dtsync2") || t.contains("User 3") || t.contains("User 13") || t.contains("Ctrl+3") || t.contains("(F3)") || t.contains("Clone"),
+        4 => t.contains("Clone 3") || t.contains("dtsync3") || t.contains("User 4") || t.contains("Ctrl+4") || t.contains("(F4)"),
+        _ => t.contains(&format!("User {}", slot)) || t.contains(&format!("(F{})", slot)),
+    };
+    if let Some((hwnd, _)) = windows.iter().find(|(_, t)| is_role(t)) {
+        focus_window(*hwnd);
+        return;
+    }
+    let idx = if slot > 0 { (slot - 1) as usize } else { 0 };
+    if let Some((hwnd, _)) = windows.get(idx) { focus_window(*hwnd); }
+}
+
+pub fn update_game_window_titles_order(
+    order: &[u32],
+    aliases: &std::collections::HashMap<u32, String>,
+    pids: Option<&std::collections::HashMap<u32, u32>>,
+) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
+            SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+            GWL_EXSTYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        };
+
+        let windows = list_game_windows();
+        if windows.is_empty() {
+            return;
+        }
+
+        // Helper to find matching window HWND for a given uid
+        let find_window_for_uid = |uid: u32, alias_name: &str| -> Option<HWND> {
+            let target_pid = pids.and_then(|m| m.get(&uid).copied());
+            windows.iter().find_map(|(h, t)| {
+                let hwnd = *h as HWND;
+                if let Some(expected_pid) = target_pid {
+                    let mut proc_id = 0u32;
+                    unsafe { GetWindowThreadProcessId(hwnd, &mut proc_id); }
+                    if proc_id != 0 && proc_id == expected_pid {
+                        return Some(hwnd);
+                    }
+                }
+                let matches_name = (!alias_name.is_empty() && t.contains(alias_name))
+                    || match uid {
+                        0 => t.contains("Principal") || t.contains("User 0") || t.contains("Ctrl+1") || t.contains("(F1)"),
+                        2 => t.contains("Clone 1") || t.contains("dtsync1") || t.contains("User 2") || t.contains("Ctrl+2") || t.contains("(F2)"),
+                        3 => t.contains("Clone 2") || t.contains("dtsync2") || t.contains("User 3") || t.contains("User 13") || t.contains("Ctrl+3") || t.contains("(F3)") || t.contains("Clone"),
+                        4 => t.contains("Clone 3") || t.contains("dtsync3") || t.contains("User 4") || t.contains("Ctrl+4") || t.contains("(F4)"),
+                        10 => t.contains("Clone 1") || t.contains("User 10") || t.contains("(F2)"),
+                        13 => t.contains("Clone") || t.contains("User 13") || t.contains("(F3)"),
+                        other => t.contains(&format!("User {}", other)),
+                    };
+                if matches_name {
+                    Some(hwnd)
+                } else {
+                    None
+                }
+            })
+        };
+
+        // Map each user ID to its matching HWND before updating any titles
+        let mut uid_to_hwnd: std::collections::HashMap<u32, HWND> = std::collections::HashMap::new();
+        for &uid in order.iter() {
+            let alias = aliases.get(&uid).map(|s| s.as_str()).unwrap_or("");
+            if let Some(hwnd) = find_window_for_uid(uid, alias) {
+                uid_to_hwnd.insert(uid, hwnd);
+            }
+        }
+
+        // Update titles with new slot indices (F1, F2, F3)
+        for (idx, &uid) in order.iter().enumerate() {
+            let slot = (idx + 1) as u8;
+            let alias = aliases.get(&uid).cloned().unwrap_or_else(|| match uid {
+                0 => "Principal".to_string(),
+                2 => "Clone 1".to_string(),
+                3 => "Clone 2".to_string(),
+                4 => "Clone 3".to_string(),
+                10 => "Clone 1".to_string(),
+                13 => "Clone 2".to_string(),
+                other => format!("User {}", other),
+            });
+            let new_title = format!("DTSync - {} (F{})", alias, slot);
+
+            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
+                let mut wide: Vec<u16> = new_title.encode_utf16().collect();
+                wide.push(0);
+                unsafe {
+                    SetWindowTextW(hwnd, wide.as_ptr());
+                }
+            }
+        }
+
+        // Re-order taskbar tabs: cycle in exact slot order (Slot 1, Slot 2, Slot 3)
+        // In Windows 11 Shell, stripping WS_EX_APPWINDOW and applying WS_EX_TOOLWINDOW
+        // detaches the window from the Taskbar completely. Then re-applying WS_EX_APPWINDOW
+        // and showing in sequence re-inserts the taskbar buttons in physical order [ F1 ] [ F2 ] [ F3 ]!
+        let fg = unsafe { GetForegroundWindow() };
+
+        // 1. Unregister all game windows from the taskbar
+        for &uid in order.iter() {
+            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
+                unsafe {
+                    ShowWindow(hwnd, SW_HIDE);
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    let tool_style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool_style);
+                    SetWindowPos(hwnd, 0 as _, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                }
+            }
+        }
+
+        // Short yield to allow Windows Shell message queue to process taskbar button detachment
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        // 2. Re-register windows in exact slot order (Slot 1, Slot 2, Slot 3)
+        for &uid in order.iter() {
+            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
+                unsafe {
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    let app_style = (style & !(WS_EX_TOOLWINDOW as isize)) | (WS_EX_APPWINDOW as isize);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, app_style);
+                    SetWindowPos(hwnd, 0 as _, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                    ShowWindow(hwnd, SW_SHOWNA);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+
+        // 3. Restore active foreground window so focus isn't lost
+        if !fg.is_null() && unsafe { IsWindowVisible(fg) } != 0 {
+            unsafe {
+                SetForegroundWindow(fg);
+            }
+        }
+
+        // 4. Align Z-order on desktop: apply HWND_TOP from last to first so slot 1 is top
+        for &uid in order.iter().rev() {
+            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
+                unsafe {
+                    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn update_game_window_titles_order(
+    _order: &[u32],
+    _aliases: &std::collections::HashMap<u32, String>,
+    _pids: Option<&std::collections::HashMap<u32, u32>>,
+) {}

@@ -1,0 +1,2349 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type {
+  AlmanaxDay,
+  CaptureStatusPayload,
+  CloneProgressState,
+  CustomPresetData,
+  DailyPlannerState,
+  DailyTask,
+  DetectedAccountStatus,
+  DeviceInfo,
+  DeviceVitals,
+  DiagnosticReport,
+  DiscoveredLanDevice,
+  DisplayModeId,
+  LangCode,
+  LogEntry,
+  MouseInfo,
+  MultiDeviceItem,
+  QrPairingData,
+  QrPairingStatus,
+  QualityPresetId,
+  RightTabId,
+  SavedDevice,
+  TeamPreset,
+  ToastMessage,
+  UsbDebugStatus,
+  VideoCodecId,
+} from '../types/dtsync';
+import { postIpcAction, safeGetStorage, safeSetStorage } from '../utils/storage';
+
+export type ActiveModalId =
+  | null
+  | 'wifi'
+  | 'team'
+  | 'delete-team'
+  | 'delete-clone'
+  | 'remove-device'
+  | 'save-preset'
+  | 'usb-guide'
+  | 'account-guide'
+  | 'fairplay'
+  | 'almanax-detail'
+  | 'diagnostic';
+
+export type GuideBrand = 'samsung' | 'xiaomi' | 'pixel' | 'honor';
+export type WifiTabMode = 'auto' | 'qr' | 'manual';
+export type CameraZoomId = 'wide_black_bars' | 'normal' | 'close';
+
+interface DeleteCloneTarget {
+  userId: number;
+  slot: number;
+  name: string;
+  serial?: string;
+}
+
+export interface RemoveDeviceTarget {
+  serial: string;
+  name: string;
+  isWifi: boolean;
+  savedId?: string;
+}
+
+export interface DtsyncContextValue {
+  activeRightTab: RightTabId;
+  setActiveRightTab: (tab: RightTabId) => void;
+  isAlmanaxDrawerOpen: boolean;
+  setAlmanaxDrawerOpen: (open: boolean) => void;
+  almanaxMultiplier: 1 | 4;
+  setAlmanaxMultiplier: (mult: 1 | 4) => void;
+  selectedAlmanaxDay: AlmanaxDay | null;
+  openAlmanaxDetailModal: (day: AlmanaxDay) => void;
+
+  activeModal: ActiveModalId;
+  openModal: (id: ActiveModalId) => void;
+  closeModal: () => void;
+
+  editingTeam: TeamPreset | null;
+  openTeamModal: (team?: TeamPreset | null) => void;
+  deletingTeam: TeamPreset | null;
+  openDeleteTeamModal: (team: TeamPreset) => void;
+  deletingClone: DeleteCloneTarget | null;
+  openDeleteCloneModal: (target: DeleteCloneTarget) => void;
+  removingDevice: RemoveDeviceTarget | null;
+  openRemoveDeviceModal: (target: RemoveDeviceTarget) => void;
+  confirmRemoveDevice: () => void;
+
+  deviceInfo: DeviceInfo;
+  multiDevices: MultiDeviceItem[];
+  mouseInfo: MouseInfo;
+  accountsDetected: DetectedAccountStatus[];
+  runningAccounts: Record<string, boolean>;
+  accountAliases: Record<string, string>;
+  accountOrder: number[];
+  savedDevices: SavedDevice[];
+  lanScanResults: DiscoveredLanDevice[];
+  isScanningLan: boolean;
+  collapsedDevices: Record<string, boolean>;
+  toggleDeviceCollapse: (serial: string) => void;
+  targetDeviceSerial: string;
+  setTargetDeviceSerial: (serial: string) => void;
+  applyAllDevices: boolean;
+  setApplyAllDevices: (apply: boolean) => void;
+  deviceSourceFilter: string;
+  setDeviceSourceFilter: (serial: string) => void;
+
+  isMirrorActive: boolean;
+  deviceMirrorStates: Record<string, boolean>;
+  isScreenOff: boolean;
+  isWifiMode: boolean;
+  isBatteryProtected: boolean;
+  isMuted: boolean;
+  isAutoRotation: boolean;
+  isLayoutPersistent: boolean;
+  isAutoMaximize: boolean;
+  isPhysicalKeyboard: boolean;
+  isFpsThrottling: boolean;
+  videoCodec: VideoCodecId;
+  qualityPreset: QualityPresetId | string;
+  displayMode: DisplayModeId;
+  cameraZoom: CameraZoomId;
+  setCameraZoom: (zoom: CameraZoomId) => void;
+  customPresets: Record<string, CustomPresetData>;
+  teams: TeamPreset[];
+  activeTeamId: string;
+  almanaxDays: AlmanaxDay[];
+
+  cycleHotkey: string;
+  slotHotkeys: Record<number, string>;
+  rebindingCycle: boolean;
+  rebindingSlot: number | null;
+  startRebindCycle: () => void;
+  startRebindSlot: (slot: number) => void;
+
+  wifiTabMode: WifiTabMode;
+  setWifiTabMode: (mode: WifiTabMode) => void;
+  wifiDetectedIp: string;
+  wifiPairIp: string;
+  setWifiPairIp: (ip: string) => void;
+  wifiPort: string;
+  setWifiPort: (port: string) => void;
+  wifiPairCode: string;
+  setWifiPairCode: (code: string) => void;
+  wifiPairPort: string;
+  setWifiPairPort: (port: string) => void;
+  guideBrand: GuideBrand;
+  setGuideBrand: (brand: GuideBrand) => void;
+  qrData: QrPairingData | null;
+  qrStatus: QrPairingStatus;
+  cloneProgress: CloneProgressState | null;
+  cloneTipSlot: number | null;
+  dismissCloneTip: () => void;
+
+  dailyPlanner: DailyPlannerState;
+  toggleDailyTaskCheck: (taskId: string, slot: number) => void;
+  addDailyTask: (title: string) => void;
+  removeDailyTask: (taskId: string) => void;
+  resetDailyPlanner: () => void;
+
+  toasts: ToastMessage[];
+  showToast: (message: string, type?: ToastMessage['type'], durationMs?: number) => void;
+  dismissToast: (id: number) => void;
+
+  sendAction: (action: string, payload?: Record<string, unknown>) => void;
+  launchAccount: (userId: number, name: string, slot?: number, deviceSerial?: string) => void;
+  restartAccount: (userId: number, name: string, slot?: number, deviceSerial?: string) => void;
+  stopAccount: (userId: number, deviceSerial?: string) => void;
+  focusAccount: (userId: number, slot?: number, deviceSerial?: string) => void;
+  saveAccountAlias: (userId: number, alias: string) => void;
+  reorderAccounts: (newOrder: number[]) => void;
+  launchAll: () => void;
+  launchDeviceAll: (serial: string) => void;
+  launchQuickSession: (serial?: string) => void;
+  stopAll: () => void;
+  restartAll: () => void;
+  toggleMirror: () => void;
+  toggleDeviceMirror: (serial: string) => void;
+  disconnectDevice: (serial: string) => void;
+  resumeDevice: (serial: string) => void;
+  disconnectAllDevices: () => void;
+  refreshDevicesAndAccounts: () => void;
+  toggleTabletScreen: () => void;
+  toggleWifi: () => void;
+  toggleBatteryProtect: () => void;
+  toggleMute: () => void;
+  toggleAutoRotation: () => void;
+  rotateScreen: (rotation: 0 | 1) => void;
+  toggleLayoutPersistence: () => void;
+  toggleAutoMaximize: () => void;
+  togglePhysicalKeyboard: () => void;
+  toggleFpsThrottling: () => void;
+  triggerPowerButton: () => void;
+  triggerPurgeCache: () => void;
+  triggerResetAdb: () => void;
+  tileWindows: (mode?: 'grid' | 'focus') => void;
+  resetPlacements: () => void;
+  captureStatus: CaptureStatusPayload;
+  takeScreenshot: (slot?: number, askFolder?: boolean) => void;
+  toggleRecording: (askFolder?: boolean) => void;
+  chooseCaptureDir: () => void;
+  openCaptureDir: () => void;
+  diagnosticReport: DiagnosticReport | null;
+  isRunningDiagnostic: boolean;
+  runHardwareDiagnostic: () => void;
+  exportConfig: () => void;
+  importConfig: () => void;
+  selectCodec: (codec: VideoCodecId) => void;
+  selectPreset: (preset: QualityPresetId) => void;
+  selectDisplayMode: (mode: DisplayModeId) => void;
+  applyCustomPreset: (name: string) => void;
+  saveCustomPreset: (name: string) => void;
+  deleteCustomPreset: (name: string) => void;
+  cycleNext: () => void;
+  cyclePrev: () => void;
+  renameDevice: (serial: string, customName: string) => void;
+  createClone: (deviceSerial?: string, slot?: number) => void;
+  confirmDeleteClone: () => void;
+  installDofus: (userId: number, slot?: number, deviceSerial?: string) => void;
+  openPlayStore: (pkg?: string) => void;
+  loadAlmanaxData: (forceRefresh?: boolean) => void;
+  openWifiConnectModal: (initialTab?: WifiTabMode | unknown) => void;
+  usbDebugStatus: UsbDebugStatus | null;
+  isTestingUsb: boolean;
+  checkUsbDebugging: () => void;
+  detectWifiIp: () => void;
+  startLanDeviceScan: () => void;
+  connectWifiDirect: (ip: string, port?: number) => void;
+  pairWirelessDebugging: (ip: string, pairPort: number, code: string, connectPort?: number) => void;
+  regenerateQrCode: () => void;
+  connectSavedDevice: (dev: SavedDevice) => void;
+  deleteSavedDevice: (id: string) => void;
+  toggleDeviceAutoConnect: (id: string, enabled: boolean) => void;
+  toggleAutoConnectAll: (enabled: boolean) => void;
+  setActiveTeam: (teamId: string) => void;
+  saveTeam: (team: TeamPreset) => void;
+  deleteTeam: (teamId: string) => void;
+  launchActiveTeam: () => void;
+  stopActiveTeam: () => void;
+  restartActiveTeam: () => void;
+}
+
+const DEFAULT_DAILY_TASKS: DailyTask[] = [
+  { id: 'almanax', title: 'Almanax', default: true },
+  { id: 'dopeuls', title: 'Dopeuls', default: true },
+  { id: 'kolizeum', title: 'Kolizéum / Quêtes Journa', default: true },
+];
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function loadInitialPlanner(): DailyPlannerState {
+  const today = getTodayIsoDate();
+  try {
+    const raw =
+      safeGetStorage('dtsync_daily_planner') || safeGetStorage('krosmosync_daily_planner');
+    if (raw) {
+      const parsed = JSON.parse(raw) as DailyPlannerState;
+      if (parsed && Array.isArray(parsed.tasks)) {
+        if (parsed.date !== today) {
+          return { date: today, tasks: parsed.tasks, checks: {} };
+        }
+        return {
+          date: today,
+          tasks: parsed.tasks,
+          checks: parsed.checks || {},
+        };
+      }
+    }
+  } catch {
+    // Recreate clean planner if stored JSON is unreadable
+  }
+  return { date: today, tasks: DEFAULT_DAILY_TASKS, checks: {} };
+}
+
+function parseSavedHotkey(raw: string | null | undefined, fallbackName: string, fallbackVk: number): {
+  name: string;
+  vk: number;
+} {
+  if (!raw) return { name: fallbackName, vk: fallbackVk };
+  try {
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw) as { name?: string; key_name?: string; vk?: number };
+      const name = parsed.name || parsed.key_name || fallbackName;
+      const vk = typeof parsed.vk === 'number' ? parsed.vk : fallbackVk;
+      return { name, vk };
+    }
+  } catch {
+    // Use raw label when stored as plain string
+  }
+  return { name: raw, vk: fallbackVk };
+}
+
+function keyEventToVk(e: KeyboardEvent): { vk: number; label: string } {
+  if (e.key === '²' || e.code === 'Backquote') return { vk: 0xde, label: e.key === '²' ? '²' : '`' };
+  if (e.key === 'Tab') return { vk: 0x09, label: 'Tab' };
+  if (e.key === ' ') return { vk: 0x20, label: 'Space' };
+  if (/^F([1-9]|1[0-2])$/i.test(e.key)) {
+    const fn = parseInt(e.key.slice(1), 10);
+    return { vk: 0x6f + fn, label: `F${fn}` };
+  }
+  if (e.key.length === 1) {
+    const upper = e.key.toUpperCase();
+    return { vk: upper.charCodeAt(0), label: upper };
+  }
+  return { vk: e.keyCode || 0x09, label: e.key };
+}
+
+function normalizeZoom(raw: string | null | undefined): CameraZoomId {
+  if (raw === 'normal' || raw === 'close' || raw === 'wide_black_bars') return raw;
+  return 'wide_black_bars';
+}
+
+function parseLogEntry(id: number, raw: string): LogEntry {
+  const now = new Date();
+  const time = now.toLocaleTimeString('fr-FR', { hour12: false });
+  const upper = raw.toUpperCase();
+
+  if (upper.includes('INITIATIVE')) {
+    return {
+      id,
+      time,
+      tag: 'INITIATIVE',
+      tagClass: 'tag-initiative',
+      lineClass: 'text-amber-300',
+      text: raw,
+      categories: ['all', 'game'],
+      lastLineColor: '#F59E0B',
+    };
+  }
+  if (upper.includes('[CLONAGE]') || upper.includes('[CLONE]') || upper.includes('CLONAGE')) {
+    return {
+      id,
+      time,
+      tag: 'CLONE',
+      tagClass: 'bg-sky-500/15 text-sky-300 border border-sky-500/30',
+      lineClass: 'text-sky-200',
+      text: raw,
+      categories: ['all', 'system'],
+      lastLineColor: '#38BDF8',
+    };
+  }
+  if (upper.includes('ERREUR') || upper.includes('ERROR') || upper.includes('ÉCHEC')) {
+    return {
+      id,
+      time,
+      tag: 'ERROR',
+      tagClass: 'bg-red-500/15 text-red-400 border border-red-500/30',
+      lineClass: 'text-red-300',
+      text: raw,
+      categories: ['all', 'alert'],
+      lastLineColor: '#EF4444',
+    };
+  }
+  if (upper.includes('ALERTE') || upper.includes('WARN') || upper.includes('ATTENTION')) {
+    return {
+      id,
+      time,
+      tag: 'WARN',
+      tagClass: 'bg-amber-500/15 text-amber-400 border border-amber-500/30',
+      lineClass: 'text-amber-200',
+      text: raw,
+      categories: ['all', 'alert'],
+      lastLineColor: '#F59E0B',
+    };
+  }
+  if (upper.includes('SUCCÈS') || upper.includes('PRÊT') || upper.includes('OPÉRATIONNEL')) {
+    return {
+      id,
+      time,
+      tag: 'OK',
+      tagClass: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
+      lineClass: 'text-emerald-200',
+      text: raw,
+      categories: ['all', 'system'],
+      lastLineColor: '#00E5C0',
+    };
+  }
+  if (upper.includes('DOFUS') || upper.includes('ALMANAX') || upper.includes('TEAM')) {
+    return {
+      id,
+      time,
+      tag: 'GAME',
+      tagClass: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25',
+      lineClass: 'text-slate-200',
+      text: raw,
+      categories: ['all', 'game'],
+      lastLineColor: '#9BA8BA',
+    };
+  }
+  return {
+    id,
+    time,
+    tag: 'SYS',
+    tagClass: 'bg-slate-800 text-slate-400 border border-slate-700',
+    lineClass: 'text-slate-300',
+    text: raw,
+    categories: ['all', 'system'],
+    lastLineColor: '#9BA8BA',
+  };
+}
+
+const DEFAULT_DEVICE_INFO: DeviceInfo = {
+  is_connected: false,
+  serial: '',
+  model: '',
+  manufacturer: '',
+  android_version: '',
+  form_factor: '',
+  connection_type: '',
+  resolution_summary: '',
+  is_tablet: false,
+};
+
+const DEFAULT_VITALS: DeviceVitals = {
+  battery_percent: null,
+  is_charging: false,
+  is_battery_protected_80: false,
+  thermal_status: 'Normal',
+  temperature_c: null,
+  free_ram_gb: null,
+  cpu_load_percent: null,
+  gpu_load_percent: null,
+  latency_ms: null,
+  live_bandwidth_mbps: null,
+};
+
+const DEFAULT_MOUSE_INFO: MouseInfo = {
+  is_connected: false,
+  name: '',
+  vendor: '',
+  has_side_buttons: false,
+  buttons_count: 0,
+};
+
+export interface DtsyncLogsContextValue {
+  logs: LogEntry[];
+  isLogsOpen: boolean;
+  setIsLogsOpen: (open: boolean) => void;
+  logsHeight: number;
+  setLogsHeight: (h: number) => void;
+  appendLog: (msg: string) => void;
+  clearLogs: () => void;
+  showToast: (message: string, type?: ToastMessage['type'], durationMs?: number) => void;
+}
+
+export interface DtsyncTelemetryContextValue {
+  vitals: DeviceVitals;
+  liveFps: string;
+}
+
+const DEFAULT_CAPTURE_STATUS: CaptureStatusPayload = {
+  capture_dir: '',
+  is_recording: false,
+  recording_file: null,
+  recording_serial: null,
+  recording_started_epoch_ms: null,
+  last_screenshot_file: null,
+};
+
+const DtsyncLogsContext = createContext<DtsyncLogsContextValue | null>(null);
+const DtsyncTelemetryContext = createContext<DtsyncTelemetryContextValue | null>(null);
+const DtsyncContext = createContext<DtsyncContextValue | null>(null);
+
+export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeRightTab, setActiveRightTabState] = useState<RightTabId>('quality');
+  const [isAlmanaxDrawerOpen, setAlmanaxDrawerOpen] = useState(false);
+  const [almanaxMultiplier, setAlmanaxMultiplier] = useState<1 | 4>(1);
+  const [selectedAlmanaxDay, setSelectedAlmanaxDay] = useState<AlmanaxDay | null>(null);
+
+  const [activeModal, setActiveModal] = useState<ActiveModalId>(null);
+  const [editingTeam, setEditingTeam] = useState<TeamPreset | null>(null);
+  const [deletingTeam, setDeletingTeam] = useState<TeamPreset | null>(null);
+  const [deletingClone, setDeletingClone] = useState<DeleteCloneTarget | null>(null);
+  const [removingDevice, setRemovingDevice] = useState<RemoveDeviceTarget | null>(null);
+
+  // Always start collapsed (1-line 32px footer strip) matching prototype UX
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [isLogsOpen, setIsLogsOpenState] = useState<boolean>(false);
+  const [logsHeight, setLogsHeightState] = useState<number>(() => {
+    const raw = safeGetStorage('dtsync_journal_height') || safeGetStorage('dtsync_logs_height');
+    const parsed = raw ? parseInt(raw, 10) : 210;
+    return Number.isFinite(parsed) && parsed >= 120 && parsed <= 520 ? parsed : 210;
+  });
+
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfo>(DEFAULT_DEVICE_INFO);
+  const [multiDevices, setMultiDevices] = useState<MultiDeviceItem[]>([]);
+  const [vitals, setVitals] = useState<DeviceVitals>(DEFAULT_VITALS);
+  const [liveFps, setLiveFps] = useState<string>('--');
+  const [mouseInfo, setMouseInfo] = useState<MouseInfo>(DEFAULT_MOUSE_INFO);
+  const [accountsDetected, setAccountsDetected] = useState<DetectedAccountStatus[]>([]);
+  const [runningAccounts, setRunningAccounts] = useState<Record<string, boolean>>({});
+  const [accountAliases, setAccountAliases] = useState<Record<string, string>>({});
+  const [accountOrder, setAccountOrder] = useState<number[]>([0, 10, 13, 14]);
+  const [savedDevices, setSavedDevices] = useState<SavedDevice[]>([]);
+  const [lanScanResults, setLanScanResults] = useState<DiscoveredLanDevice[]>([]);
+  const [isScanningLan, setIsScanningLan] = useState(false);
+  const [collapsedDevices, setCollapsedDevices] = useState<Record<string, boolean>>({});
+  const [targetDeviceSerial, setTargetDeviceSerial] = useState<string>('');
+  const [applyAllDevices, setApplyAllDevices] = useState<boolean>(true);
+  const [deviceSourceFilter, setDeviceSourceFilter] = useState<string>('all');
+
+  const [isMirrorActive, setIsMirrorActive] = useState(false);
+  const [deviceMirrorStates, setDeviceMirrorStates] = useState<Record<string, boolean>>({});
+  const [isScreenOff, setIsScreenOff] = useState(false);
+  const [isWifiMode, setIsWifiMode] = useState(false);
+  const [isBatteryProtected, setIsBatteryProtected] = useState(
+    () => safeGetStorage('dtsync_battery_protect') === 'true',
+  );
+  const [isMuted, setIsMuted] = useState(false);
+  const [isAutoRotation, setIsAutoRotation] = useState(
+    () => safeGetStorage('dtsync_auto_rotation') !== 'false',
+  );
+  const [isLayoutPersistent, setIsLayoutPersistent] = useState(
+    () => safeGetStorage('dtsync_layout_persistence') !== 'false',
+  );
+  const [isAutoMaximize, setIsAutoMaximize] = useState(
+    () => safeGetStorage('dtsync_auto_maximize') === 'true',
+  );
+  const [isPhysicalKeyboard, setIsPhysicalKeyboard] = useState(
+    () => safeGetStorage('dtsync_physical_keyboard') !== 'false',
+  );
+  const [isFpsThrottling, setIsFpsThrottling] = useState(
+    () => (safeGetStorage('dtsync_fps_throttling') ?? safeGetStorage('krosmosync_fps_throttling')) !== 'false',
+  );
+
+  const [videoCodec, setVideoCodec] = useState<VideoCodecId>(
+    () =>
+      ((safeGetStorage('dtsync_video_codec') || safeGetStorage('dtsync_codec')) as VideoCodecId) ||
+      'h264',
+  );
+  const [qualityPreset, setQualityPreset] = useState<string>(
+    () => safeGetStorage('dtsync_quality_preset') || safeGetStorage('dtsync_preset') || 'ultra',
+  );
+  const [displayMode, setDisplayMode] = useState<DisplayModeId>(
+    () => (safeGetStorage('dtsync_display_mode') as DisplayModeId) || 'tablet2k',
+  );
+  const [cameraZoom, setCameraZoomState] = useState<CameraZoomId>(() =>
+    normalizeZoom(safeGetStorage('dtsync_camera_zoom')),
+  );
+  const [customPresets, setCustomPresets] = useState<Record<string, CustomPresetData>>({});
+  const [teams, setTeams] = useState<TeamPreset[]>([]);
+  const [activeTeamId, setActiveTeamIdState] = useState<string>('all');
+  const [almanaxDays, setAlmanaxDays] = useState<AlmanaxDay[]>([]);
+
+  const [cycleHotkey, setCycleHotkey] = useState<string>(() => {
+    const parsed = parseSavedHotkey(
+      safeGetStorage('dtsync_cycle_hotkey') || safeGetStorage('krosmosync_cycle_hotkey'),
+      '²',
+      0xde,
+    );
+    return parsed.name;
+  });
+  const [slotHotkeys, setSlotHotkeys] = useState<Record<number, string>>(() => ({
+    1: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_1') || safeGetStorage('krosmosync_slot_1_hotkey'),
+      'F1',
+      0x70,
+    ).name,
+    2: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_2') || safeGetStorage('krosmosync_slot_2_hotkey'),
+      'F2',
+      0x71,
+    ).name,
+    3: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_3') || safeGetStorage('krosmosync_slot_3_hotkey'),
+      'F3',
+      0x72,
+    ).name,
+    4: parseSavedHotkey(
+      safeGetStorage('dtsync_slot_hotkey_4') || safeGetStorage('krosmosync_slot_4_hotkey'),
+      'F4',
+      0x73,
+    ).name,
+  }));
+  const [rebindingCycle, setRebindingCycle] = useState(false);
+  const [rebindingSlot, setRebindingSlot] = useState<number | null>(null);
+
+  const [wifiTabMode, setWifiTabMode] = useState<WifiTabMode>('qr');
+  const [wifiDetectedIp, setWifiDetectedIp] = useState('');
+  const [wifiPairIp, setWifiPairIp] = useState('');
+  const [wifiPort, setWifiPort] = useState('5555');
+  const [wifiPairCode, setWifiPairCode] = useState('');
+  const [wifiPairPort, setWifiPairPort] = useState('');
+  const [guideBrand, setGuideBrand] = useState<GuideBrand>('samsung');
+  const [qrData, setQrData] = useState<QrPairingData | null>(null);
+  const [qrStatus, setQrStatus] = useState<QrPairingStatus>('waiting');
+  const [cloneProgress, setCloneProgress] = useState<CloneProgressState | null>(null);
+  const [cloneTipSlot, setCloneTipSlot] = useState<number | null>(null);
+
+  const [dailyPlanner, setDailyPlanner] = useState<DailyPlannerState>(() => loadInitialPlanner());
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [captureStatus, setCaptureStatus] = useState<CaptureStatusPayload>(DEFAULT_CAPTURE_STATUS);
+  const [diagnosticReport, setDiagnosticReport] = useState<DiagnosticReport | null>(null);
+  const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
+  const [usbDebugStatus, setUsbDebugStatus] = useState<UsbDebugStatus | null>(null);
+  const [isTestingUsb, setIsTestingUsb] = useState(false);
+
+  const logIdRef = useRef(0);
+  const toastIdRef = useRef(0);
+  const thermalWarnedRef = useRef(false);
+
+  // Mutable ref snapshot so window.* handlers registered once never trigger stale state resets
+  const liveRef = useRef({
+    targetDeviceSerial,
+    applyAllDevices,
+    savedDevices,
+    wifiDetectedIp,
+    wifiPairIp,
+    wifiPort,
+    wifiPairCode,
+    wifiPairPort,
+    activeModal,
+    isAlmanaxDrawerOpen,
+    rebindingCycle,
+    rebindingSlot,
+    isWifiMode,
+    isBatteryProtected,
+    isMuted,
+    isAutoRotation,
+    isLayoutPersistent,
+    isAutoMaximize,
+    isPhysicalKeyboard,
+    isFpsThrottling,
+    videoCodec,
+    qualityPreset,
+    displayMode,
+    cameraZoom,
+    cloneProgress,
+    multiDevices,
+    deviceInfo,
+    accountsDetected,
+    accountOrder,
+    slotHotkeys,
+  });
+  liveRef.current = {
+    targetDeviceSerial,
+    applyAllDevices,
+    savedDevices,
+    wifiDetectedIp,
+    wifiPairIp,
+    wifiPort,
+    wifiPairCode,
+    wifiPairPort,
+    activeModal,
+    isAlmanaxDrawerOpen,
+    rebindingCycle,
+    rebindingSlot,
+    isWifiMode,
+    isBatteryProtected,
+    isMuted,
+    isAutoRotation,
+    isLayoutPersistent,
+    isAutoMaximize,
+    isPhysicalKeyboard,
+    isFpsThrottling,
+    videoCodec,
+    qualityPreset,
+    displayMode,
+    cameraZoom,
+    cloneProgress,
+    multiDevices,
+    deviceInfo,
+    accountsDetected,
+    accountOrder,
+    slotHotkeys,
+  };
+
+  const toastTimersRef = useRef<Record<number, number>>({});
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((tid) => window.clearTimeout(tid));
+    };
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    const tid = toastTimersRef.current[id];
+    if (tid) {
+      window.clearTimeout(tid);
+      delete toastTimersRef.current[id];
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, type: ToastMessage['type'] = 'info', durationMs = 3600) => {
+      toastIdRef.current += 1;
+      const id = toastIdRef.current;
+      setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+      toastTimersRef.current[id] = window.setTimeout(() => {
+        delete toastTimersRef.current[id];
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, durationMs);
+    },
+    [],
+  );
+
+  const dismissCloneTip = useCallback(() => {
+    setCloneTipSlot(null);
+  }, []);
+
+  const sendAction = useCallback((action: string, payload: Record<string, unknown> = {}) => {
+    const { targetDeviceSerial: tSerial, applyAllDevices: allDevs } = liveRef.current;
+    const targetPayload =
+      tSerial && !payload.device_serial && !payload.serial && !allDevs
+        ? { ...payload, device_serial: tSerial }
+        : payload;
+    postIpcAction(action, targetPayload);
+  }, []);
+
+  const checkUsbDebugging = useCallback(() => {
+    setIsTestingUsb(true);
+    postIpcAction('check_usb_debugging');
+  }, []);
+
+  const openModal = useCallback((id: ActiveModalId) => {
+    setActiveModal(id);
+    if (id === 'usb-guide') {
+      setIsTestingUsb(true);
+      postIpcAction('check_usb_debugging');
+    }
+  }, []);
+
+  const closeModal = useCallback(() => {
+    setActiveModal((prev) => {
+      if (prev === 'wifi') postIpcAction('cancel_qr_pairing');
+      return null;
+    });
+  }, []);
+
+  const setActiveRightTab = useCallback((tab: RightTabId) => {
+    setActiveRightTabState(tab);
+  }, []);
+
+  const openAlmanaxDetailModal = useCallback((day: AlmanaxDay) => {
+    setSelectedAlmanaxDay(day);
+    setActiveModal('almanax-detail');
+  }, []);
+
+  const openTeamModal = useCallback((team: TeamPreset | null = null) => {
+    setEditingTeam(team);
+    setActiveModal('team');
+  }, []);
+
+  const openDeleteTeamModal = useCallback((team: TeamPreset) => {
+    setDeletingTeam(team);
+    setActiveModal('delete-team');
+  }, []);
+
+  const openDeleteCloneModal = useCallback((target: DeleteCloneTarget) => {
+    setDeletingClone(target);
+    setActiveModal('delete-clone');
+  }, []);
+
+  const openRemoveDeviceModal = useCallback((target: RemoveDeviceTarget) => {
+    setRemovingDevice(target);
+    setActiveModal('remove-device');
+  }, []);
+
+  const confirmRemoveDevice = useCallback(() => {
+    if (!removingDevice) return;
+    const { serial, name, savedId } = removingDevice;
+    postIpcAction('remove_device', {
+      device_serial: serial,
+      serial,
+      ...(savedId ? { id: savedId } : {}),
+    });
+    if (liveRef.current.targetDeviceSerial === serial) {
+      setTargetDeviceSerial('');
+    }
+    setDeviceSourceFilter((prev) => (prev === serial ? 'all' : prev));
+    setRemovingDevice(null);
+    setActiveModal(null);
+    showToast(`Appareil « ${name} » supprimé de DTSync`, 'info');
+  }, [removingDevice, showToast]);
+
+  const setIsLogsOpen = useCallback((open: boolean) => {
+    setIsLogsOpenState(open);
+  }, []);
+
+  const setLogsHeight = useCallback((h: number) => {
+    const clamped = Math.max(120, Math.min(520, Math.round(h)));
+    setLogsHeightState(clamped);
+    safeSetStorage('dtsync_journal_height', String(clamped));
+  }, []);
+
+  const clearLogs = useCallback(() => {
+    setLogs([]);
+  }, []);
+
+  const appendLog = useCallback((msg: string) => {
+    const text = String(msg ?? '');
+
+    if (text.startsWith('[DEVICE_MIRROR_STATE] ')) {
+      const rest = text.slice('[DEVICE_MIRROR_STATE] '.length).trim();
+      const lastColon = rest.lastIndexOf(':');
+      if (lastColon > 0) {
+        const serial = rest.slice(0, lastColon);
+        const active = rest.slice(lastColon + 1) === 'true';
+        setDeviceMirrorStates((prev) => ({ ...prev, [serial]: active }));
+      }
+      return;
+    }
+
+    if (text.startsWith('[MIRROR_STATE] ')) {
+      const active = text.slice('[MIRROR_STATE] '.length).trim() === 'true';
+      setIsMirrorActive(active);
+      return;
+    }
+
+    if (text === '[WIFI_MODAL_OPEN]') {
+      setActiveModal('wifi');
+      return;
+    }
+
+    if (text.startsWith('[WIFI_IP:') && text.endsWith(']')) {
+      const detectedIp = text.slice('[WIFI_IP:'.length, -1).trim();
+      setWifiDetectedIp(detectedIp);
+      setWifiPairIp(detectedIp);
+      return;
+    }
+
+    if (text === '[WIFI_MODAL_CLOSE]') {
+      setActiveModal((prev) => (prev === 'wifi' ? null : prev));
+      return;
+    }
+
+    logIdRef.current += 1;
+    const entry = parseLogEntry(logIdRef.current, text);
+    setLogs((prev) => [...prev.slice(-249), entry]);
+  }, []);
+
+  useEffect(() => {
+    if (!rebindingCycle && rebindingSlot === null) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRebindingCycle(false);
+        setRebindingSlot(null);
+        return;
+      }
+      const { vk, label } = keyEventToVk(e);
+      if (rebindingCycle) {
+        setCycleHotkey(label);
+        safeSetStorage('dtsync_cycle_hotkey', JSON.stringify({ vk, name: label }));
+        postIpcAction('set_cycle_hotkey', { vk, key_name: label });
+        setRebindingCycle(false);
+        showToast(`Raccourci cycle: ${label}`, 'success');
+      } else if (rebindingSlot !== null) {
+        const slot = rebindingSlot;
+        setSlotHotkeys((prev) => ({ ...prev, [slot]: label }));
+        safeSetStorage(`dtsync_slot_hotkey_${slot}`, JSON.stringify({ vk, name: label }));
+        postIpcAction('set_slot_hotkey', { slot, vk, key_name: label });
+        setRebindingSlot(null);
+        showToast(`Raccourci C${slot}: ${label}`, 'success');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [rebindingCycle, rebindingSlot, showToast]);
+
+  const startRebindCycle = useCallback(() => {
+    setRebindingSlot(null);
+    setRebindingCycle(true);
+  }, []);
+
+  const startRebindSlot = useCallback((slot: number) => {
+    setRebindingCycle(false);
+    setRebindingSlot(slot);
+  }, []);
+
+  const toggleDeviceCollapse = useCallback((serial: string) => {
+    setCollapsedDevices((prev) => ({ ...prev, [serial]: !prev[serial] }));
+  }, []);
+
+  const launchAccount = useCallback(
+    (userId: number, name: string, slot?: number, deviceSerial?: string) => {
+      postIpcAction('launch_account', {
+        user_id: userId,
+        name,
+        ...(typeof slot === 'number' ? { slot } : {}),
+        ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+      });
+    },
+    [],
+  );
+
+  const restartAccount = useCallback(
+    (userId: number, name: string, slot?: number, deviceSerial?: string) => {
+      postIpcAction('restart_account', {
+        user_id: userId,
+        name,
+        ...(typeof slot === 'number' ? { slot } : {}),
+        ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+      });
+    },
+    [],
+  );
+
+  const stopAccount = useCallback((userId: number, deviceSerial?: string) => {
+    postIpcAction('stop_account', {
+      user_id: userId,
+      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+    });
+  }, []);
+
+  const focusAccount = useCallback((userId: number, slot?: number, deviceSerial?: string) => {
+    postIpcAction('focus_account', {
+      user_id: userId,
+      ...(typeof slot === 'number' ? { slot } : {}),
+      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+    });
+  }, []);
+
+  const saveAccountAlias = useCallback((userId: number, alias: string) => {
+    const clean = alias.trim();
+    setAccountAliases((prev) => ({ ...prev, [String(userId)]: clean }));
+    postIpcAction('save_account_alias', { user_id: userId, alias: clean, name: clean });
+  }, []);
+
+  const reorderAccounts = useCallback((newOrder: number[]) => {
+    setAccountOrder(newOrder);
+    postIpcAction('set_account_order', { order: newOrder });
+  }, []);
+
+  const launchAll = useCallback(() => postIpcAction('launch_all'), []);
+
+  const launchDeviceAll = useCallback((serial: string) => {
+    postIpcAction('launch_all', { device_serial: serial, serial });
+  }, []);
+
+  const launchQuickSession = useCallback((serial?: string) => {
+    if (serial) {
+      postIpcAction('launch_all', { device_serial: serial, serial });
+    } else {
+      postIpcAction('launch_all');
+    }
+    postIpcAction('tile_windows');
+  }, []);
+
+  const stopAll = useCallback(() => postIpcAction('stop_all'), []);
+  const restartAll = useCallback(() => postIpcAction('restart_all'), []);
+
+  const toggleMirror = useCallback(() => {
+    const { targetDeviceSerial: tSerial, applyAllDevices: allDevs } = liveRef.current;
+    postIpcAction('toggle_mirror', tSerial && !allDevs ? { device_serial: tSerial } : {});
+  }, []);
+
+  const toggleDeviceMirror = useCallback((serial: string) => {
+    postIpcAction('toggle_mirror', { device_serial: serial, serial });
+  }, []);
+
+  const disconnectDevice = useCallback((serial: string) => {
+    postIpcAction('disconnect_device', { device_serial: serial, serial });
+  }, []);
+
+  const resumeDevice = useCallback((serial: string) => {
+    postIpcAction('resume_device', { device_serial: serial, serial });
+  }, []);
+
+  const disconnectAllDevices = useCallback(() => {
+    postIpcAction('disconnect_all_devices');
+  }, []);
+
+  const refreshDevicesAndAccounts = useCallback(() => {
+    postIpcAction('refresh_devices');
+    postIpcAction('refresh_accounts');
+    postIpcAction('get_saved_devices');
+  }, []);
+
+  const toggleTabletScreen = useCallback(() => {
+    postIpcAction('toggle_tablet_screen');
+  }, []);
+
+  const toggleWifi = useCallback(() => {
+    const next = !liveRef.current.isWifiMode;
+    setIsWifiMode(next);
+    postIpcAction('toggle_wifi_mode', { enabled: next });
+  }, []);
+
+  const toggleBatteryProtect = useCallback(() => {
+    const next = !liveRef.current.isBatteryProtected;
+    setIsBatteryProtected(next);
+    safeSetStorage('dtsync_battery_protect', String(next));
+    postIpcAction('toggle_battery_protect', { enabled: next });
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    const next = !liveRef.current.isMuted;
+    setIsMuted(next);
+    postIpcAction('toggle_mute', { enabled: next });
+  }, []);
+
+  const toggleAutoRotation = useCallback(() => {
+    const next = !liveRef.current.isAutoRotation;
+    setIsAutoRotation(next);
+    safeSetStorage('dtsync_auto_rotation', String(next));
+    postIpcAction('toggle_auto_rotation', { enabled: next });
+  }, []);
+
+  const rotateScreen = useCallback((rotation: 0 | 1) => {
+    postIpcAction('rotate_screen', { rotation });
+  }, []);
+
+  const toggleLayoutPersistence = useCallback(() => {
+    const next = !liveRef.current.isLayoutPersistent;
+    setIsLayoutPersistent(next);
+    safeSetStorage('dtsync_layout_persistence', String(next));
+    postIpcAction('set_layout_persistence', { enabled: next });
+  }, []);
+
+  const toggleAutoMaximize = useCallback(() => {
+    const next = !liveRef.current.isAutoMaximize;
+    setIsAutoMaximize(next);
+    safeSetStorage('dtsync_auto_maximize', String(next));
+    postIpcAction('set_auto_maximize', { enabled: next });
+  }, []);
+
+  const togglePhysicalKeyboard = useCallback(() => {
+    const next = !liveRef.current.isPhysicalKeyboard;
+    setIsPhysicalKeyboard(next);
+    safeSetStorage('dtsync_physical_keyboard', String(next));
+    postIpcAction('set_physical_keyboard', { enabled: next });
+  }, []);
+
+  const toggleFpsThrottling = useCallback(() => {
+    const next = !liveRef.current.isFpsThrottling;
+    setIsFpsThrottling(next);
+    safeSetStorage('dtsync_fps_throttling', String(next));
+    postIpcAction('set_background_throttling', { enabled: next });
+  }, []);
+
+  const triggerPowerButton = useCallback(() => {
+    postIpcAction('toggle_power_button');
+  }, []);
+
+  const triggerPurgeCache = useCallback(() => {
+    postIpcAction('purge_cache');
+    showToast('Cache en cours de purge...', 'info');
+  }, [showToast]);
+
+  const triggerResetAdb = useCallback(() => {
+    postIpcAction('reset_adb');
+    showToast('Serveur ADB réinitialisé', 'info');
+  }, [showToast]);
+
+  const tileWindows = useCallback((mode: 'grid' | 'focus' = 'grid') => {
+    postIpcAction(mode === 'focus' ? 'tile_focus' : 'tile_windows', { mode });
+  }, []);
+
+  const resetPlacements = useCallback(() => {
+    postIpcAction('reset_window_placements');
+    showToast('Positions mémorisées réinitialisées', 'success');
+  }, [showToast]);
+
+  const takeScreenshot = useCallback((slot?: number, askFolder = false) => {
+    postIpcAction('take_screenshot', {
+      ...(typeof slot === 'number' ? { slot } : {}),
+      ask_folder: askFolder,
+    });
+  }, []);
+
+  const toggleRecording = useCallback((askFolder = false) => {
+    postIpcAction('toggle_recording', { ask_folder: askFolder });
+  }, []);
+
+  const chooseCaptureDir = useCallback(() => {
+    postIpcAction('choose_capture_dir');
+  }, []);
+
+  const openCaptureDir = useCallback(() => {
+    postIpcAction('open_capture_dir');
+  }, []);
+
+  const runHardwareDiagnostic = useCallback(() => {
+    setIsRunningDiagnostic(true);
+    setActiveModal('diagnostic');
+    postIpcAction('run_hardware_diagnostic');
+  }, []);
+
+  const exportConfig = useCallback(() => {
+    postIpcAction('export_config');
+  }, []);
+
+  const importConfig = useCallback(() => {
+    postIpcAction('import_config');
+  }, []);
+
+  const setCameraZoom = useCallback(
+    (zoom: CameraZoomId) => {
+      setCameraZoomState(zoom);
+      safeSetStorage('dtsync_camera_zoom', zoom);
+      sendAction('set_camera_zoom', { zoom });
+      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+        postIpcAction('apply_config_all_devices', {
+          codec: liveRef.current.videoCodec,
+          preset: liveRef.current.qualityPreset,
+          mode: liveRef.current.displayMode,
+          zoom,
+        });
+      }
+    },
+    [sendAction, multiDevices.length],
+  );
+
+  const selectCodec = useCallback(
+    (codec: VideoCodecId) => {
+      setVideoCodec(codec);
+      safeSetStorage('dtsync_video_codec', codec);
+      sendAction('set_video_codec', { codec });
+      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+        postIpcAction('apply_config_all_devices', {
+          codec,
+          preset: liveRef.current.qualityPreset,
+          mode: liveRef.current.displayMode,
+          zoom: liveRef.current.cameraZoom,
+        });
+      }
+    },
+    [sendAction, multiDevices.length],
+  );
+
+  const selectPreset = useCallback(
+    (preset: QualityPresetId) => {
+      setQualityPreset(preset);
+      safeSetStorage('dtsync_quality_preset', preset);
+      sendAction('set_preset', { preset });
+      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+        postIpcAction('apply_config_all_devices', {
+          codec: liveRef.current.videoCodec,
+          preset,
+          mode: liveRef.current.displayMode,
+          zoom: liveRef.current.cameraZoom,
+        });
+      }
+    },
+    [sendAction, multiDevices.length],
+  );
+
+  const selectDisplayMode = useCallback(
+    (mode: DisplayModeId) => {
+      setDisplayMode(mode);
+      safeSetStorage('dtsync_display_mode', mode);
+      sendAction('set_display_mode', { mode });
+      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+        postIpcAction('apply_config_all_devices', {
+          codec: liveRef.current.videoCodec,
+          preset: liveRef.current.qualityPreset,
+          mode,
+          zoom: liveRef.current.cameraZoom,
+        });
+      }
+    },
+    [sendAction, multiDevices.length],
+  );
+
+  const applyCustomPreset = useCallback(
+    (name: string) => {
+      // Built-in quick presets OR saved custom presets
+      const builtInMap: Record<string, { preset: QualityPresetId; codec?: VideoCodecId; mode?: DisplayModeId }> = {
+        ultra_120: { preset: 'ultra', codec: 'h264' },
+        perf_60: { preset: 'perf', codec: 'h264' },
+        balanced_45: { preset: 'balanced', codec: 'h264' },
+        eco_30: { preset: 'eco', codec: 'h264' },
+      };
+      const builtIn = builtInMap[name];
+      if (builtIn) {
+        setQualityPreset(builtIn.preset);
+        safeSetStorage('dtsync_quality_preset', builtIn.preset);
+        sendAction('set_preset', { preset: builtIn.preset });
+        if (builtIn.codec) {
+          setVideoCodec(builtIn.codec);
+          sendAction('set_video_codec', { codec: builtIn.codec });
+        }
+        showToast(`Preset "${name}" appliqué`, 'success');
+        return;
+      }
+
+      const data = customPresets[name];
+      if (!data) return;
+      setQualityPreset(data.preset || name);
+      if (data.codec === 'h264' || data.codec === 'h265') setVideoCodec(data.codec);
+      if (data.mode) setDisplayMode(data.mode as DisplayModeId);
+      if (data.zoom) setCameraZoomState(normalizeZoom(data.zoom));
+      sendAction('set_preset', { preset: data.preset });
+      sendAction('set_video_codec', { codec: data.codec });
+      sendAction('set_display_mode', { mode: data.mode });
+      if (data.zoom) sendAction('set_camera_zoom', { zoom: normalizeZoom(data.zoom) });
+      showToast(`Profil "${name}" appliqué`, 'success');
+    },
+    [customPresets, sendAction, showToast],
+  );
+
+  const saveCustomPreset = useCallback(
+    (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const presetData: CustomPresetData = {
+        preset: String(liveRef.current.qualityPreset),
+        codec: liveRef.current.videoCodec,
+        mode: liveRef.current.displayMode,
+        zoom: liveRef.current.cameraZoom,
+      };
+      postIpcAction('save_custom_preset', {
+        preset_name: clean,
+        preset_data: presetData,
+      });
+      setActiveModal(null);
+      showToast(`Profil "${clean}" enregistré`, 'success');
+    },
+    [showToast],
+  );
+
+  const deleteCustomPreset = useCallback(
+    (name: string) => {
+      if (!name) return;
+      postIpcAction('delete_custom_preset', { preset_name: name });
+      showToast(`Profil "${name}" supprimé`, 'info');
+    },
+    [showToast],
+  );
+
+  const cycleNext = useCallback(() => postIpcAction('cycle_next'), []);
+  const cyclePrev = useCallback(() => postIpcAction('cycle_prev'), []);
+
+  const renameDevice = useCallback((serial: string, customName: string) => {
+    postIpcAction('rename_device', {
+      device_serial: serial,
+      serial,
+      custom_name: customName.trim(),
+    });
+  }, []);
+
+  const createClone = useCallback((deviceSerial?: string, slot?: number) => {
+    setCloneProgress({
+      slot: slot ?? 2,
+      serial: deviceSerial || '',
+      percent: 5,
+      label: 'Initialisation du clonage...',
+    });
+    postIpcAction('create_clone', {
+      ...(typeof slot === 'number' ? { slot } : {}),
+      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+    });
+  }, []);
+
+  const confirmDeleteClone = useCallback(() => {
+    if (!deletingClone) return;
+    postIpcAction('delete_clone', {
+      user_id: deletingClone.userId,
+      slot: deletingClone.slot,
+      ...(deletingClone.serial
+        ? { device_serial: deletingClone.serial, serial: deletingClone.serial }
+        : {}),
+    });
+    setDeletingClone(null);
+    setActiveModal(null);
+  }, [deletingClone]);
+
+  const installDofus = useCallback((userId: number, slot?: number, deviceSerial?: string) => {
+    postIpcAction('install_account', {
+      user_id: userId,
+      ...(typeof slot === 'number' ? { slot } : {}),
+      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+    });
+  }, []);
+
+  const openPlayStore = useCallback((pkg = 'com.ankama.dofustouch') => {
+    postIpcAction('open_playstore', { package: pkg });
+  }, []);
+
+  const loadAlmanaxData = useCallback((forceRefresh = false) => {
+    postIpcAction('fetch_almanax', { force: forceRefresh });
+  }, []);
+
+  const openWifiConnectModal = useCallback((initialTab?: WifiTabMode | unknown) => {
+    const targetTab: WifiTabMode =
+      initialTab === 'auto' || initialTab === 'manual' || initialTab === 'qr' ? initialTab : 'qr';
+    setWifiTabMode(targetTab);
+    setActiveModal('wifi');
+    setIsTestingUsb(true);
+    if (targetTab === 'qr') {
+      setQrStatus('waiting');
+      postIpcAction('start_qr_pairing');
+    }
+    postIpcAction('open_wifi_modal');
+    postIpcAction('detect_wifi_ip');
+    postIpcAction('get_saved_devices');
+    postIpcAction('check_usb_debugging');
+  }, []);
+
+  const detectWifiIp = useCallback(() => {
+    postIpcAction('detect_wifi_ip');
+  }, []);
+
+  const startLanDeviceScan = useCallback(() => {
+    setIsScanningLan(true);
+    postIpcAction('scan_lan_devices');
+  }, []);
+
+  const connectWifiDirect = useCallback((ip: string, port = 5555) => {
+    const cleanIp = ip.trim();
+    postIpcAction('connect_wifi_direct', {
+      ip: cleanIp,
+      port,
+      endpoint: `${cleanIp}:${port}`,
+    });
+  }, []);
+
+  const pairWirelessDebugging = useCallback(
+    (ip: string, pairPort: number, code: string, connectPort = 5555) => {
+      postIpcAction('pair_wireless_debugging', {
+        ip: ip.trim(),
+        pair_port: pairPort,
+        port: connectPort,
+        code: code.trim(),
+      });
+    },
+    [],
+  );
+
+  const regenerateQrCode = useCallback(() => {
+    setQrStatus('waiting');
+    postIpcAction('start_qr_pairing');
+  }, []);
+
+  const connectSavedDevice = useCallback((dev: SavedDevice) => {
+    postIpcAction('connect_saved_device', {
+      id: dev.id,
+      ip: dev.ip,
+      port: dev.port || 5555,
+    });
+  }, []);
+
+  const deleteSavedDevice = useCallback((id: string) => {
+    postIpcAction('delete_saved_device', { id });
+  }, []);
+
+  const toggleDeviceAutoConnect = useCallback((id: string, enabled: boolean) => {
+    postIpcAction('set_device_auto_connect', { id, enabled });
+  }, []);
+
+  const toggleAutoConnectAll = useCallback((enabled: boolean) => {
+    liveRef.current.savedDevices.forEach((dev) => {
+      postIpcAction('set_device_auto_connect', { id: dev.id, enabled });
+    });
+  }, []);
+
+  const setActiveTeam = useCallback((teamId: string) => {
+    setActiveTeamIdState(teamId || 'all');
+    postIpcAction('set_active_team', { id: teamId || 'all', team_id: teamId || 'all' });
+  }, []);
+
+  const saveTeam = useCallback((team: TeamPreset) => {
+    postIpcAction('save_team', { team });
+    setActiveModal(null);
+    setEditingTeam(null);
+  }, []);
+
+  const deleteTeam = useCallback((teamId: string) => {
+    postIpcAction('delete_team', { id: teamId, team_id: teamId });
+    setDeletingTeam(null);
+    setActiveModal(null);
+  }, []);
+
+  const launchActiveTeam = useCallback(() => {
+    if (activeTeamId === 'all' || !activeTeamId) {
+      postIpcAction('launch_all');
+      return;
+    }
+    postIpcAction('launch_team', { id: activeTeamId, team_id: activeTeamId });
+  }, [activeTeamId]);
+
+  const stopActiveTeam = useCallback(() => {
+    if (activeTeamId === 'all' || !activeTeamId) {
+      postIpcAction('stop_all');
+      return;
+    }
+    postIpcAction('stop_team', { id: activeTeamId, team_id: activeTeamId });
+  }, [activeTeamId]);
+
+  const restartActiveTeam = useCallback(() => {
+    if (activeTeamId === 'all' || !activeTeamId) {
+      postIpcAction('restart_all');
+      return;
+    }
+    postIpcAction('restart_team', { id: activeTeamId, team_id: activeTeamId });
+  }, [activeTeamId]);
+
+  const toggleDailyTaskCheck = useCallback((taskId: string, slot: number) => {
+    const checkKey = `${taskId}_${slot}`;
+    setDailyPlanner((prev) => {
+      const next: DailyPlannerState = {
+        ...prev,
+        checks: {
+          ...prev.checks,
+          [checkKey]: !prev.checks[checkKey],
+        },
+      };
+      safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const addDailyTask = useCallback((title: string) => {
+    const clean = title.trim();
+    if (!clean) return;
+    setDailyPlanner((prev) => {
+      const next: DailyPlannerState = {
+        ...prev,
+        tasks: [...prev.tasks, { id: `task_${Date.now()}`, title: clean, default: false }],
+      };
+      safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const removeDailyTask = useCallback((taskId: string) => {
+    setDailyPlanner((prev) => {
+      const next: DailyPlannerState = {
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== taskId),
+      };
+      safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const resetDailyPlanner = useCallback(() => {
+    const next: DailyPlannerState = {
+      date: getTodayIsoDate(),
+      tasks: DEFAULT_DAILY_TASKS,
+      checks: {},
+    };
+    setDailyPlanner(next);
+    safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
+    showToast('Planificateur journalier réinitialisé', 'info');
+  }, [showToast]);
+
+  // Register global window.* callbacks ONCE on mount using stable callbacks + liveRef
+  useEffect(() => {
+    const win = window as unknown as Record<string, unknown>;
+
+    const applySettings = (settings: Record<string, string>) => {
+      if (!settings) return;
+      if (!window.__INITIAL_APP_SETTINGS__) window.__INITIAL_APP_SETTINGS__ = {};
+      Object.assign(window.__INITIAL_APP_SETTINGS__, settings);
+
+      const themeVal = settings.dtsync_theme || settings.krosmosync_theme;
+      if (themeVal && typeof win.setAppTheme === 'function') {
+        (win.setAppTheme as (t: string) => void)(themeVal);
+      }
+      const langVal = settings.dtsync_lang || settings.krosmosync_lang || 'fr';
+      if (typeof win.setLanguage === 'function') {
+        (win.setLanguage as (l: LangCode) => void)(langVal as LangCode);
+      }
+      const codecVal = settings.dtsync_video_codec || settings.dtsync_codec;
+      if (codecVal === 'h264' || codecVal === 'h265') setVideoCodec(codecVal);
+      const presetVal = settings.dtsync_quality_preset || settings.dtsync_preset;
+      if (presetVal) setQualityPreset(presetVal);
+      if (settings.dtsync_display_mode) setDisplayMode(settings.dtsync_display_mode as DisplayModeId);
+      if (settings.dtsync_camera_zoom) setCameraZoomState(normalizeZoom(settings.dtsync_camera_zoom));
+      if (settings.dtsync_layout_persistence !== undefined) {
+        setIsLayoutPersistent(settings.dtsync_layout_persistence !== 'false');
+      }
+      if (settings.dtsync_auto_maximize !== undefined) {
+        setIsAutoMaximize(settings.dtsync_auto_maximize !== 'false');
+      }
+      if (settings.dtsync_auto_rotation !== undefined) {
+        setIsAutoRotation(settings.dtsync_auto_rotation !== 'false');
+      }
+      if (settings.dtsync_physical_keyboard !== undefined) {
+        setIsPhysicalKeyboard(settings.dtsync_physical_keyboard !== 'false');
+      }
+      if (settings.dtsync_battery_protect !== undefined) {
+        setIsBatteryProtected(settings.dtsync_battery_protect === 'true');
+      }
+      const fpsThrottlingRaw = settings.dtsync_fps_throttling ?? settings.krosmosync_fps_throttling;
+      if (fpsThrottlingRaw !== undefined) {
+        setIsFpsThrottling(fpsThrottlingRaw !== 'false');
+      }
+
+      const cycleRaw = settings.dtsync_cycle_hotkey || settings.krosmosync_cycle_hotkey;
+      if (cycleRaw) {
+        const parsed = parseSavedHotkey(cycleRaw, '²', 0xde);
+        setCycleHotkey(parsed.name);
+        postIpcAction('set_cycle_hotkey', { vk: parsed.vk, key_name: parsed.name });
+      }
+
+      const slotDefaults: Array<[number, string, number]> = [
+        [1, 'F1', 0x70],
+        [2, 'F2', 0x71],
+        [3, 'F3', 0x72],
+        [4, 'F4', 0x73],
+      ];
+      const nextSlots: Record<number, string> = { 1: 'F1', 2: 'F2', 3: 'F3', 4: 'F4' };
+      slotDefaults.forEach(([slot, defName, defVk]) => {
+        const raw =
+          settings[`dtsync_slot_hotkey_${slot}`] ||
+          settings[`dtsync_slot_${slot}_hotkey`] ||
+          settings[`krosmosync_slot_${slot}_hotkey`];
+        const parsed = parseSavedHotkey(raw, defName, defVk);
+        nextSlots[slot] = parsed.name;
+        if (raw) {
+          postIpcAction('set_slot_hotkey', { slot, vk: parsed.vk, key_name: parsed.name });
+        }
+      });
+      setSlotHotkeys(nextSlots);
+    };
+
+    win.appendLog = appendLog;
+    win.updateVitals = (v: DeviceVitals) => {
+      const next = v || DEFAULT_VITALS;
+      setVitals(next);
+      if (typeof next.temperature_c === 'number' && next.temperature_c >= 40.5 && !thermalWarnedRef.current) {
+        thermalWarnedRef.current = true;
+        showToast(
+          `Chauffe détectée (${next.temperature_c.toFixed(1)} °C) : pensez au Bypass 80% ou à éteindre l'écran de la tablette.`,
+          'warn',
+          6000,
+        );
+      }
+    };
+    win.updateCaptureStatus = (payload: CaptureStatusPayload) => {
+      if (payload) {
+        setCaptureStatus((prev) => {
+          if (payload.last_screenshot_file && payload.last_screenshot_file !== prev.last_screenshot_file) {
+            showToast('Capture enregistrée.', 'success', 2800);
+          } else if (prev.is_recording && !payload.is_recording) {
+            showToast('Vidéo enregistrée avec succès.', 'success', 3400);
+          }
+          return payload;
+        });
+      }
+    };
+    win.updateDiagnosticResult = (report: DiagnosticReport) => {
+      setIsRunningDiagnostic(false);
+      if (report) setDiagnosticReport(report);
+    };
+    win.updateUsbDebugStatus = (status: UsbDebugStatus) => {
+      setIsTestingUsb(false);
+      if (status) setUsbDebugStatus(status);
+    };
+    win.updateAccountState = (userId: number, isRunning: boolean) => {
+      setRunningAccounts((prev) => ({
+        ...prev,
+        [String(userId)]: Boolean(isRunning),
+      }));
+    };
+    win.updateLiveFps = (fpsText: string) => setLiveFps(fpsText || '--');
+    win.updateTabletScreenState = (off: boolean) => setIsScreenOff(Boolean(off));
+    win.updateDeviceInfo = (info: DeviceInfo) => {
+      setDeviceInfo(info || DEFAULT_DEVICE_INFO);
+      if (info?.connection_type?.toLowerCase().includes('wi-fi')) {
+        setIsWifiMode(true);
+      } else if (info && !info.is_connected) {
+        setIsWifiMode(false);
+      }
+    };
+    win.updateMouseInfo = (info: MouseInfo) => {
+      setMouseInfo(info || DEFAULT_MOUSE_INFO);
+    };
+    win.updateMirrorState = (active: boolean) => setIsMirrorActive(Boolean(active));
+    win.updateAlmanaxData = (days: AlmanaxDay[]) => {
+      const list = Array.isArray(days) ? days : [];
+      setAlmanaxDays(list);
+      if (win._autoOpenDetail && (list[1] || list[0])) {
+        win._autoOpenDetail = false;
+        setSelectedAlmanaxDay(list[1] || list[0]);
+        setActiveModal('almanax-detail');
+      }
+    };
+    win.updateAccountsDetected = (list: DetectedAccountStatus[]) => {
+      setAccountsDetected(Array.isArray(list) ? list : []);
+    };
+    win.updateAutoRotationState = (auto: boolean) => setIsAutoRotation(Boolean(auto));
+    win.updateMultiDevices = (list: MultiDeviceItem[]) => {
+      if ((win._isEditingDeviceName as boolean) === true) {
+        return;
+      }
+      const arr = Array.isArray(list) ? list : [];
+      setMultiDevices(arr);
+      if (arr.length > 0) {
+        setTargetDeviceSerial((prev) => prev || arr[0].serial);
+      }
+      const nextMirrors: Record<string, boolean> = {};
+      const nextScopedRunning: Record<string, boolean> = {};
+      arr.forEach((d) => {
+        if (typeof d.is_mirror_active === 'boolean') {
+          nextMirrors[d.serial] = d.is_mirror_active;
+        }
+        (d.accounts || []).forEach((acc) => {
+          if (typeof acc.is_running === 'boolean' && acc.user_id !== null) {
+            nextScopedRunning[`${d.serial}:${acc.user_id}`] = acc.is_running;
+          }
+        });
+      });
+      setDeviceMirrorStates((prev) => {
+        for (const [k, v] of Object.entries(nextMirrors)) {
+          if (prev[k] !== v) return { ...prev, ...nextMirrors };
+        }
+        return prev;
+      });
+      setRunningAccounts((prev) => {
+        for (const [k, v] of Object.entries(nextScopedRunning)) {
+          if (prev[k] !== v) return { ...prev, ...nextScopedRunning };
+        }
+        return prev;
+      });
+    };
+    win.updateCustomPresets = (presets: Record<string, CustomPresetData>) => {
+      setCustomPresets(presets || {});
+    };
+    win.updateLanScanResults = (list: DiscoveredLanDevice[], stillScanning = false) => {
+      setLanScanResults(Array.isArray(list) ? list : []);
+      setIsScanningLan(Boolean(stillScanning));
+    };
+    win.updateSavedDevices = (list: SavedDevice[]) => {
+      setSavedDevices(Array.isArray(list) ? list : []);
+    };
+    win.updateTeamsList = (list: TeamPreset[]) => {
+      setTeams(Array.isArray(list) ? list : []);
+    };
+    win.updateActiveTeamId = (id: string) => {
+      setActiveTeamIdState(id || 'all');
+    };
+    win.updateQrPairing = (data: QrPairingData) => {
+      setQrData(data || null);
+      setQrStatus('waiting');
+    };
+    win.updateQrPairingStatus = (status: QrPairingStatus) => {
+      setQrStatus(status || 'waiting');
+      if (status === 'success') {
+        showToast('Appairage Wi-Fi QR réussi !', 'success');
+      }
+    };
+    win.updateLayoutPersistence = (enabled: boolean) => setIsLayoutPersistent(Boolean(enabled));
+    win.updateAutoMaximize = (enabled: boolean) => setIsAutoMaximize(Boolean(enabled));
+    win.updateAccountAliases = (aliases: Record<string, string>) => setAccountAliases(aliases || {});
+    win.updateAccountOrder = (order: number[]) => {
+      if (Array.isArray(order) && order.length > 0) setAccountOrder(order);
+    };
+    win.initAppSettings = applySettings;
+
+    win.switchRightTab = (tab: string) => {
+      if (tab === 'almanax') {
+        setAlmanaxDrawerOpen(true);
+        setActiveRightTabState('almanax');
+        postIpcAction('fetch_almanax', { force: false });
+      } else if (
+        tab === 'maintenance' ||
+        tab === 'screen' ||
+        tab === 'quality' ||
+        tab === 'daily'
+      ) {
+        setAlmanaxDrawerOpen(false);
+        setActiveRightTabState(tab as RightTabId);
+      }
+    };
+    win.toggleLogs = (force?: boolean) => {
+      setIsLogsOpenState((prev) => (typeof force === 'boolean' ? force : !prev));
+    };
+    win.openAccountGuideModal = () => setActiveModal('account-guide');
+    win.closeAccountGuideModal = () => setActiveModal((p) => (p === 'account-guide' ? null : p));
+    win.openIslandGuideModal = () => setActiveModal('account-guide');
+    win.closeIslandGuideModal = () => setActiveModal((p) => (p === 'account-guide' ? null : p));
+    win.openCloneGuideModal = () => setActiveModal('account-guide');
+    win.closeCloneGuideModal = () => setActiveModal((p) => (p === 'account-guide' ? null : p));
+    win.openCloneReadyModal = (slot = 4) => setCloneTipSlot(slot);
+    win.updateCloneProgress = (payload: {
+      slot: number;
+      serial?: string;
+      percent: number;
+      label: string;
+      completed?: boolean;
+      failed?: boolean;
+    }) => {
+      if (!payload) return;
+      if (payload.failed) {
+        setCloneProgress(null);
+        return;
+      }
+      if (payload.completed) {
+        const completedSlot = payload.slot || 2;
+        const cloneNum = Math.max(1, completedSlot - 1);
+        setCloneProgress({
+          slot: completedSlot,
+          serial: payload.serial || '',
+          percent: 100,
+          label: payload.label || 'Compte opérationnel !',
+        });
+        setCloneTipSlot(completedSlot);
+        showToast(
+          `DOFUS Touch #${cloneNum} prêt (Compte ${completedSlot}) ! À la 1re connexion, choisissez DOFUS Touch #${cloneNum} puis « Une seule fois ».`,
+          'success',
+          7500,
+        );
+        window.setTimeout(() => {
+          setCloneProgress(null);
+          postIpcAction('refresh_accounts');
+        }, 900);
+        return;
+      }
+      setCloneProgress({
+        slot: payload.slot || 2,
+        serial: payload.serial || '',
+        percent: payload.percent || 10,
+        label: payload.label || 'Initialisation...',
+      });
+    };
+    win.openUsbGuideModal = () => setActiveModal('usb-guide');
+    win.closeUsbGuideModal = () => setActiveModal((p) => (p === 'usb-guide' ? null : p));
+    win.openWifiConnectModal = openWifiConnectModal;
+    win.closeWifiConnectModal = () => setActiveModal((p) => (p === 'wifi' ? null : p));
+    win.openAlmanaxDetailModal = openAlmanaxDetailModal;
+    win.closeAlmanaxDetailModal = () =>
+      setActiveModal((p) => (p === 'almanax-detail' ? null : p));
+    win.loadAlmanaxData = loadAlmanaxData;
+    win.connectSavedDevice = (idOrDev: string | SavedDevice) => {
+      if (typeof idOrDev === 'string') {
+        const found = liveRef.current.savedDevices.find(
+          (d) => d.id === idOrDev || d.ip === idOrDev,
+        );
+        if (found) connectSavedDevice(found);
+      } else if (idOrDev) {
+        connectSavedDevice(idOrDev);
+      }
+    };
+    win.deleteSavedDevice = deleteSavedDevice;
+    win.refreshDevicesAndAccounts = refreshDevicesAndAccounts;
+    win.toggleMirror = toggleMirror;
+    win.toggleDeviceMirror = toggleDeviceMirror;
+    win.toggleTabletScreen = toggleTabletScreen;
+    win.toggleWifi = toggleWifi;
+    win.updateWifiState = (enabled: boolean) => setIsWifiMode(Boolean(enabled));
+    win.toggleBatteryProtect = toggleBatteryProtect;
+    win.updateBatteryProtectState = (enabled: boolean) => setIsBatteryProtected(Boolean(enabled));
+    win.toggleMute = toggleMute;
+    win.updateMuteState = (enabled: boolean) => setIsMuted(Boolean(enabled));
+    win.toggleLayoutPersistence = toggleLayoutPersistence;
+    win.toggleAutoMaximize = toggleAutoMaximize;
+    win.togglePhysicalKeyboard = togglePhysicalKeyboard;
+    win.resetPlacements = resetPlacements;
+    win.triggerPowerButton = triggerPowerButton;
+    win.triggerPurgeCache = triggerPurgeCache;
+    win.triggerResetAdb = triggerResetAdb;
+    win.switchGuideBrand = (b: GuideBrand) => setGuideBrand(b);
+    win.regenerateQrCode = regenerateQrCode;
+    win.disconnectDevice = disconnectDevice;
+    win.disconnectAllDevices = disconnectAllDevices;
+    win.setVideoCodec = selectCodec;
+    win.triggerPairWifiConnect = () => {
+      const ipInput = document.getElementById('wifi-pair-ip') as HTMLInputElement | null;
+      const portInput = document.getElementById('wifi-pair-port') as HTMLInputElement | null;
+      const codeInput = document.getElementById('wifi-pair-code') as HTMLInputElement | null;
+      const ip = (
+        ipInput?.value ||
+        liveRef.current.wifiPairIp ||
+        liveRef.current.wifiDetectedIp ||
+        ''
+      ).trim();
+      const pairPort = parseInt(portInput?.value || liveRef.current.wifiPairPort || '37000', 10);
+      const code = (codeInput?.value || liveRef.current.wifiPairCode || '').trim();
+      const connectPort = parseInt(liveRef.current.wifiPort || '5555', 10);
+      if (!ip) return;
+      if (code) {
+        pairWirelessDebugging(ip, pairPort, code, connectPort);
+      } else {
+        connectWifiDirect(ip, connectPort);
+      }
+    };
+
+    // Hydrate from pre-injected window.__INITIAL_APP_SETTINGS__ once on mount
+    if (window.__INITIAL_APP_SETTINGS__) {
+      applySettings(window.__INITIAL_APP_SETTINGS__);
+    }
+
+    // Drain any Rust evaluate_script calls queued before React mounted
+    const queue = win.__dtsyncQueue as Array<[string, unknown[]]> | undefined;
+    if (Array.isArray(queue) && queue.length > 0) {
+      win.__dtsyncQueue = [];
+      for (const [fnName, args] of queue) {
+        const fn = win[fnName];
+        if (typeof fn === 'function') {
+          (fn as (...a: unknown[]) => void)(...(args || []));
+        }
+      }
+    }
+
+    // Push saved initial hotkeys if Rust has not received them yet
+    const initCycle = parseSavedHotkey(
+      safeGetStorage('dtsync_cycle_hotkey') || safeGetStorage('krosmosync_cycle_hotkey'),
+      '²',
+      0xde,
+    );
+    postIpcAction('set_cycle_hotkey', { vk: initCycle.vk, key_name: initCycle.name });
+  }, [
+    appendLog,
+    showToast,
+    openWifiConnectModal,
+    openAlmanaxDetailModal,
+    loadAlmanaxData,
+    connectSavedDevice,
+    deleteSavedDevice,
+    refreshDevicesAndAccounts,
+    toggleMirror,
+    toggleDeviceMirror,
+    toggleTabletScreen,
+    toggleWifi,
+    toggleBatteryProtect,
+    toggleMute,
+    toggleLayoutPersistence,
+    toggleAutoMaximize,
+    togglePhysicalKeyboard,
+    resetPlacements,
+    triggerPowerButton,
+    triggerPurgeCache,
+    triggerResetAdb,
+    regenerateQrCode,
+    disconnectDevice,
+    disconnectAllDevices,
+    selectCodec,
+    pairWirelessDebugging,
+    connectWifiDirect,
+  ]);
+
+  // Global dashboard keyboard shortcuts (dynamic slotHotkeys + F1-F8 focus, Alt+O screen off, Escape)
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (liveRef.current.rebindingCycle || liveRef.current.rebindingSlot !== null) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        if (e.key === 'Escape') {
+          (e.target as HTMLElement).blur();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (liveRef.current.activeModal) {
+          closeModal();
+        } else if (liveRef.current.isAlmanaxDrawerOpen) {
+          setAlmanaxDrawerOpen(false);
+        }
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        toggleTabletScreen();
+        return;
+      }
+
+      // Build flattened ordered list of ready accounts across connected devices
+      const orderedAccounts: Array<{ userId: number; slot: number; serial: string }> = [];
+      const multi = liveRef.current.multiDevices;
+      const devs =
+        multi.length > 0
+          ? multi
+          : liveRef.current.deviceInfo.is_connected
+            ? [{ serial: liveRef.current.deviceInfo.serial, accounts: liveRef.current.accountsDetected }]
+            : [];
+      for (const dev of devs) {
+        const sorted = [...(dev.accounts || [])].filter((a) => a.state === 'Ready');
+        const order = liveRef.current.accountOrder;
+        if (order.length > 0) {
+          sorted.sort((a, b) => {
+            const ia = order.indexOf(a.user_id ?? a.slot);
+            const ib = order.indexOf(b.user_id ?? b.slot);
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+          });
+        }
+        for (const acc of sorted) {
+          orderedAccounts.push({
+            userId: acc.user_id ?? acc.slot,
+            slot: acc.slot,
+            serial: dev.serial,
+          });
+        }
+      }
+
+      const pressedKey = e.key.toUpperCase();
+      const hotkeys = liveRef.current.slotHotkeys;
+      for (let slotNum = 1; slotNum <= 8; slotNum++) {
+        const configuredName = (hotkeys[slotNum] || `F${slotNum}`).toUpperCase();
+        if (pressedKey === configuredName) {
+          const target = orderedAccounts[slotNum - 1];
+          if (target) {
+            e.preventDefault();
+            focusAccount(target.userId, target.slot, target.serial);
+          }
+          return;
+        }
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [closeModal, toggleTabletScreen, focusAccount]);
+
+  // Initial backend sync calls
+  useEffect(() => {
+    postIpcAction('get_app_settings');
+    postIpcAction('get_saved_devices');
+    postIpcAction('get_custom_presets');
+    postIpcAction('get_teams');
+    postIpcAction('get_capture_status');
+    postIpcAction('fetch_almanax', { force: false });
+  }, []);
+
+  const logsValue = useMemo<DtsyncLogsContextValue>(
+    () => ({
+      logs,
+      isLogsOpen,
+      setIsLogsOpen,
+      logsHeight,
+      setLogsHeight,
+      appendLog,
+      clearLogs,
+      showToast,
+    }),
+    [logs, isLogsOpen, setIsLogsOpen, logsHeight, setLogsHeight, appendLog, clearLogs, showToast],
+  );
+
+  const telemetryValue = useMemo<DtsyncTelemetryContextValue>(
+    () => ({
+      vitals,
+      liveFps,
+    }),
+    [vitals, liveFps],
+  );
+
+  const resolvedUsbDebugStatus = useMemo<UsbDebugStatus>(() => {
+    if (usbDebugStatus) return usbDebugStatus;
+    const usbDev = multiDevices.find((d) => d.is_connected && !d.serial.includes(':'));
+    if (usbDev) {
+      const model = usbDev.custom_name || usbDev.model || usbDev.serial;
+      return {
+        state: 'usb_ready',
+        model,
+        usb_serial: usbDev.serial,
+        wifi_serial: '',
+        detail: `Débogage USB activé et prêt sur ${model}.`,
+      };
+    }
+    if (deviceInfo.connection_type?.includes('Autorisation')) {
+      return {
+        state: 'unauthorized',
+        model: '',
+        usb_serial: deviceInfo.serial || '',
+        wifi_serial: '',
+        detail:
+          "Câble USB détecté : déverrouillez l'écran de votre appareil et acceptez « Toujours autoriser depuis cet ordinateur ».",
+      };
+    }
+    const wifiDev = multiDevices.find((d) => d.is_connected && d.serial.includes(':'));
+    if (wifiDev) {
+      const model = wifiDev.custom_name || wifiDev.model || wifiDev.serial;
+      return {
+        state: 'wifi_only',
+        model,
+        usb_serial: '',
+        wifi_serial: wifiDev.serial,
+        detail: `Connecté en Wi-Fi (${model}) sans câble USB branché.`,
+      };
+    }
+    return {
+      state: 'not_detected',
+      model: '',
+      usb_serial: '',
+      wifi_serial: '',
+      detail: 'Débogage USB non activé ou aucun câble data détecté.',
+    };
+  }, [usbDebugStatus, multiDevices, deviceInfo]);
+
+  const mainValue = useMemo<DtsyncContextValue>(
+    () => ({
+      activeRightTab,
+      setActiveRightTab,
+      isAlmanaxDrawerOpen,
+      setAlmanaxDrawerOpen,
+      almanaxMultiplier,
+      setAlmanaxMultiplier,
+      selectedAlmanaxDay,
+      openAlmanaxDetailModal,
+      activeModal,
+      openModal,
+      closeModal,
+      editingTeam,
+      openTeamModal,
+      deletingTeam,
+      openDeleteTeamModal,
+      deletingClone,
+      openDeleteCloneModal,
+      removingDevice,
+      openRemoveDeviceModal,
+      confirmRemoveDevice,
+      deviceInfo,
+      multiDevices,
+      mouseInfo,
+      accountsDetected,
+      runningAccounts,
+      accountAliases,
+      accountOrder,
+      savedDevices,
+      lanScanResults,
+      isScanningLan,
+      collapsedDevices,
+      toggleDeviceCollapse,
+      targetDeviceSerial,
+      setTargetDeviceSerial,
+      applyAllDevices,
+      setApplyAllDevices,
+      deviceSourceFilter,
+      setDeviceSourceFilter,
+      isMirrorActive,
+      deviceMirrorStates,
+      isScreenOff,
+      isWifiMode,
+      isBatteryProtected,
+      isMuted,
+      isAutoRotation,
+      isLayoutPersistent,
+      isAutoMaximize,
+      isPhysicalKeyboard,
+      isFpsThrottling,
+      videoCodec,
+      qualityPreset,
+      displayMode,
+      cameraZoom,
+      setCameraZoom,
+      customPresets,
+      teams,
+      activeTeamId,
+      almanaxDays,
+      cycleHotkey,
+      slotHotkeys,
+      rebindingCycle,
+      rebindingSlot,
+      startRebindCycle,
+      startRebindSlot,
+      wifiTabMode,
+      setWifiTabMode,
+      wifiDetectedIp,
+      wifiPairIp,
+      setWifiPairIp,
+      wifiPort,
+      setWifiPort,
+      wifiPairCode,
+      setWifiPairCode,
+      wifiPairPort,
+      setWifiPairPort,
+      guideBrand,
+      setGuideBrand,
+      qrData,
+      qrStatus,
+      cloneProgress,
+      cloneTipSlot,
+      dismissCloneTip,
+      dailyPlanner,
+      toggleDailyTaskCheck,
+      addDailyTask,
+      removeDailyTask,
+      resetDailyPlanner,
+      toasts,
+      showToast,
+      dismissToast,
+      sendAction,
+      launchAccount,
+      restartAccount,
+      stopAccount,
+      focusAccount,
+      saveAccountAlias,
+      reorderAccounts,
+      launchAll,
+      launchDeviceAll,
+      launchQuickSession,
+      stopAll,
+      restartAll,
+      toggleMirror,
+      toggleDeviceMirror,
+      disconnectDevice,
+      resumeDevice,
+      disconnectAllDevices,
+      refreshDevicesAndAccounts,
+      toggleTabletScreen,
+      toggleWifi,
+      toggleBatteryProtect,
+      toggleMute,
+      toggleAutoRotation,
+      rotateScreen,
+      toggleLayoutPersistence,
+      toggleAutoMaximize,
+      togglePhysicalKeyboard,
+      toggleFpsThrottling,
+      triggerPowerButton,
+      triggerPurgeCache,
+      triggerResetAdb,
+      tileWindows,
+      resetPlacements,
+      captureStatus,
+      takeScreenshot,
+      toggleRecording,
+      chooseCaptureDir,
+      openCaptureDir,
+      diagnosticReport,
+      isRunningDiagnostic,
+      runHardwareDiagnostic,
+      exportConfig,
+      importConfig,
+      selectCodec,
+      selectPreset,
+      selectDisplayMode,
+      applyCustomPreset,
+      saveCustomPreset,
+      deleteCustomPreset,
+      cycleNext,
+      cyclePrev,
+      renameDevice,
+      createClone,
+      confirmDeleteClone,
+      installDofus,
+      openPlayStore,
+      loadAlmanaxData,
+      openWifiConnectModal,
+      usbDebugStatus: resolvedUsbDebugStatus,
+      isTestingUsb,
+      checkUsbDebugging,
+      detectWifiIp,
+      startLanDeviceScan,
+      connectWifiDirect,
+      pairWirelessDebugging,
+      regenerateQrCode,
+      connectSavedDevice,
+      deleteSavedDevice,
+      toggleDeviceAutoConnect,
+      toggleAutoConnectAll,
+      setActiveTeam,
+      saveTeam,
+      deleteTeam,
+      launchActiveTeam,
+      stopActiveTeam,
+      restartActiveTeam,
+    }),
+    [
+      activeRightTab,
+      setActiveRightTab,
+      isAlmanaxDrawerOpen,
+      almanaxMultiplier,
+      selectedAlmanaxDay,
+      openAlmanaxDetailModal,
+      activeModal,
+      openModal,
+      closeModal,
+      editingTeam,
+      openTeamModal,
+      deletingTeam,
+      openDeleteTeamModal,
+      deletingClone,
+      openDeleteCloneModal,
+      removingDevice,
+      openRemoveDeviceModal,
+      confirmRemoveDevice,
+      deviceInfo,
+      multiDevices,
+      mouseInfo,
+      accountsDetected,
+      runningAccounts,
+      accountAliases,
+      accountOrder,
+      savedDevices,
+      lanScanResults,
+      isScanningLan,
+      collapsedDevices,
+      toggleDeviceCollapse,
+      targetDeviceSerial,
+      applyAllDevices,
+      deviceSourceFilter,
+      isMirrorActive,
+      deviceMirrorStates,
+      isScreenOff,
+      isWifiMode,
+      isBatteryProtected,
+      isMuted,
+      isAutoRotation,
+      isLayoutPersistent,
+      isAutoMaximize,
+      isPhysicalKeyboard,
+      isFpsThrottling,
+      videoCodec,
+      qualityPreset,
+      displayMode,
+      cameraZoom,
+      setCameraZoom,
+      customPresets,
+      teams,
+      activeTeamId,
+      almanaxDays,
+      cycleHotkey,
+      slotHotkeys,
+      rebindingCycle,
+      rebindingSlot,
+      startRebindCycle,
+      startRebindSlot,
+      wifiTabMode,
+      wifiDetectedIp,
+      wifiPairIp,
+      wifiPort,
+      wifiPairCode,
+      wifiPairPort,
+      guideBrand,
+      qrData,
+      qrStatus,
+      cloneProgress,
+      cloneTipSlot,
+      dismissCloneTip,
+      dailyPlanner,
+      toggleDailyTaskCheck,
+      addDailyTask,
+      removeDailyTask,
+      resetDailyPlanner,
+      toasts,
+      showToast,
+      dismissToast,
+      sendAction,
+      launchAccount,
+      restartAccount,
+      stopAccount,
+      focusAccount,
+      saveAccountAlias,
+      reorderAccounts,
+      launchAll,
+      launchDeviceAll,
+      launchQuickSession,
+      stopAll,
+      restartAll,
+      toggleMirror,
+      toggleDeviceMirror,
+      disconnectDevice,
+      resumeDevice,
+      disconnectAllDevices,
+      refreshDevicesAndAccounts,
+      toggleTabletScreen,
+      toggleWifi,
+      toggleBatteryProtect,
+      toggleMute,
+      toggleAutoRotation,
+      rotateScreen,
+      toggleLayoutPersistence,
+      toggleAutoMaximize,
+      togglePhysicalKeyboard,
+      toggleFpsThrottling,
+      triggerPowerButton,
+      triggerPurgeCache,
+      triggerResetAdb,
+      tileWindows,
+      resetPlacements,
+      captureStatus,
+      takeScreenshot,
+      toggleRecording,
+      chooseCaptureDir,
+      openCaptureDir,
+      diagnosticReport,
+      isRunningDiagnostic,
+      runHardwareDiagnostic,
+      exportConfig,
+      importConfig,
+      selectCodec,
+      selectPreset,
+      selectDisplayMode,
+      applyCustomPreset,
+      saveCustomPreset,
+      deleteCustomPreset,
+      cycleNext,
+      cyclePrev,
+      renameDevice,
+      createClone,
+      confirmDeleteClone,
+      installDofus,
+      openPlayStore,
+      loadAlmanaxData,
+      openWifiConnectModal,
+      resolvedUsbDebugStatus,
+      isTestingUsb,
+      checkUsbDebugging,
+      detectWifiIp,
+      startLanDeviceScan,
+      connectWifiDirect,
+      pairWirelessDebugging,
+      regenerateQrCode,
+      connectSavedDevice,
+      deleteSavedDevice,
+      toggleDeviceAutoConnect,
+      toggleAutoConnectAll,
+      setActiveTeam,
+      saveTeam,
+      deleteTeam,
+      launchActiveTeam,
+      stopActiveTeam,
+      restartActiveTeam,
+    ],
+  );
+
+  return React.createElement(
+    DtsyncLogsContext.Provider,
+    { value: logsValue },
+    React.createElement(
+      DtsyncTelemetryContext.Provider,
+      { value: telemetryValue },
+      React.createElement(DtsyncContext.Provider, { value: mainValue }, children),
+    ),
+  );
+};
+
+export function useDtsyncLogs(): DtsyncLogsContextValue {
+  const ctx = useContext(DtsyncLogsContext);
+  if (!ctx) {
+    throw new Error('useDtsyncLogs must be used inside <DtsyncProvider>');
+  }
+  return ctx;
+}
+
+export function useDtsyncTelemetry(): DtsyncTelemetryContextValue {
+  const ctx = useContext(DtsyncTelemetryContext);
+  if (!ctx) {
+    throw new Error('useDtsyncTelemetry must be used inside <DtsyncProvider>');
+  }
+  return ctx;
+}
+
+export function useDtsync(): DtsyncContextValue {
+  const ctx = useContext(DtsyncContext);
+  if (!ctx) {
+    throw new Error('useDtsync must be used inside <DtsyncProvider>');
+  }
+  return ctx;
+}

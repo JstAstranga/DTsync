@@ -1,0 +1,533 @@
+use anyhow::Result;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+use crate::adb::AdbClient;
+
+pub mod builder;
+pub mod mirror;
+pub mod process;
+pub mod screen;
+
+pub use builder::*;
+pub use process::*;
+
+#[derive(Clone, Debug)]
+pub struct ScrcpyManager {
+    pub scrcpy_path: PathBuf,
+    pub adb: AdbClient,
+    pub active_device_processes: Arc<Mutex<HashMap<(String, u32), u32>>>, // (serial, user_id) -> OS PID
+    pub allocated_device_ports: Arc<Mutex<HashMap<(String, u32), u16>>>, // (serial, user_id) -> scrcpy port
+    pub active_device_displays: Arc<Mutex<HashMap<(String, u32), u32>>>, // (serial, user_id) -> display_id
+    pub default_serial: Arc<Mutex<Option<String>>>,
+    pub screen_off_pid: Arc<Mutex<Option<u32>>>,         // PID of scrcpy keeper holding tablet screen off
+    pub adb_screen_is_off: Arc<Mutex<bool>>,             // Screen off observed via ADB power state (without keeper PID)
+    pub mirror_processes: Arc<Mutex<HashMap<String, u32>>>, // Serial -> PID of device mirror process
+    pub mirror_screen_off: Arc<Mutex<bool>>,             // Track if physical screen was turned off while mirror is active
+    pub user_stopped_mirrors: Arc<Mutex<std::collections::HashSet<String>>>, // Serials intentionally stopped by user
+    pub hidden_devices: Arc<Mutex<std::collections::HashSet<String>>>, // Serials removed/hidden by user while USB remains plugged
+    pub preset: Arc<Mutex<QualityPreset>>,
+    pub video_codec: Arc<Mutex<String>>,
+    pub display_preset: Arc<Mutex<DisplayModePreset>>,
+    pub camera_zoom: Arc<Mutex<CameraZoomMode>>,
+    pub physical_keyboard: Arc<Mutex<bool>>,
+    pub account_slots: Arc<Mutex<HashMap<u32, u8>>>,
+    pub account_packages: Arc<Mutex<HashMap<(String, u32), String>>>,
+    pub last_io_bytes: Arc<Mutex<(std::time::Instant, u64)>>,
+    pub job_handle: Arc<Mutex<Option<isize>>>,
+    pub auto_oauth_routing: Arc<Mutex<bool>>,
+    pub oauth_registry: Arc<Mutex<crate::adb::oauth::OAuthRouterRegistry>>,
+}
+
+impl ScrcpyManager {
+    pub fn assign_to_job(&self, pid: u32) {
+        let handle = *self.job_handle.lock().unwrap_or_else(|p| p.into_inner());
+        process::assign_to_job(handle, pid);
+    }
+
+    pub fn hide_device(&self, key: &str) {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            self.hidden_devices
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(trimmed.to_string());
+        }
+    }
+
+    pub fn unhide_device(&self, key: &str) {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            let mut set = self.hidden_devices.lock().unwrap_or_else(|p| p.into_inner());
+            set.remove(trimmed);
+            if let Some(ip) = trimmed.split(':').next() {
+                set.remove(ip.trim());
+            }
+        }
+    }
+
+    pub fn is_device_hidden(&self, serial: &str) -> bool {
+        let set = self.hidden_devices.lock().unwrap_or_else(|p| p.into_inner());
+        set.contains(serial)
+            || serial
+                .split(':')
+                .next()
+                .is_some_and(|ip| set.contains(ip.trim()))
+    }
+
+    pub fn new(adb: AdbClient) -> Result<Self> {
+        let mut candidates = Vec::new();
+        if let Ok(exe_path) = std::env::current_exe() && let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("tools").join("scrcpy.exe"));
+            candidates.push(exe_dir.join("tools").join("scrcpy-win64-v5.0.1").join("scrcpy.exe"));
+            candidates.push(exe_dir.join("scrcpy.exe"));
+            if let Some(project_root) = exe_dir.parent().and_then(|p| p.parent()) {
+                candidates.push(project_root.join("tools").join("scrcpy.exe"));
+            }
+        }
+
+        // Absolute working directory candidates
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join("tools").join("scrcpy.exe"));
+            candidates.push(cwd.join("tools").join("scrcpy-win64-v5.0.1").join("scrcpy.exe"));
+            candidates.push(cwd.join("scrcpy.exe"));
+            if let Some(parent) = cwd.parent() {
+                candidates.push(parent.join("tools").join("scrcpy.exe"));
+            }
+        }
+
+        if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+            let dtsync_base = PathBuf::from(&local_appdata).join("DTSync").join("tools");
+            candidates.push(dtsync_base.join("scrcpy.exe"));
+
+            let dthub_base = PathBuf::from(&local_appdata).join("DtHub").join("tools");
+            candidates.push(dthub_base.join("scrcpy-5.0.1").join("scrcpy-win64-v5.0.1").join("scrcpy.exe"));
+        }
+
+        let found = candidates.into_iter().find(|c| c.exists()).map(|c| {
+            c.canonicalize().map(|p| {
+                let s = p.to_string_lossy();
+                if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                    PathBuf::from(stripped)
+                } else {
+                    p
+                }
+            }).unwrap_or(c)
+        }).unwrap_or_else(|| PathBuf::from("scrcpy.exe"));
+        let job_handle = Arc::new(Mutex::new(process::init_job_object()));
+
+        Ok(Self {
+            scrcpy_path: found,
+            adb,
+            active_device_processes: Arc::new(Mutex::new(HashMap::new())),
+            allocated_device_ports: Arc::new(Mutex::new(HashMap::new())),
+            active_device_displays: Arc::new(Mutex::new(HashMap::new())),
+            default_serial: Arc::new(Mutex::new(None)),
+            screen_off_pid: Arc::new(Mutex::new(None)),
+            adb_screen_is_off: Arc::new(Mutex::new(false)),
+            mirror_processes: Arc::new(Mutex::new(HashMap::new())),
+            mirror_screen_off: Arc::new(Mutex::new(false)),
+            user_stopped_mirrors: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            hidden_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            preset: Arc::new(Mutex::new(QualityPreset::Performance)),
+            video_codec: Arc::new(Mutex::new("h264".to_string())),
+            display_preset: Arc::new(Mutex::new(DisplayModePreset::Tablet1080p)),
+            camera_zoom: Arc::new(Mutex::new(CameraZoomMode::Normal)),
+            physical_keyboard: Arc::new(Mutex::new(true)),
+            account_slots: Arc::new(Mutex::new({
+                let mut m = HashMap::new();
+                let initial_order = crate::window::load_account_order();
+                for (idx, &uid) in initial_order.iter().enumerate() {
+                    m.insert(uid, (idx + 1) as u8);
+                }
+                m
+            })),
+            account_packages: Arc::new(Mutex::new(HashMap::new())),
+            last_io_bytes: Arc::new(Mutex::new((std::time::Instant::now(), 0))),
+            job_handle,
+            auto_oauth_routing: Arc::new(Mutex::new(true)),
+            oauth_registry: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+
+    pub fn set_preset(&self, preset: QualityPreset) { *self.preset.lock().unwrap_or_else(|p| p.into_inner()) = preset; }
+    pub fn set_video_codec(&self, codec: &str) {
+        let t = codec.to_lowercase();
+        *self.video_codec.lock().unwrap_or_else(|p| p.into_inner()) = if t.contains("265") || t.contains("hevc") { "h265" } else { "h264" }.to_string();
+    }
+    pub fn get_video_codec(&self) -> String { self.video_codec.lock().unwrap_or_else(|p| p.into_inner()).clone() }
+    pub fn set_display_preset(&self, preset: DisplayModePreset) { *self.display_preset.lock().unwrap_or_else(|p| p.into_inner()) = preset; }
+    pub fn get_display_preset(&self) -> DisplayModePreset { *self.display_preset.lock().unwrap_or_else(|p| p.into_inner()) }
+    pub fn set_camera_zoom(&self, zoom: CameraZoomMode) { *self.camera_zoom.lock().unwrap_or_else(|p| p.into_inner()) = zoom; }
+    pub fn get_camera_zoom(&self) -> CameraZoomMode { *self.camera_zoom.lock().unwrap_or_else(|p| p.into_inner()) }
+    pub fn set_physical_keyboard(&self, enabled: bool) { *self.physical_keyboard.lock().unwrap_or_else(|p| p.into_inner()) = enabled; }
+    pub fn is_physical_keyboard_enabled(&self) -> bool { *self.physical_keyboard.lock().unwrap_or_else(|p| p.into_inner()) }
+
+    pub fn is_auto_oauth_routing_enabled(&self) -> bool {
+        *self.auto_oauth_routing.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set_auto_oauth_routing(&self, enabled: bool) {
+        *self.auto_oauth_routing.lock().unwrap_or_else(|p| p.into_inner()) = enabled;
+    }
+
+    pub fn get_active_packages_for_device(&self, serial: &str) -> Vec<String> {
+        let mut active_pkgs = Vec::new();
+        let uids: Vec<u32> = {
+            let map = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
+            map.iter()
+                .filter_map(|((s, uid), &pid)| {
+                    if s == serial && process::is_pid_alive(pid) {
+                        Some(*uid)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        for uid in uids {
+            let (_, pkg) = self.resolve_account_target(serial, uid);
+            if !active_pkgs.iter().any(|p| p == &pkg) {
+                active_pkgs.push(pkg);
+            }
+        }
+        active_pkgs
+    }
+
+    pub fn has_any_clone_running_in_scrcpy(&self) -> bool {
+        let keys: Vec<(String, u32)> = {
+            let map = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
+            map.iter()
+                .filter_map(|((s, uid), &pid)| {
+                    if process::is_pid_alive(pid) {
+                        Some((s.clone(), *uid))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        keys.into_iter().any(|(s, uid)| {
+            let (_, pkg) = self.resolve_account_target(&s, uid);
+            crate::adb::oauth::is_dofus_clone_package(&pkg)
+        })
+    }
+
+    pub fn has_any_active_oauth_isolation(&self) -> bool {
+        self.oauth_registry
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .any(|st| st.isolated.is_some())
+    }
+
+    pub fn get_account_slot(&self, user_id: u32) -> u8 {
+        self.account_slots.lock().unwrap_or_else(|p| p.into_inner())
+            .get(&user_id).copied()
+            .unwrap_or(match user_id { 0 | 1 => 1, 2 => 2, 3 => 3, 4 => 4, 10 => 2, 13 | 999 => 3, s => s as u8 })
+    }
+
+    pub fn set_account_package(&self, serial: &str, user_id: u32, package: &str) {
+        self.account_packages.lock().unwrap_or_else(|p| p.into_inner())
+            .insert((serial.to_string(), user_id), package.to_string());
+    }
+
+    pub fn resolve_account_target(&self, serial: &str, user_id: u32) -> (u32, String) {
+        if let Some(pkg) = self.account_packages.lock().unwrap_or_else(|p| p.into_inner()).get(&(serial.to_string(), user_id)) {
+            let uid = match user_id {
+                13 => 13,
+                999 => 999,
+                150 => 150,
+                _ => 0,
+            };
+            return (uid, pkg.clone());
+        }
+
+        match user_id {
+            0 | 1 => (0, "com.ankama.dofustouch".to_string()),
+            2 => (0, "com.ankama.dofustouc1".to_string()),
+            3 => (0, "com.ankama.dofustouc2".to_string()),
+            4 => (0, "com.ankama.dofustouc3".to_string()),
+            13 => (13, "com.ankama.dofustouch".to_string()),
+            999 => (999, "com.ankama.dofustouch".to_string()),
+            150 => (150, "com.ankama.dofustouch".to_string()),
+            _ => (user_id, "com.ankama.dofustouch".to_string()),
+        }
+    }
+
+    pub fn set_account_slot(&self, user_id: u32, slot: u8) {
+        self.account_slots.lock().unwrap_or_else(|p| p.into_inner()).insert(user_id, slot);
+    }
+
+    pub fn set_account_order(&self, order: &[u32]) {
+        let mut slots = self.account_slots.lock().unwrap_or_else(|p| p.into_inner());
+        for (idx, &uid) in order.iter().enumerate() {
+            slots.insert(uid, (idx + 1) as u8);
+        }
+    }
+
+    pub fn has_any_active_instance(&self) -> bool {
+        !self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
+    }
+
+    pub fn active_user_pids(&self) -> HashMap<u32, u32> {
+        self.active_device_processes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|((_, uid), &pid)| (*uid, pid))
+            .collect()
+    }
+
+    pub fn get_live_bandwidth_mbps(&self) -> f32 {
+        let mut pids: Vec<u32> = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).values().copied().collect();
+        for &m_pid in self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).values() {
+            if !pids.contains(&m_pid) { pids.push(m_pid); }
+        }
+        if pids.is_empty() { return 0.0; }
+        let current_bytes = process::get_total_process_read_bytes(&pids);
+        let mut last_guard = self.last_io_bytes.lock().unwrap_or_else(|p| p.into_inner());
+        let now = std::time::Instant::now();
+        let (last_time, last_bytes) = *last_guard;
+        let elapsed = now.duration_since(last_time).as_secs_f32();
+        if elapsed < 0.5 { return 0.0; }
+        *last_guard = (now, current_bytes);
+        if current_bytes >= last_bytes && last_bytes > 0 { ((current_bytes - last_bytes) as f32 * 8.0) / (elapsed * 1_000_000.0) } else { 0.0 }
+    }
+
+    pub(crate) async fn handle_scrcpy_output_line(&self, line: &str, user_id: u32, serial: &str, codec_disp: &str, tx: &Option<mpsc::Sender<String>>, is_err: bool) {
+        if line.contains(" fps") || line.contains("fps=") {
+            if let Some(fps_val) = builder::extract_fps_value(line) && let Some(t) = tx { let _ = t.send(format!("[LIVE_FPS] {}", fps_val)).await; }
+        } else if line.contains("New display:") && line.contains("(id=") {
+            let key = (serial.to_string(), user_id);
+            let already_done = self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&key);
+            if !already_done && let Some(id_start) = line.find("(id=") {
+                let sub = &line[id_start + 4..];
+                if let Some(id_end) = sub.find(')') && let Ok(disp_id) = sub[..id_end].trim().parse::<u32>() {
+                    self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).insert(key, disp_id);
+                    let slot = self.get_account_slot(user_id);
+                    let (target_uid, pkg) = self.resolve_account_target(serial, user_id);
+                    if let Some(t) = tx { let _ = t.send(format!("[AFFICHAGE] Affichage virtuel id={} créé pour Compte {} ({}). Lancement du jeu ({})...", disp_id, slot, pkg, codec_disp)).await; }
+                    let res = self.adb.launch_package(serial, target_uid, Some(disp_id), &pkg).await;
+                    if let Some(t) = tx {
+                        let ok = res.is_ok();
+                        let _ = t.send(format!("[ACCOUNT_STATE] {} {}", user_id, ok)).await;
+                        let msg = if ok { format!("[SUCCESS] Dofus Touch lancé avec succès pour Compte {} ({}) sur affichage {} !", slot, pkg, disp_id) } else { format!("[ERROR] Échec lancement Dofus Touch pour Compte {} ({}): {}", slot, pkg, res.unwrap_err()) };
+                        let _ = t.send(msg).await;
+                    }
+                    // Trigger initial frame composition on virtual display to avoid Samsung AMOLED sleep
+                    let _ = self.adb.shell_async(serial, &["input", "-d", &disp_id.to_string(), "tap", "200", "200"]).await;
+                }
+            }
+        } else if let Some(t) = tx {
+            let trimmed = line.trim();
+            if trimmed.contains("Video decoding:") {
+                let _ = t.send(format!("[SCRCPY] Décodage matériel : {}", trimmed)).await;
+            } else if trimmed.contains("Renderer:") {
+                let _ = t.send(format!("[SCRCPY] Rendu graphique : {}", trimmed)).await;
+            } else if is_err && (trimmed.contains("ERROR:") || trimmed.contains("WARN:")) {
+                let _ = t.send(format!("[WARN] [scrcpy-User {}] {}", user_id, trimmed)).await;
+            } else if !trimmed.is_empty()
+                && !trimmed.contains("1 file pushed")
+                && !trimmed.contains("scrcpy 5.0.1")
+                && !trimmed.contains("FPS counter started")
+                && !trimmed.contains("ADB device found")
+                && !trimmed.contains("-->") {
+                let prefix = if is_err { format!("[scrcpy-{}-err]", user_id) } else { format!("[scrcpy-{}]", user_id) };
+                let _ = t.send(format!("{} {}", prefix, trimmed)).await;
+            }
+        }
+    }
+
+    pub fn allocate_port_for_device(&self, serial: &str, user_id: u32) -> u16 {
+        let base_port = match user_id {
+            0 | 1 => 27183,
+            2 => 27184,
+            3 => 27185,
+            4 => 27186,
+            10 => 27184,
+            13 | 999 => 27185,
+            150 => 27186,
+            other => 27187 + (other % 5) as u16,
+        };
+
+        if serial.is_empty() || serial == "serial" {
+            return base_port;
+        }
+
+        let key = (serial.to_string(), user_id);
+        let procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
+        let mut ports = self.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner());
+        ports.retain(|k, _| procs.get(k).is_some_and(|&pid| pid != 0));
+
+        if let Some(&existing) = ports.get(&key) {
+            return existing;
+        }
+
+        let used_ports: std::collections::HashSet<u16> = ports
+            .iter()
+            .filter(|(k, _)| *k != &key)
+            .map(|(_, &p)| p)
+            .collect();
+
+        let mut candidate = base_port;
+        let mut step = 0u16;
+        while used_ports.contains(&candidate)
+            || procs
+                .iter()
+                .any(|((s, u), &pid)| s != serial && *u == user_id && pid != 0 && step == 0)
+        {
+            step += 1;
+            candidate = base_port.saturating_add(step * 10);
+            if step > 20 {
+                break;
+            }
+        }
+        ports.insert(key, candidate);
+        candidate
+    }
+
+    pub async fn restart_game(&self, serial: &str, user_id: u32) -> Result<bool> {
+        let key = (serial.to_string(), user_id);
+        let disp_opt = self
+            .active_device_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
+            .copied()
+            .or_else(|| {
+                self.active_device_displays
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .iter()
+                    .find(|((_, uid), _)| *uid == user_id)
+                    .map(|(_, &d)| d)
+            });
+        if let Some(disp_id) = disp_opt {
+            let (target_uid, pkg) = self.resolve_account_target(serial, user_id);
+            self.adb.launch_package(serial, target_uid, Some(disp_id), &pkg).await?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn stop_device_instance(&self, serial: &str, user_id: u32) {
+        crate::window::placement::record_all_open_game_windows();
+        let key = (serial.to_string(), user_id);
+        self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+        if !serial.is_empty() {
+            let adb = self.adb.clone();
+            let ser = serial.to_string();
+            let (target_uid, pkg) = self.resolve_account_target(&ser, user_id);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move { let _ = adb.stop_package(&ser, target_uid, &pkg).await; });
+            } else {
+                let _ = self.adb.stop_dofus_sync(serial, target_uid);
+            }
+        }
+        if let Some(pid) = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&key) {
+            process::kill_process_by_pid(pid);
+        }
+    }
+
+    pub fn stop_all_on_device(&self, serial: &str) {
+        crate::window::placement::record_all_open_game_windows();
+        let _ = self.stop_mirror(serial);
+        let keys_to_remove: Vec<(String, u32)> = {
+            let dev_procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
+            dev_procs.keys().filter(|k| k.0 == serial).cloned().collect()
+        };
+        for (ser, uid) in keys_to_remove {
+            self.stop_device_instance(&ser, uid);
+        }
+        let _ = self.power_off_tablet(serial);
+        process::trim_process_working_set();
+    }
+
+    pub fn stop_instance(&self, user_id: u32) {
+        crate::window::placement::record_all_open_game_windows();
+        let matching_keys: Vec<(String, u32)> = {
+            self.active_device_processes
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .keys()
+                .filter(|(_, uid)| *uid == user_id)
+                .cloned()
+                .collect()
+        };
+        self.active_device_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(_, uid), _| *uid != user_id);
+
+        let fallback_serial = self
+            .default_serial
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .unwrap_or_default();
+
+        if matching_keys.is_empty() && !fallback_serial.is_empty() {
+            let adb = self.adb.clone();
+            let ser = fallback_serial.clone();
+            let (target_uid, pkg) = self.resolve_account_target(&ser, user_id);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move { let _ = adb.stop_package(&ser, target_uid, &pkg).await; });
+            } else {
+                let _ = self.adb.stop_dofus_sync(&fallback_serial, target_uid);
+            }
+        } else {
+            for (ser, uid) in matching_keys {
+                self.stop_device_instance(&ser, uid);
+            }
+        }
+
+        if !self.has_any_active_instance() && !self.is_mirror_active() {
+            let _ = self.power_off_tablet(&fallback_serial);
+        }
+    }
+
+    pub fn stop_all(&self) {
+        crate::window::placement::record_all_open_game_windows();
+        let mirror_pids: Vec<u32> = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, p)| p).collect();
+        for pid in mirror_pids {
+            process::kill_process_by_pid(pid);
+        }
+        self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        let serial = self.default_serial.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_default();
+
+        let dev_procs: Vec<((String, u32), u32)> = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).drain().collect();
+        for ((ser, uid), pid) in dev_procs {
+            process::kill_process_by_pid(pid);
+            if !ser.is_empty() {
+                let adb = self.adb.clone();
+                let ser_clone = ser.clone();
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move { let _ = adb.stop_dofus(&ser_clone, uid).await; });
+                } else {
+                    let _ = self.adb.stop_dofus_sync(&ser, uid);
+                }
+            }
+        }
+
+        if !serial.is_empty() {
+            for uid in [0u32, 10, 13] {
+                let adb = self.adb.clone();
+                let ser_clone = serial.clone();
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move { let _ = adb.stop_dofus(&ser_clone, uid).await; });
+                } else {
+                    let _ = self.adb.stop_dofus_sync(&serial, uid);
+                }
+            }
+        }
+        if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            process::kill_process_by_pid(pid);
+        }
+        let _ = self.power_off_tablet(&serial);
+        process::trim_process_working_set();
+    }
+}

@@ -1,0 +1,110 @@
+﻿# DTSync — Multi-Comptes DOFUS Touch sur PC depuis Android Réel (USB & Wi-Fi)
+
+[![Rust](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6.svg)](#prérequis--installation)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
+[![Fair-Play](https://img.shields.io/badge/Ankama%20CGU-Matériel%20Réel%20%7C%201%20Clic%20%3D%201%20Action-00B894.svg)](docs/CGU_ANKAMA_ET_CONFORMITE.md)
+
+**DTSync** est une application Windows native et open source écrite en **Rust** + **React / WebView2** permettant de jouer en multi-comptes à **DOFUS Touch** sur écran PC **directement depuis vos vrais téléphones et tablettes Android**, en **USB** ou en **Wi-Fi sans fil**.
+
+**Zéro émulateur. Zéro bot. Zéro macro. 1 clic = 1 action sur 1 compte.**
+
+> **Transparence :** DTSync est un outil communautaire indépendant. Il n'est ni affilié à, ni sponsorisé par, ni officiellement approuvé par Ankama Games. Voir [docs/CGU_ANKAMA_ET_CONFORMITE.md](docs/CGU_ANKAMA_ET_CONFORMITE.md).
+
+![Dashboard Principal DTSync](docs/images/01-dashboard-principal.png)
+
+---
+
+## Documentation complète & Ressources
+
+* **[Guide Complet A à Z : chaque fonction et option expliquée en détail](docs/GUIDE_COMPLET_A_A_Z.md)**
+* **[Charte Fair-Play & Conformité Technique aux CGU d'Ankama](docs/CGU_ANKAMA_ET_CONFORMITE.md)**
+* **[Prérequis outils runtime (`tools/`)](tools/README.md)**
+* **[Licence MIT & Notices Tiers / Propriété Intellectuelle](LICENSE)**
+
+---
+
+## Fonctionnalités principales
+
+* **100 % matériel Android réel (Zéro Émulateur)** : DOFUS Touch tourne nativement sur le processeur de votre appareil Android. Votre PC affiche simplement des fenêtres à faible latence via **Google ADB** et **scrcpy**.
+* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, aucune synchronisation de clics entre comptes, aucune lecture mémoire ni injection DLL. Les raccourcis (`F1`-`F4`, `²`, boutons latéraux souris) changent uniquement la fenêtre active.
+* **Multi-Appareils & Multi-Comptes (jusqu'à 4 comptes par appareil)** : regroupez vos comptes via profil principal (`User 0`), profil professionnel (*Island / Shelter*) et emplacements isolés sur un ou plusieurs appareils USB/Wi-Fi.
+* **Assistant USB & Wi-Fi complet** : test live du débogage USB (`Guide USB`), plus connexion Wi-Fi par **QR Code (Android 11+)**, **Câble USB en 1 clic**, **Code à 6 chiffres** ou **Scanner réseau LAN**.
+* **Qualité & Performance temps réel** : encodage **H.264 / H.265** jusqu'à **120 FPS**, compteurs temps réel (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, `FPS` live via `scrcpy --print-fps`, `NET`, `LAT`), agencement **Grille** ou **Focus (72 % + vignettes)** et mémorisation de position.
+* **Protection matérielle & médias** : extinction de l'écran tactile pendant le jeu PC (`Alt+O`), **Bypass USB 80 %**, clavier physique direct **UHID**, **Capture PNG** et **Enregistrement vidéo `.mkv`** intégrés.
+* **Outils compagnons intégrés** : calendrier **Almanax** (`Jour J` + 7 jours d'avance avec bascule `1 Perso` / `Team x4`), **Tâches quotidiennes d'équipe**, journal filtrable et **11 thèmes** visuels.
+
+---
+
+## Galerie des fonctionnalités
+
+| Assistant Débogage USB (Test Live) | Connexion Wi-Fi (QR Code / USB / 6 chiffres) |
+| :---: | :---: |
+| ![Guide USB Test Live](docs/images/02-guide-usb-test.png) | ![Connexion Wi-Fi QR Code](docs/images/03-wifi-qr-et-usb.png) |
+
+| Architecture Multi-Comptes & OAuth | Onglet Format, Angle & Disposition |
+| :---: | :---: |
+| ![Multi-Comptes OAuth](docs/images/04-multi-comptes-oauth.png) | ![Format et Disposition](docs/images/05-onglet-format-raccourcis.png) |
+
+| Onglet Système, Capture & Raccourcis | Almanax (Jour J + 7 Jours Team x4) |
+| :---: | :---: |
+| ![Système et Capture](docs/images/06-onglet-systeme-capture.png) | ![Almanax Team x4](docs/images/07-onglet-almanax.png) |
+
+---
+
+## Prérequis & Installation
+
+### Option 1 : Version portable (Windows 10 / 11 64-bit)
+1. Téléchargez la dernière archive portable depuis l'onglet **Releases** et extrayez-la intégralement (gardez `tools/` à côté de `DTSync.exe`).
+2. Activez le **Débogage USB** sur votre smartphone ou tablette Android.
+3. Lancez `DTSync.exe`, connectez votre appareil en USB ou en Wi-Fi, puis suivez le **[Guide Complet A à Z](docs/GUIDE_COMPLET_A_A_Z.md)**.
+
+### Option 2 : Compiler depuis les sources (Développeurs)
+
+Prérequis : **Rust (édition 2024)**, **Node.js 20+ / npm**, **WebView2 Runtime** (inclus dans Windows 10/11), et les binaires officiels dans `tools/` (voir [tools/README.md](tools/README.md)).
+
+```powershell
+# 1. Construire le frontend React + Tailwind v4 (génère src/ui/index.html)
+cd frontend
+npm install
+npm run build
+
+# 2. Vérifier Clippy et exécuter tous les tests unitaires
+cd ..
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# 3. Compiler l'exécutable optimisé en Release
+cargo build --release
+```
+
+---
+
+## Architecture du code source
+
+```text
+dtsync/
+├── src/
+│   ├── main.rs            # Boucle Win32/Tao, WebView2, télémétrie & polling ADB async
+│   ├── lib.rs             # Modules principaux exportés
+│   ├── adb/               # Client ADB, détection profils, vitals, routage OAuth, Wi-Fi/QR/mDNS
+│   ├── scrcpy/            # Arguments scrcpy, miroir, affichage virtuel, écran éteint
+│   ├── cloner/            # Préparation et signature locale des emplacements isolés (zéro asset jeu)
+│   ├── capture/           # Captures PNG et enregistrement vidéo .mkv
+│   ├── almanax/           # Récupération et cache local des offrandes Almanax (J à J+7)
+│   ├── window/            # Agencement Grille/Focus, persistance fenêtres, raccourcis Win32, Teams
+│   ├── ipc/               # Pont JSON <-> WebView2 (devices, accounts, workspace)
+│   └── ui/                # Bundle HTML autonome compilé depuis frontend/
+├── frontend/              # Interface React 19 + TypeScript + Tailwind v4 (Vite Singlefile)
+├── tests/                 # Suite de tests Rust (unitaires, contrats UI, garde anti-fuite)
+├── tools/                 # Documentation & licences des binaires ADB / scrcpy (non versionnés)
+└── docs/                  # Guide Complet A à Z, Charte CGU Ankama et captures vérifiées
+```
+
+---
+
+## Contribuer & Sécurité
+
+Les contributions améliorant la prise en charge des constructeurs Android, la stabilité Wi-Fi/mDNS ou l'ergonomie sont les bienvenues.
+
+Toute Pull Request introduisant une automatisation de jeu, une macro, une duplication d'entrées multi-comptes ou un fichier protégé appartenant à Ankama Games sera refusée.

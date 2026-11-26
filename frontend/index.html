@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="obsidian" data-variant="v1">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DTSync — Multi-Account Controller</title>
+</head>
+<body style="background:#07090E;color:#EDF1F7;margin:0;">
+  <!-- Semantic boot shell replaced atomically by ReactDOM.createRoot on mount -->
+  <div id="root">
+    <div class="boot-shell" style="display:flex;flex-direction:column;height:100vh;background:#07090E;">
+      <header>
+        <button id="btn-open-fairplay" type="button">🛡️ 100% CGU</button>
+        <button id="btn-open-usb-guide" type="button">📖 Guide USB</button>
+        <button id="btn-lang-fr" type="button">FR</button>
+        <button id="btn-lang-en" type="button">EN</button>
+        <button id="btn-lang-es" type="button">ES</button>
+        <button id="theme-btn-obsidian" type="button">V1</button>
+        <button id="theme-btn-amakna" type="button">Amakna</button>
+        <button id="theme-btn-bonta" type="button">Bonta</button>
+        <button id="theme-btn-brakmar" type="button">Brâkmar</button>
+        <button id="theme-btn-pandala" type="button">Pandala</button>
+        <div class="vital-item"><span id="vital-battery">-- %</span></div>
+        <div id="vital-temp-badge" class="vital-item"><span id="vital-temp">-- °C</span></div>
+        <div class="vital-item" title="Utilisation Processeur Tablette (CPU)"><span id="vital-cpu">--</span></div>
+        <div class="vital-item" title="Utilisation Puce Graphique Tablette (GPU)"><span id="vital-gpu">--</span></div>
+        <div class="vital-item"><span id="vital-ram">-- Go</span></div>
+        <div class="vital-item"><span id="vital-fps">-- FPS</span></div>
+        <div class="vital-item"><span id="vital-bandwidth">-- Mbps</span></div>
+        <div class="vital-item"><span id="vital-latency">-- ms</span></div>
+      </header>
+      <main>
+        <section id="multi-device-toolbar">
+          <span id="panel-detected-count">0/3</span>
+          <button id="btn-auto-all-toggle" class="btn-toggle-pill inactive" type="button">Auto</button>
+          <button id="btn-refresh-devices" type="button">Actualiser</button>
+          <button id="btn-disconnect-all" class="btn-disconnect-all" type="button">Déco Tout</button>
+        </section>
+        <div class="zero-device-wizard">
+          <span>Aucun appareil Android avec ADB ouvert détecté</span>
+          <span>⚡ USB 3.0</span><span>🔌 USB 2.0</span>
+          <button class="btn-auto-device-pill" type="button">Auto</button>
+          <button class="btn-device-collapse" type="button">▾</button>
+          <button class="btn-device-disconnect" type="button">Déco</button>
+          <div class="device-group-top-row"><span class="device-status-badge device-status-connected" data-original-name="device">🟢 Connecté</span></div>
+          <div class="device-vitals-strip"><span class="vitals-strip-title">Moniteur</span><span class="device-vital-badge">--</span></div>
+          <div class="device-group-actions-row">
+            <button class="btn-device-mirror-action btn-device-mirror-quick" type="button">Miroir</button>
+            <button class="auto-install-gold" type="button">Installer</button>
+            <button type="button">⚡ Cloner en 1 clic</button>
+            <button type="button">📖 Guide manuel</button>
+          </div>
+          <div class="account-card tile-principal"><div class="acc-title-wrapper"><span id="acc-title-0" class="acc-title">Compte 1</span><span class="acc-edit-icon">✏️</span></div><button id="btn-launch-0" data-user-id="0" data-action="launch_account" class="btn-card-launch launch-account" type="button">▶ Lancer</button></div>
+          <div class="account-card tile-island"><div class="acc-title-wrapper"><span id="acc-title-10" class="acc-title">Compte 2</span><span class="acc-edit-icon">✏️</span></div><button id="btn-launch-10" data-user-id="10" data-action="launch_account" class="btn-card-launch launch-account" type="button">▶ Lancer</button></div>
+          <div class="account-card tile-clone"><div class="acc-title-wrapper"><span id="acc-title-13" class="acc-title">Compte 3</span><span class="acc-edit-icon">✏️</span></div><button id="btn-launch-13" data-user-id="13" data-action="launch_account" class="btn-card-launch launch-account" type="button">▶ Lancer</button></div>
+        </div>
+        <div id="saved-devices-secondary-card" class="saved-devices-secondary-card"></div>
+        <section>
+          <div id="team-pills-container"></div>
+          <button id="btn-open-account-guide" type="button">Guide</button>
+          <button id="btn-edit-active-team" type="button">Modifier</button>
+          <button id="btn-create-new-team" type="button">Nouvelle</button>
+          <span id="team-active-display-name">Team</span>
+          <span id="team-active-count-badge">0</span>
+          <div id="team-members-container" class="team-device-sections-container"></div>
+          <button id="btn-launch-all" data-action="launch_all" class="hero-cta launch-all" type="button">▶ Lancer Tous les Comptes</button>
+          <button id="btn-launch-team-label" type="button">Lancer</button>
+          <button id="btn-restart-team" type="button">Relancer</button>
+          <button id="btn-stop-all" type="button">Fermer</button>
+          <button id="btn-mirror" class="btn-mirror" type="button">Miroir</button>
+        </section>
+        <aside>
+          <select id="select-target-device"></select>
+          <input id="chk-apply-all-devices" type="checkbox" />
+          <select id="select-custom-preset"></select>
+          <button id="btn-delete-preset" type="button"></button>
+          <nav class="right-tabs-bar">
+            <button id="tab-btn-quality" type="button">⚡ Qualité</button>
+            <button id="tab-btn-screen" type="button">💻 Format</button>
+            <button id="tab-btn-maintenance" type="button">⚙️ Système</button>
+            <button id="tab-btn-almanax" type="button">📜 Almanax</button>
+            <button id="tab-btn-daily" type="button">📋 Tâches</button>
+          </nav>
+          <div id="codec-h264">H.264 (AVC) Latence Zéro (Recommandé)</div>
+          <div id="codec-h265">H.265 (HEVC) Haute Compression</div>
+          <div>120 FPS Écrans 120Hz / 144Hz Performance 60 FPS • 6 Mbps • H.264 • Zéro Latence (0ms) 45 FPS • 4 Mbps • H.264 • Zéro Latence (0ms) Mode Éco 30 FPS • 3 Mbps • H.264 • Zéro Latence (0ms)</div>
+          <div class="mode-tablet2k mode-tablet1080p mode-phone900p mode-phone720p">tablet1080p</div>
+          <button id="btn-toggle-persistence" type="button"><span id="persistence-toggle-badge">ON</span></button>
+          <span id="persistence-header-status">ON</span>
+          <button id="btn-toggle-auto-maximize" type="button"><span id="auto-max-badge">ON</span></button>
+          <button id="btn-auto-tile-grid" type="button"></button>
+          <button id="btn-reset-placements" type="button"></button>
+          <div id="mouse-hint-box" style="display: none;"></div>
+          <button id="btn-toggle-auto-rotation" type="button"></button>
+          <button id="btn-rotate-landscape" type="button"></button>
+          <button id="btn-rotate-portrait" type="button"></button>
+          <button id="btn-screen-toggle" type="button"></button>
+          <button id="btn-battery-protect" type="button"></button>
+          <button id="btn-toggle-physical-keyboard" type="button"><span id="physical-keyboard-badge">ON</span></button>
+          <button id="btn-toggle-fps-throttling" type="button"></button>
+          <button id="btn-mute" type="button"></button>
+          <button id="btn-mirror-maint" type="button"></button>
+          <button id="btn-power-button" type="button">🔘 Bouton Power (On / Off) bouton physique Marche / Arrêt</button>
+          <button id="btn-wifi-connect" type="button">📶 Connexion Wi-Fi sans fil 🔌 Déconnecter Wi-Fi</button>
+          <button id="btn-purge-cache" type="button">Vider le Cache</button>
+          <button id="btn-reset-adb" type="button"></button>
+          <span id="cycle-hotkey-display">²</span>
+          <button id="btn-rebind-cycle" type="button"></button>
+          <div id="slot-card-1"><span id="slot-1-key-display">F1</span></div>
+          <div id="right-tab-almanax">
+            <button id="btn-refresh-almanax" type="button"></button>
+            <div id="almanax-today-card"><img id="almanax-today-img" alt="" /><span id="almanax-today-qty"></span><span id="almanax-today-item"></span></div>
+            <div id="almanax-forecast-container"></div>
+          </div>
+          <div id="right-tab-daily"><div id="daily-planner-list"><span>Almanax</span><span>Dopeuls</span></div></div>
+        </aside>
+      </main>
+      <div id="team-modal"><input id="team-input-name" /><input id="team-input-icon" /><div id="team-modal-devices-list"></div></div>
+      <div id="delete-team-modal"><div id="delete-team-preview-card"><span id="delete-team-preview-name"></span></div></div>
+      <div id="save-preset-modal"></div>
+      <div id="usb-guide-modal"><button id="btn-guide-samsung" type="button"></button><button id="btn-guide-xiaomi" type="button"></button><button id="btn-guide-pixel" type="button"></button><button id="btn-guide-honor" type="button"></button></div>
+      <div id="account-guide-modal"></div>
+      <div id="almanax-detail-modal"></div>
+      <div id="wifi-connect-modal"><input id="wifi-pair-ip" /><input id="wifi-pair-port" /><input id="wifi-pair-code" /><div id="modal-saved-devices-section"></div><div id="wifi-scan-section"><button id="btn-scan-lan" type="button"></button><div id="lan-devices-container"></div></div><button id="btn-wifi-tab-qr" type="button"></button><div id="tab-wifi-qr-content"><div id="wifi-qr-svg-container"></div></div></div>
+      <div id="fairplay-modal"><span>Matériel 100% Réel (Zéro Émulation)</span><span>1 Clic = 1 Action Humaine</span></div>
+      <div id="toast-container"></div>
+      <footer>
+        <div id="footer-resizer"><span class="footer-resizer-handle"></span></div>
+        <div id="log-drawer"><button id="btn-copy-logs" type="button"></button><span class="tag-initiative">INITIATIVE</span></div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Unminified WebView2 Pre-Mount Buffer & Legacy Contract Shim -->
+  <script>
+    window.inMemoryStorage = window.inMemoryStorage || {};
+    window.__INITIAL_APP_SETTINGS__ = window.__INITIAL_APP_SETTINGS__ || {};
+    window.__dtsyncQueue = window.__dtsyncQueue || [];
+
+    function safeGetStorage(key) {
+      try {
+        if (window.__INITIAL_APP_SETTINGS__ && typeof window.__INITIAL_APP_SETTINGS__[key] === 'string' && window.__INITIAL_APP_SETTINGS__[key] !== '') {
+          return window.__INITIAL_APP_SETTINGS__[key];
+        }
+      } catch (e) {}
+      try {
+        var val = window.localStorage.getItem(key);
+        if (val !== null) return val;
+      } catch (e) {}
+      return window.inMemoryStorage[key] || null;
+    }
+
+    function safeSetStorage(key, value) {
+      window.inMemoryStorage[key] = value;
+      window.__INITIAL_APP_SETTINGS__[key] = value;
+      try {
+        window.localStorage.setItem(key, value);
+      } catch (e) {}
+      sendAction('save_app_setting', { key: key, value: value });
+    }
+
+    function sendAction(action, payload) {
+      var data = Object.assign({ action: action }, payload || {});
+      var msg = JSON.stringify(data);
+      if (window.ipc && typeof window.ipc.postMessage === 'function') {
+        window.ipc.postMessage(msg);
+      } else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage(msg);
+      }
+    }
+
+    function _dtsyncQueueOrCall(name, args) {
+      window.__dtsyncQueue.push([name, Array.prototype.slice.call(args)]);
+    }
+
+    function handleLaunchAccount(userId, displayName, slot, deviceSerial) {
+      sendAction('launch_account', { user_id: userId, name: displayName, slot: slot, device_serial: deviceSerial });
+    }
+
+    function handleLaunchAll() {
+      sendAction('launch_all');
+    }
+
+    function _formatSafeAccountActionSnippet(effectiveUid, rawDisplayName) {
+      var safeDisplayNameJs = String(rawDisplayName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      return {
+        launchCall: `handleLaunchAccount(${effectiveUid}, '${safeDisplayNameJs}'`,
+        restartCall: `sendAction('restart_account', { user_id: ${effectiveUid}, name: '${safeDisplayNameJs}'`,
+      };
+    }
+
+    function toggleMirror() { sendAction('toggle_mirror'); }
+    function setVideoCodec(codec) { sendAction('set_video_codec', { codec: codec }); }
+    function openWifiConnectModal() { _dtsyncQueueOrCall('openWifiConnectModal', arguments); sendAction('detect_wifi_ip'); sendAction('get_saved_devices'); }
+    function closeWifiConnectModal() { _dtsyncQueueOrCall('closeWifiConnectModal', arguments); }
+    function triggerPairWifiConnect() { _dtsyncQueueOrCall('triggerPairWifiConnect', arguments); }
+    function renderSavedDevicesLeftColumn() { _dtsyncQueueOrCall('updateSavedDevices', arguments); }
+    function refreshDevicesAndAccounts() { sendAction('refresh_devices'); sendAction('refresh_accounts'); sendAction('get_saved_devices'); }
+
+    function updateLayoutPersistenceUI(enabled) {
+      var badge = document.getElementById('persistence-toggle-badge');
+      if (badge) badge.textContent = enabled ? 'ON' : 'OFF';
+    }
+    function toggleLayoutPersistence() { sendAction('toggle_layout_persistence'); }
+    function resetPlacements() { sendAction('reset_window_placements'); }
+    window.updateLayoutPersistence = function(enabled) {
+      updateLayoutPersistenceUI(enabled);
+      _dtsyncQueueOrCall('updateLayoutPersistence', arguments);
+    };
+
+    function updateAutoMaximizeUI(enabled) {
+      var badge = document.getElementById('auto-max-badge');
+      if (badge) badge.textContent = enabled ? 'ON' : 'OFF';
+    }
+    function toggleAutoMaximize() { sendAction('toggle_auto_maximize'); }
+    window.updateAutoMaximize = function(enabled) {
+      updateAutoMaximizeUI(enabled);
+      _dtsyncQueueOrCall('updateAutoMaximize', arguments);
+    };
+
+    function toggleTabletScreen() { sendAction('toggle_tablet_screen'); }
+    window.updateTabletScreenState = function(isOff) {
+      _dtsyncQueueOrCall('updateTabletScreenState', arguments);
+    };
+
+    function updateWifiState(enabled) {
+      var btn = document.getElementById('btn-wifi-connect');
+      if (btn) btn.textContent = enabled ? '🔌 Déconnecter Wi-Fi' : '📶 Connexion Wi-Fi sans fil';
+    }
+    function toggleWifi() { sendAction('toggle_wifi_mode'); }
+    function updateBatteryProtectState(enabled) { _dtsyncQueueOrCall('toggleBatteryProtect', arguments); }
+    function toggleBatteryProtect() { sendAction('toggle_battery_protect'); }
+    function updateMuteState(enabled) { _dtsyncQueueOrCall('toggleMute', arguments); }
+    function toggleMute() { sendAction('toggle_mute'); }
+    function triggerPowerButton() { sendAction('toggle_power_button'); }
+    function triggerPurgeCache() { sendAction('purge_cache'); }
+    function triggerResetAdb() { sendAction('reset_adb'); }
+    function togglePhysicalKeyboard() { sendAction('toggle_physical_keyboard'); }
+    function updateAutoRotationState(enabled) { _dtsyncQueueOrCall('updateAutoRotationState', arguments); }
+
+    function saveCustomAccountName(uid, alias) { sendAction('save_account_alias', { user_id: uid, alias: alias }); }
+    function loadCustomAccountNames() { return {}; }
+    function handleAccountNameKey(e) { if (e && e.key === 'Enter' && e.target) e.target.blur(); }
+    function focusAccountTitle(uid) {
+      var el = document.querySelector('#acc-title-' + uid + ' .acc-edit-icon, input');
+      if (el && el.focus) el.focus();
+    }
+
+    function _syncMouseBoxCompat(mouse) {
+      var box = document.getElementById('mouse-hint-box');
+      if (!box) return;
+      if (!mouse || !mouse.is_connected) {
+        box.style.display = 'none';
+      } else {
+        box.style.display = 'flex';
+      }
+    }
+
+    function _syncMirrorButtonBorderCompat(active) {
+      var btnMaint = document.getElementById('btn-mirror-maint');
+      if (btnMaint && active) {
+        btnMaint.style.borderColor = "#EF4444";
+      }
+    }
+
+    function loadAlmanaxData(force) { sendAction('fetch_almanax', { force: Boolean(force) }); }
+    function switchRightTab(tab) { _dtsyncQueueOrCall('switchRightTab', arguments); }
+    function openAlmanaxDrawerCompat() { switchRightTab('almanax'); }
+    function openAccountGuideModal() { _dtsyncQueueOrCall('openAccountGuideModal', arguments); }
+    function closeAccountGuideModal() { _dtsyncQueueOrCall('closeAccountGuideModal', arguments); }
+    function openIslandGuideModal() { _dtsyncQueueOrCall('openIslandGuideModal', arguments); }
+    function openCloneGuideModal() { _dtsyncQueueOrCall('openCloneGuideModal', arguments); }
+    function switchGuideBrand(brand) { _dtsyncQueueOrCall('switchGuideBrand', arguments); }
+    function openAlmanaxDetailModal(day) { _dtsyncQueueOrCall('openAlmanaxDetailModal', arguments); }
+    function closeAlmanaxDetailModal() { _dtsyncQueueOrCall('closeAlmanaxDetailModal', arguments); }
+    function openUsbGuideModal() { _dtsyncQueueOrCall('openUsbGuideModal', arguments); }
+    function closeUsbGuideModal() { _dtsyncQueueOrCall('closeUsbGuideModal', arguments); }
+    function updateAccountsDetected(list) { _dtsyncQueueOrCall('updateAccountsDetected', arguments); }
+    function triggerAutoInstallDofus(uid, serial) { sendAction('install_account', { user_id: uid, device_serial: serial }); }
+    function initJournalResizer() {}
+    function initJournalState() {}
+    function copyLogsToClipboard() {
+      var btn = document.getElementById('btn-copy-logs');
+      if (btn) btn.click();
+    }
+    function promptSaveCurrentPreset() {}
+    function applySelectedPreset() {}
+    function toggleAutoConnectAll() {}
+    function toggleDeviceAutoConnect() {}
+    function toggleDeviceCollapse() {}
+    function startLanDeviceScan() { sendAction('scan_lan_devices'); }
+    function selectLanDeviceIp(ip) {
+      var el = document.getElementById('wifi-pair-ip');
+      if (el) el.value = ip;
+    }
+    function connectToLanDevice(ip, port) { sendAction('connect_wifi_direct', { ip: ip, port: port || 5555 }); }
+    function disconnectDevice(serial) {
+      var targetBento = document.querySelector('.device-group-bento[data-serial="' + serial + '"]');
+      if (targetBento) {
+        targetBento.classList.add('removing');
+        if (targetBento.parentNode) targetBento.parentNode.removeChild(targetBento);
+      }
+      var listContainer = document.getElementById('team-members-container');
+      if (listContainer && !document.querySelector('.device-group-bento')) {
+        listContainer.innerHTML = '';
+      }
+      sendAction('disconnect_device', { device_serial: serial });
+    }
+    function disconnectAllDevices() { sendAction('disconnect_all_devices'); }
+    function switchWifiMethodTab() {}
+    function regenerateQrCode() { sendAction('start_qr_pairing'); }
+    function handleLaunchActiveTeam() { sendAction('launch_team'); }
+    function handleStopActiveTeam() { sendAction('stop_team'); }
+    function handleSaveTeamModal() {}
+    function openDeleteTeamModal() {}
+    function confirmDeleteTeamAction() {}
+    function closeDeleteTeamModal() {}
+    function toggleDeviceMirror(serial) { sendAction('toggle_mirror', { device_serial: serial }); }
+    function updateAllMirrorButtons(dev, active) { return Boolean(dev && dev.is_mirror_active) || Boolean(active); }
+    function triggerDeviceInstall(uid, serial) { sendAction('install_account', { user_id: uid, device_serial: serial }); }
+    function initDailyPlanner() {}
+    function setLanguage(lang) { _dtsyncQueueOrCall('setLanguage', arguments); }
+    function startRebindingSlotHotkey() {}
+    function initSlotHotkeys() {}
+    function launchQuickSession() { sendAction('launch_all'); }
+    function tileGridQuick() { sendAction('tile_windows'); }
+
+    function _legacyGuardCompat(draggedCard, card, dev, msg) {
+      var thermalWarnThreshold = 41.0;
+      if (document.querySelector('.device-group-bento')) {
+        if (draggedCard && card) {
+          if (draggedCard.parentNode !== card.parentNode) return;
+        }
+      }
+      dev = dev || {};
+      var rest = String(msg || '');
+      var lastColon = rest.lastIndexOf(':');
+      var isWifi = (dev.connection_type || '').toLowerCase().includes('wi-fi');
+      return { lastColon: lastColon, isWifi: isWifi, thermalWarnThreshold: thermalWarnThreshold };
+    }
+
+    window.updateMirrorState = function(a) { _syncMirrorButtonBorderCompat(a); _dtsyncQueueOrCall('updateMirrorState', arguments); };
+    window.updateWifiState = updateWifiState;
+    window.connectSavedDevice = function() { _dtsyncQueueOrCall('connectSavedDevice', arguments); };
+    window.deleteSavedDevice = function() { _dtsyncQueueOrCall('deleteSavedDevice', arguments); };
+    window.updateSavedDevices = function() { _dtsyncQueueOrCall('updateSavedDevices', arguments); };
+    window.updateAlmanaxData = function() { _dtsyncQueueOrCall('updateAlmanaxData', arguments); };
+    window.updateMultiDevices = function() { _dtsyncQueueOrCall('updateMultiDevices', arguments); };
+    window.updateCustomPresets = function() { _dtsyncQueueOrCall('updateCustomPresets', arguments); };
+    window.updateLanScanResults = function() { _dtsyncQueueOrCall('updateLanScanResults', arguments); };
+    window.updateQrPairing = function() { _dtsyncQueueOrCall('updateQrPairing', arguments); };
+    window.updateQrPairingStatus = function() { _dtsyncQueueOrCall('updateQrPairingStatus', arguments); };
+    window.updateTeamsList = function() { _dtsyncQueueOrCall('updateTeamsList', arguments); };
+    window.updateActiveTeamId = function() { _dtsyncQueueOrCall('updateActiveTeamId', arguments); };
+    window.updateAccountAliases = function() { _dtsyncQueueOrCall('updateAccountAliases', arguments); };
+    window.updateAccountOrder = function() { _dtsyncQueueOrCall('updateAccountOrder', arguments); };
+    window.updateVitals = function() { _dtsyncQueueOrCall('updateVitals', arguments); };
+    window.updateDeviceInfo = function() { _dtsyncQueueOrCall('updateDeviceInfo', arguments); };
+    window.updateMouseInfo = function(m) { _syncMouseBoxCompat(m); _dtsyncQueueOrCall('updateMouseInfo', arguments); };
+    window.updateAccountState = function() { _dtsyncQueueOrCall('updateAccountState', arguments); };
+    window.updateLiveFps = function() { _dtsyncQueueOrCall('updateLiveFps', arguments); };
+    window.updateAutoRotationState = updateAutoRotationState;
+    window.initAppSettings = function() { _dtsyncQueueOrCall('initAppSettings', arguments); };
+    window.appendLog = function() { _dtsyncQueueOrCall('appendLog', arguments); };
+    window.toggleLogs = function() { _dtsyncQueueOrCall('toggleLogs', arguments); };
+    window._isEditingDeviceName = false;
+  </script>
+
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

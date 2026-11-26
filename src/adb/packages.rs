@@ -1,0 +1,463 @@
+use anyhow::Result;
+use std::path::Path;
+use tokio::time::{sleep, Duration};
+use super::users::{parse_users, AndroidUserAccount, DetectedAccountStatus};
+use super::AdbClient;
+
+impl AdbClient {
+    pub async fn get_users(&self, serial: &str) -> Vec<AndroidUserAccount> {
+        if let Ok(out) = self.shell_async(serial, &["pm", "list", "users"]).await {
+            let users = parse_users(&out);
+            if !users.is_empty() {
+                return users;
+            }
+        }
+        parse_users("")
+    }
+
+    pub async fn get_installed_dofus_users(&self, serial: &str) -> Vec<u32> {
+        let mut installed = Vec::new();
+        if let Ok(out) = self.shell_async(serial, &["dumpsys", "package", "com.ankama.dofustouch"]).await {
+            for line in out.lines() {
+                let trimmed = line.trim();
+                if let Some(u_idx) = trimmed.find("User ") {
+                    let rem = &trimmed[u_idx + 5..];
+                    if let Some(colon) = rem.find(':')
+                        && let Ok(uid) = rem[..colon].trim().parse::<u32>()
+                            && trimmed.contains("installed=true")
+                                && !installed.contains(&uid) {
+                                    installed.push(uid);
+                                }
+                }
+            }
+        }
+        if installed.is_empty() {
+            let mut candidate_uids = vec![0];
+            if let Ok(out) = self.shell_async(serial, &["pm", "list", "users"]).await {
+                for u in parse_users(&out) {
+                    if !candidate_uids.contains(&u.id) {
+                        candidate_uids.push(u.id);
+                    }
+                }
+            }
+            for uid in candidate_uids {
+                if self.is_package_installed(serial, uid, "com.ankama.dofustouch").await
+                    && !installed.contains(&uid) {
+                        installed.push(uid);
+                    }
+            }
+        }
+        installed
+    }
+
+    pub async fn detect_accounts_detailed(&self, serial: &str, manufacturer: &str) -> Vec<DetectedAccountStatus> {
+        let (pm_res, installed_uids, installed_packages) = tokio::join!(
+            self.shell_async(serial, &["pm", "list", "users"]),
+            self.get_installed_dofus_users(serial),
+            self.get_installed_dtsync_packages(serial),
+        );
+        let pm_out = pm_res.unwrap_or_default();
+        super::users::classify_detected_accounts_with_clones(&pm_out, &installed_uids, &installed_packages, manufacturer)
+    }
+
+    pub async fn get_installed_dtsync_packages(&self, serial: &str) -> Vec<String> {
+        let mut pkgs = Vec::new();
+        if let Ok(out) = self.shell_async(serial, &["pm", "list", "packages", "--user", "0"]).await {
+            for line in out.lines() {
+                let trimmed = line.trim();
+                if let Some(pkg) = trimmed.strip_prefix("package:")
+                    && (pkg.starts_with("com.ankama.dofustouch") || pkg.starts_with("com.ankama.dofustouc")) {
+                        pkgs.push(pkg.to_string());
+                }
+            }
+        }
+        pkgs
+    }
+
+    pub async fn is_package_installed(&self, serial: &str, user_id: u32, package: &str) -> bool {
+        let user_str = user_id.to_string();
+        if let Ok(out) = self.shell_async(serial, &["pm", "list", "packages", "--user", &user_str, package]).await {
+            parse_package_installed_output(&out, package)
+        } else {
+            false
+        }
+    }
+
+    pub async fn install_existing_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+        let user_str = user_id.to_string();
+        let out = self.shell_async(serial, &["pm", "install-existing", "--user", &user_str, package]).await?;
+        if out.contains("Error:") || out.contains("Exception") {
+            anyhow::bail!("pm install-existing failed for user {} pkg {}: {}", user_id, package, out.trim());
+        }
+        Ok(out)
+    }
+
+    pub async fn install_existing_dofus(&self, serial: &str, user_id: u32) -> Result<String> {
+        self.install_existing_package(serial, user_id, "com.ankama.dofustouch").await
+    }
+
+    pub async fn create_and_install_clone(&self, serial: &str) -> Result<u32> {
+        // 1. Check if a clone profile already exists
+        let pm_out = self.shell_async(serial, &["pm", "list", "users"]).await.unwrap_or_default();
+        let raw_users = super::users::parse_raw_users(&pm_out);
+
+        let secondary_user = raw_users.iter().find(|u| {
+            u.id != 0
+                && ((u.flags & 0x00000020) != 0
+                    || u.id == 10
+                    || u.raw_name.to_lowercase().contains("work"))
+        });
+
+        let existing_clone = raw_users.iter().find(|u| {
+            u.id != 0
+                && secondary_user.map(|i| i.id != u.id).unwrap_or(true)
+                && (u.id == 999
+                    || u.id == 13
+                    || (u.flags & 0x00001000) != 0
+                    || u.raw_name.to_lowercase().contains("dual")
+                    || u.raw_name.to_lowercase().contains("clone")
+                    || u.raw_name.to_lowercase().contains("twin")
+                    || u.raw_name.to_lowercase().contains("parallel"))
+        });
+
+        if let Some(cu) = existing_clone {
+            let user_id = cu.id;
+            let user_str = user_id.to_string();
+            let _ = self.shell_async(serial, &["am", "start-user", &user_str]).await;
+            if !self.is_package_installed(serial, user_id, "com.ankama.dofustouch").await {
+                self.install_existing_package(serial, user_id, "com.ankama.dofustouch").await?;
+            }
+            return Ok(user_id);
+        }
+
+        // 2. Attempt creation of clone profile via standard Android ADB commands (cmd package first, then pm fallback)
+        let create_res = self.shell_async(
+            serial,
+            &[
+                "cmd", "package", "create-user",
+                "--profileOf", "0",
+                "--user-type", "android.os.usertype.profile.CLONE",
+                "Clone",
+            ],
+        ).await;
+
+        let out_str = match create_res {
+            Ok(ref s) if s.contains("created user id") || s.contains("Success") => s.clone(),
+            _ => {
+                self.shell_async(
+                    serial,
+                    &[
+                        "pm", "create-user",
+                        "--profileOf", "0",
+                        "--userType", "android.os.usertype.profile.CLONE",
+                        "Clone",
+                    ],
+                ).await.unwrap_or_else(|e| e.to_string())
+            }
+        };
+
+        if out_str.contains("SecurityException") && (out_str.contains("MANAGE_USERS") || out_str.contains("permission")) {
+            anyhow::bail!(
+                "Erreur de sécurité Xiaomi/MIUI : veuillez activer 'Débogage USB (paramètres de sécurité)' dans les Options pour les développeurs pour autoriser la création de profils."
+            );
+        }
+
+        if out_str.to_lowercase().contains("knox") || out_str.contains("SecurityException: Knox") {
+            anyhow::bail!(
+                "Restriction Knox : Samsung One UI bloque la création de profils secondaires via ADB."
+            );
+        }
+
+        let created_user_id = if let Some(id) = parse_created_user_id(&out_str) {
+            id
+        } else {
+            let new_pm_out = self.shell_async(serial, &["pm", "list", "users"]).await.unwrap_or_default();
+            let new_users = super::users::parse_raw_users(&new_pm_out);
+            let newly_created = new_users.into_iter().find(|u| {
+                u.id != 0
+                    && secondary_user.map(|i| i.id != u.id).unwrap_or(true)
+                    && !raw_users.iter().any(|old| old.id == u.id)
+            });
+
+            if let Some(nu) = newly_created {
+                nu.id
+            } else {
+                anyhow::bail!("Échec de création du profil clone: {}", out_str.trim());
+            }
+        };
+
+        // 3. Initialize/wake user in background
+        let user_str = created_user_id.to_string();
+        let _ = self.shell_async(serial, &["am", "start-user", &user_str]).await;
+
+        // 4. Install Dofus Touch in the newly created clone profile
+        let install_res = self.install_existing_package(serial, created_user_id, "com.ankama.dofustouch").await;
+        if let Err(e) = install_res {
+            anyhow::bail!(
+                "Profil clone {} créé avec succès, mais échec de l'activation du jeu: {}",
+                created_user_id, e
+            );
+        }
+
+        Ok(created_user_id)
+    }
+
+    pub async fn install_apk_file(&self, serial: &str, apk_path: &Path) -> Result<String> {
+        let prev_verify = self
+            .shell_async(serial, &["settings", "get", "global", "verifier_verify_adb_installs"])
+            .await
+            .ok()
+            .map(|s| s.trim().to_string());
+        let prev_consent = self
+            .shell_async(serial, &["settings", "get", "global", "package_verifier_user_consent"])
+            .await
+            .ok()
+            .map(|s| s.trim().to_string());
+
+        let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", "0"]).await;
+        let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", "-1"]).await;
+
+        let path_str = apk_path.to_string_lossy().to_string();
+        let install_res = self
+            .run_async_with_timeout(&["-s", serial, "install", "-r", "-d", "-g", "-t", &path_str], Duration::from_secs(120))
+            .await;
+
+        // Always restore Android Play Protect ADB verifier settings regardless of install outcome
+        match prev_verify.as_deref() {
+            Some("null") | None | Some("") => {
+                let _ = self.shell_async(serial, &["settings", "delete", "global", "verifier_verify_adb_installs"]).await;
+            }
+            Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
+                let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", v]).await;
+            }
+            _ => {
+                let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", "1"]).await;
+            }
+        }
+        match prev_consent.as_deref() {
+            Some("null") | None | Some("") => {
+                let _ = self.shell_async(serial, &["settings", "delete", "global", "package_verifier_user_consent"]).await;
+            }
+            Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
+                let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", v]).await;
+            }
+            _ => {
+                let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", "1"]).await;
+            }
+        }
+
+        install_res
+    }
+
+    pub async fn uninstall_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+        let user_str = user_id.to_string();
+        let out = self.shell_async(serial, &["pm", "uninstall", "--user", &user_str, package]).await?;
+        if out.contains("Failure") || out.contains("Error") {
+            let full_out = self.shell_async(serial, &["pm", "uninstall", package]).await.unwrap_or_default();
+            if full_out.contains("Success") {
+                return Ok(full_out);
+            }
+            anyhow::bail!("Échec de la désinstallation de {} : {}", package, out.trim());
+        }
+        Ok(out)
+    }
+
+    pub async fn set_auto_rotation(&self, serial: &str, enabled: bool) -> Result<()> {
+        let val = if enabled { "1" } else { "0" };
+        self.shell_async(serial, &["settings", "put", "system", "accelerometer_rotation", val]).await?;
+        Ok(())
+    }
+
+    pub async fn rotate_screen(&self, serial: &str, rotation: u32) -> Result<()> {
+        let rot_str = rotation.to_string();
+        let _ = self.shell_async(serial, &["settings", "put", "system", "accelerometer_rotation", "0"]).await;
+        self.shell_async(serial, &["settings", "put", "system", "user_rotation", &rot_str]).await?;
+        Ok(())
+    }
+
+    pub async fn get_screen_rotation(&self, serial: &str) -> (bool, u32) {
+        let auto_rot = self.shell_async(serial, &["settings", "get", "system", "accelerometer_rotation"])
+            .await.unwrap_or_default().trim() == "1";
+        let user_rot: u32 = self.shell_async(serial, &["settings", "get", "system", "user_rotation"])
+            .await.unwrap_or_default().trim().parse().unwrap_or(0);
+        (auto_rot, user_rot)
+    }
+
+    pub async fn resolve_launch_activity_for_package(&self, serial: &str, user_id: u32, package: &str) -> String {
+        let user_str = user_id.to_string();
+        if let Ok(out) = self.shell_async(
+            serial,
+            &[
+                "cmd", "package", "resolve-activity", "--brief",
+                "--user", &user_str,
+                "-c", "android.intent.category.LAUNCHER",
+                package,
+            ],
+        ).await {
+            for line in out.lines() {
+                let line = line.trim();
+                if line.contains('/') && !line.starts_with("priority=") {
+                    return line.to_string();
+                }
+            }
+        }
+        if package.starts_with("com.ankama.dofustouch") {
+            format!("{}/com.ankama.dofustouch.MainActivity", package)
+        } else if package.starts_with("com.ankama.dofustouc") {
+            format!("{}/{}.MainActivity", package, package)
+        } else {
+            format!("{}/.MainActivity", package)
+        }
+    }
+
+    pub async fn resolve_launch_activity(&self, serial: &str, user_id: u32) -> String {
+        self.resolve_launch_activity_for_package(serial, user_id, "com.ankama.dofustouch").await
+    }
+
+    pub async fn launch_package(&self, serial: &str, user_id: u32, display_id: Option<u32>, package: &str) -> Result<()> {
+        let user_str = user_id.to_string();
+
+        // Ensure device is awake and keyguard is dismissed so surfaceflinger renders the virtual display
+        let _ = self.shell_async(serial, &["input", "keyevent", "224"]).await;
+        let _ = self.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
+
+        // 1. Ensure target user profile is active in background if not User 0
+        if user_id != 0 {
+            let _ = self.shell_async(serial, &["am", "start-user", &user_str]).await;
+        } else if package != "com.ankama.dofustouch" {
+            // Ensure no stale "Always" default handler traps OAuth login on main app
+            self.clear_dofus_preferred_activities(serial).await;
+        }
+
+        // 2. Force stop prior lingering instance so Android restarts it on target display
+        let _ = self.shell_async(serial, &["am", "force-stop", "--user", &user_str, package]).await;
+
+        // 3. Stabilization delay
+        sleep(Duration::from_millis(250)).await;
+
+        // 4. Resolve exact activity component dynamically
+        let resolved_act = self.resolve_launch_activity_for_package(serial, user_id, package).await;
+        let act = if !resolved_act.is_empty() {
+            resolved_act.as_str()
+        } else {
+            &format!("{}/.MainActivity", package)
+        };
+
+        // 5. Launch on target virtual display in Fullscreen (WindowingMode 1)
+        if let Some(disp) = display_id {
+            let disp_str = disp.to_string();
+            let res = self.shell_async(
+                serial,
+                &[
+                    "am", "start",
+                    "--user", &user_str,
+                    "--display", &disp_str,
+                    "--windowingMode", "1",
+                    "--activity-exclude-from-recents",
+                    "-n", act,
+                ],
+            ).await;
+
+            let need_fallback = match &res {
+                Ok(out) => out.contains("Error:") || out.contains("Exception"),
+                Err(_) => true,
+            };
+
+            if need_fallback {
+                // Fallback: launch using standard launcher intent with package filter
+                let fallback_out = self.shell_async(
+                    serial,
+                    &[
+                        "am", "start",
+                        "--user", &user_str,
+                        "--display", &disp_str,
+                        "--windowingMode", "1",
+                        "--activity-exclude-from-recents",
+                        "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER",
+                        "-p", package,
+                    ],
+                ).await?;
+
+                if fallback_out.contains("Error:") || fallback_out.contains("Exception") {
+                    anyhow::bail!("am start failed for User {} on display {}: {}", user_id, disp, fallback_out.trim());
+                }
+            }
+        } else {
+            let res = self.shell_async(
+                serial,
+                &[
+                    "am", "start",
+                    "--user", &user_str,
+                    "-n", act,
+                ],
+            ).await;
+            let need_fallback = match &res {
+                Ok(out) => out.contains("Error:") || out.contains("Exception"),
+                Err(_) => true,
+            };
+            if need_fallback {
+                let fallback_out = self.shell_async(
+                    serial,
+                    &[
+                        "am", "start",
+                        "--user", &user_str,
+                        "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER",
+                        "-p", package,
+                    ],
+                ).await?;
+                if fallback_out.contains("Error:") || fallback_out.contains("Exception") {
+                    anyhow::bail!("am start failed for User {}: {}", user_id, fallback_out.trim());
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    pub async fn launch_dofus(&self, serial: &str, user_id: u32, display_id: Option<u32>) -> Result<()> {
+        self.launch_package(serial, user_id, display_id, "com.ankama.dofustouch").await
+    }
+
+    pub async fn stop_package(&self, serial: &str, user_id: u32, package: &str) -> Result<()> {
+        let user_str = user_id.to_string();
+        self.shell_async(serial, &["am", "force-stop", "--user", &user_str, package]).await?;
+        Ok(())
+    }
+
+    pub async fn stop_dofus(&self, serial: &str, user_id: u32) -> Result<()> {
+        self.stop_package(serial, user_id, "com.ankama.dofustouch").await
+    }
+
+    pub fn stop_dofus_sync(&self, serial: &str, user_id: u32) -> Result<()> {
+        let pkg = "com.ankama.dofustouch";
+        let user_str = user_id.to_string();
+        let _ = self.shell(serial, &["am", "force-stop", "--user", &user_str, pkg]);
+        Ok(())
+    }
+}
+
+pub fn parse_created_user_id(output: &str) -> Option<u32> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_lowercase();
+        if let Some(pos) = lower.find("created user id") {
+            let rest = trimmed[pos + "created user id".len()..].trim();
+            let rest = rest.strip_prefix(':').unwrap_or(rest).trim();
+            let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(id) = num_str.parse::<u32>() {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_package_installed_output(output: &str, package: &str) -> bool {
+    let target = format!("package:{}", package);
+    output.lines().any(|l| {
+        let trimmed = l.trim();
+        trimmed == target || trimmed.ends_with(&format!(":{}", package))
+    })
+}

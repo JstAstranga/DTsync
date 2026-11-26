@@ -1,0 +1,117 @@
+use anyhow::Result;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+static CACHED_SETTINGS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+pub fn get_settings_path() -> PathBuf {
+    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        PathBuf::from(local_appdata).join("DTSync").join("app_settings.json")
+    } else {
+        std::env::temp_dir().join("DTSync_app_settings.json")
+    }
+}
+
+fn atomic_write_settings(path: &PathBuf, json: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, json)?;
+    if fs::rename(&tmp_path, path).is_err() {
+        fs::write(path, json)?;
+        let _ = fs::remove_file(&tmp_path);
+    }
+    Ok(())
+}
+
+fn load_app_settings_unlocked() -> HashMap<String, String> {
+    let path = get_settings_path();
+    let mut map: HashMap<String, String> = if path.exists() {
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+
+    // Sensible persistent defaults
+    map.entry("dtsync_display_mode".to_string()).or_insert_with(|| "tablet2k".to_string());
+    map.entry("dtsync_quality_preset".to_string()).or_insert_with(|| "ultra".to_string());
+    map.entry("dtsync_video_codec".to_string()).or_insert_with(|| "h264".to_string());
+    map.entry("dtsync_theme".to_string()).or_insert_with(|| "obsidian".to_string());
+    map.entry("dtsync_lang".to_string()).or_insert_with(|| "fr".to_string());
+    map.entry("dtsync_layout_persistence".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_auto_maximize".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_auto_rotation".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_physical_keyboard".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_battery_protect".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_fps_throttling".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_auto_oauth_routing".to_string()).or_insert_with(|| "true".to_string());
+
+    map
+}
+
+pub fn load_app_settings() -> HashMap<String, String> {
+    let mut guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref map) = *guard {
+        return map.clone();
+    }
+    let map = load_app_settings_unlocked();
+    *guard = Some(map.clone());
+    map
+}
+
+pub fn save_app_setting(key: &str, value: &str) -> Result<()> {
+    let mut guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map = match guard.take() {
+        Some(m) => m,
+        None => load_app_settings_unlocked(),
+    };
+    map.insert(key.to_string(), value.to_string());
+    *guard = Some(map.clone());
+    drop(guard);
+
+    let path = get_settings_path();
+    let json = serde_json::to_string_pretty(&map)?;
+    atomic_write_settings(&path, &json)?;
+    Ok(())
+}
+
+pub fn save_app_settings_bulk(updates: &HashMap<String, String>) -> Result<()> {
+    let mut guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map = match guard.take() {
+        Some(m) => m,
+        None => load_app_settings_unlocked(),
+    };
+    for (k, v) in updates {
+        map.insert(k.clone(), v.clone());
+    }
+    *guard = Some(map.clone());
+    drop(guard);
+
+    let path = get_settings_path();
+    let json = serde_json::to_string_pretty(&map)?;
+    atomic_write_settings(&path, &json)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_app_settings_defaults_and_roundtrip() {
+        let settings = load_app_settings();
+        assert!(settings.contains_key("dtsync_display_mode"));
+        assert!(settings.contains_key("dtsync_quality_preset"));
+        assert!(settings.contains_key("dtsync_theme"));
+
+        let _ = save_app_setting("test_key_temp", "val_123");
+        let updated = load_app_settings();
+        assert_eq!(updated.get("test_key_temp").map(|s| s.as_str()), Some("val_123"));
+    }
+}

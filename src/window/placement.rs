@@ -1,0 +1,537 @@
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowPlacement {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub is_maximized: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowPlacements {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub auto_maximize: bool,
+    #[serde(default)]
+    pub placements: HashMap<String, WindowPlacement>,
+}
+
+impl Default for WindowPlacements {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_maximize: false,
+            placements: HashMap::new(),
+        }
+    }
+}
+
+static LAYOUT_PERSISTENCE_ENABLED: AtomicBool = AtomicBool::new(true);
+static AUTO_MAXIMIZE_ENABLED: AtomicBool = AtomicBool::new(false);
+static RESET_COOLDOWN: AtomicBool = AtomicBool::new(false);
+static CACHED_PLACEMENTS: Mutex<Option<WindowPlacements>> = Mutex::new(None);
+
+pub fn init_layout_persistence() -> bool {
+    let placements = load_placements();
+    LAYOUT_PERSISTENCE_ENABLED.store(placements.enabled, Ordering::Relaxed);
+    AUTO_MAXIMIZE_ENABLED.store(placements.auto_maximize, Ordering::Relaxed);
+    placements.enabled
+}
+
+pub fn is_layout_persistence_enabled() -> bool {
+    LAYOUT_PERSISTENCE_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn is_auto_maximize_enabled() -> bool {
+    AUTO_MAXIMIZE_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn set_auto_maximize_enabled(enabled: bool) {
+    AUTO_MAXIMIZE_ENABLED.store(enabled, Ordering::Relaxed);
+    let mut data = load_placements();
+    data.auto_maximize = enabled;
+    let _ = save_placements(&data);
+}
+
+pub fn toggle_auto_maximize() -> bool {
+    let new_val = !is_auto_maximize_enabled();
+    set_auto_maximize_enabled(new_val);
+    new_val
+}
+
+pub fn set_layout_persistence_enabled(enabled: bool) {
+    LAYOUT_PERSISTENCE_ENABLED.store(enabled, Ordering::Relaxed);
+    let mut data = load_placements();
+    data.enabled = enabled;
+    let _ = save_placements(&data);
+}
+
+pub fn toggle_layout_persistence() -> bool {
+    let new_val = !is_layout_persistence_enabled();
+    set_layout_persistence_enabled(new_val);
+    new_val
+}
+
+pub fn reset_window_placements() -> Result<()> {
+    RESET_COOLDOWN.store(true, Ordering::Relaxed);
+    let mut data = load_placements();
+    data.placements.clear();
+    let res = save_placements(&data);
+
+    // Reposition any currently open game windows to clean standard 1600x900 defaults!
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+
+        let windows = super::focus::list_game_windows();
+        let work = get_work_area();
+        let def_w = 1600.min(work.2);
+        let def_h = 900.min(work.3);
+        let def_x = work.0 + ((work.2.saturating_sub(def_w)) / 2) as i32;
+        let def_y = work.1 + ((work.3.saturating_sub(def_h)) / 2) as i32;
+
+        for (i, (hwnd, _)) in windows.into_iter().enumerate() {
+            let h = hwnd as HWND;
+            unsafe {
+                ShowWindow(h, SW_RESTORE);
+                let offset = (i as i32 * 32).min(160);
+                SetWindowPos(
+                    h,
+                    std::ptr::null_mut(),
+                    def_x + offset,
+                    def_y + offset,
+                    def_w as i32,
+                    def_h as i32,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    res
+}
+
+pub fn get_placements_path() -> PathBuf {
+    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        let dir = PathBuf::from(local_appdata).join("DTSync");
+        let _ = fs::create_dir_all(&dir);
+        dir.join("window_placements.json")
+    } else {
+        let tools_dir = PathBuf::from("tools");
+        if tools_dir.exists() { tools_dir.join("window_placements.json") } else { PathBuf::from("window_placements.json") }
+    }
+}
+
+#[cfg(windows)]
+pub fn get_work_area() -> (i32, i32, u32, u32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+
+    unsafe {
+        let mut rect: RECT = std::mem::zeroed();
+        if SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            &mut rect as *mut _ as *mut std::ffi::c_void,
+            0,
+        ) != 0 {
+            let width = (rect.right - rect.left).max(800) as u32;
+            let height = (rect.bottom - rect.top).max(600) as u32;
+            (rect.left, rect.top, width, height)
+        } else {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+            let w = GetSystemMetrics(SM_CXSCREEN).max(800) as u32;
+            let h = GetSystemMetrics(SM_CYSCREEN).max(600) as u32;
+            (0, 0, w, h)
+        }
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn get_work_area_for_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> (i32, i32, u32, u32) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    if !hwnd.is_null() {
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if !hmon.is_null() {
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                    let w = (mi.rcWork.right - mi.rcWork.left).max(800) as u32;
+                    let h = (mi.rcWork.bottom - mi.rcWork.top).max(600) as u32;
+                    return (mi.rcWork.left, mi.rcWork.top, w, h);
+                }
+            }
+        }
+    }
+    get_work_area()
+}
+
+#[cfg(windows)]
+pub fn get_work_area_for_rect(x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    unsafe {
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + w as i32,
+            bottom: y + h as i32,
+        };
+        let hmon = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        if !hmon.is_null() {
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let mw = (mi.rcWork.right - mi.rcWork.left).max(800) as u32;
+                let mh = (mi.rcWork.bottom - mi.rcWork.top).max(600) as u32;
+                return (mi.rcWork.left, mi.rcWork.top, mw, mh);
+            }
+        }
+    }
+    get_work_area()
+}
+
+#[cfg(not(windows))]
+pub fn get_work_area() -> (i32, i32, u32, u32) {
+    (0, 0, 1920, 1080)
+}
+
+#[cfg(not(windows))]
+pub fn get_work_area_for_rect(_x: i32, _y: i32, _w: u32, _h: u32) -> (i32, i32, u32, u32) {
+    (0, 0, 1920, 1080)
+}
+
+/// Sanitize and clamp a placement so it never has negative coordinates,
+/// never dips behind the Windows taskbar, and stays strictly within the work area.
+pub fn sanitize_placement(rect: WindowPlacement, work_area: (i32, i32, u32, u32)) -> WindowPlacement {
+    let (work_x, work_y, work_w, work_h) = work_area;
+
+    // Minimum size 200, maximum work area width and height
+    let mut width = rect.width.clamp(200, work_w);
+    let mut height = rect.height.clamp(200, work_h);
+
+    // Anti-Letterbox Aspect Ratio Guard: if not maximized and aspect ratio is vertically stretched/square (< 1.4),
+    // clamp height to 16:9 landscape aspect ratio so SDL3 never creates massive black borders.
+    if !rect.is_maximized && width >= 300 && height >= 200 && (width as f32 / height as f32) < 1.4 {
+        height = (((width as u64 * 9) / 16) as u32).clamp(200, work_h);
+    }
+
+    // X clamping: never before work_x, shifted left if exceeding work_w
+    let mut x = rect.x.max(work_x);
+    if x + width as i32 > work_x + work_w as i32 {
+        x = work_x + work_w as i32 - width as i32;
+    }
+    x = x.max(work_x);
+    if x + width as i32 > work_x + work_w as i32 {
+        width = (work_x + work_w as i32 - x).max(200) as u32;
+    }
+
+    // Y clamping: never negative, keeping title bar visible on screen
+    let mut y = rect.y.max(work_y);
+    if y + height as i32 > work_y + work_h as i32 {
+        y = work_y + work_h as i32 - height as i32;
+    }
+    y = y.max(work_y);
+    if y + height as i32 > work_y + work_h as i32 {
+        height = (work_y + work_h as i32 - y).max(200) as u32;
+    }
+
+    WindowPlacement {
+        x,
+        y,
+        width,
+        height,
+        is_maximized: rect.is_maximized,
+    }
+}
+
+pub fn purge_corrupted_placements() -> usize {
+    let path = get_placements_path();
+    if !path.exists() {
+        return 0;
+    }
+    let content = match fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(_) => return 0,
+    };
+    let mut data: WindowPlacements = match serde_json::from_str(&content) {
+        Ok(d) => d,
+        Err(_) => return 0,
+    };
+
+    LAYOUT_PERSISTENCE_ENABLED.store(data.enabled, Ordering::Relaxed);
+
+    let mut purged = 0;
+    for p in data.placements.values_mut() {
+        #[cfg(windows)]
+        let work_area = get_work_area_for_rect(p.x, p.y, p.width, p.height);
+        #[cfg(not(windows))]
+        let work_area = get_work_area();
+
+        let sanitized = sanitize_placement(*p, work_area);
+        if *p != sanitized {
+            *p = sanitized;
+            purged += 1;
+        }
+    }
+
+    if purged > 0 {
+        let _ = save_placements(&data);
+    }
+    purged
+}
+
+pub fn load_placements() -> WindowPlacements {
+    {
+        let guard = CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
+    }
+
+    let path = get_placements_path();
+    if !path.exists() {
+        let def = WindowPlacements::default();
+        *CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner()) = Some(def.clone());
+        return def;
+    }
+    let content = match fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(_) => return WindowPlacements::default(),
+    };
+    let mut data: WindowPlacements = serde_json::from_str(&content).unwrap_or_default();
+    LAYOUT_PERSISTENCE_ENABLED.store(data.enabled, Ordering::Relaxed);
+    AUTO_MAXIMIZE_ENABLED.store(data.auto_maximize, Ordering::Relaxed);
+
+    // Sanitize any corrupted placements containing negative offsets or overflowing work area
+    let mut modified = false;
+    for p in data.placements.values_mut() {
+        #[cfg(windows)]
+        let work_area = get_work_area_for_rect(p.x, p.y, p.width, p.height);
+        #[cfg(not(windows))]
+        let work_area = get_work_area();
+
+        let cleaned = sanitize_placement(*p, work_area);
+        if *p != cleaned {
+            *p = cleaned;
+            modified = true;
+        }
+    }
+    if modified {
+        let _ = save_placements(&data);
+    } else {
+        *CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner()) = Some(data.clone());
+    }
+    data
+}
+
+pub fn save_placements(placements: &WindowPlacements) -> Result<()> {
+    *CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner()) = Some(placements.clone());
+    let path = get_placements_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(placements)?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, &json)?;
+    if fs::rename(&tmp, &path).is_err() {
+        fs::write(&path, &json)?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+pub fn get_placement_for_account(account_key: &str) -> Option<WindowPlacement> {
+    if !is_layout_persistence_enabled() {
+        return None;
+    }
+    load_placements()
+        .placements
+        .get(account_key)
+        .map(|p| {
+            #[cfg(windows)]
+            let work_area = get_work_area_for_rect(p.x, p.y, p.width, p.height);
+            #[cfg(not(windows))]
+            let work_area = get_work_area();
+            sanitize_placement(*p, work_area)
+        })
+}
+
+pub fn get_placement_for_user(user_id: u32) -> Option<WindowPlacement> {
+    get_placement_for_account(&format!("user_{}", user_id))
+}
+
+pub fn save_placement_for_account(account_key: &str, placement: WindowPlacement) -> Result<()> {
+    #[cfg(windows)]
+    let work_area = get_work_area_for_rect(placement.x, placement.y, placement.width, placement.height);
+    #[cfg(not(windows))]
+    let work_area = get_work_area();
+    let sanitized = sanitize_placement(placement, work_area);
+    let mut placements = load_placements();
+    placements.placements.insert(account_key.to_string(), sanitized);
+    save_placements(&placements)
+}
+
+#[cfg(windows)]
+pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
+    };
+
+    let h = hwnd as HWND;
+    if h.is_null() { return None; }
+    unsafe {
+        // Never record minimized (iconic) windows: their rects are at off-screen -32000 coords
+        if IsIconic(h) != 0 { return None; }
+
+        let work_area = get_work_area_for_hwnd(h);
+
+        // Check if window is maximized (either IsZoomed or WINDOWPLACEMENT showCmd)
+        let mut is_max = IsZoomed(h) != 0;
+        let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
+        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        let has_wp = GetWindowPlacement(h, &mut wp) != 0;
+        if has_wp && wp.showCmd == SW_SHOWMAXIMIZED as u32 {
+            is_max = true;
+        }
+
+        if is_max {
+            let (nx, ny, nw, nh) = if has_wp && (wp.rcNormalPosition.right - wp.rcNormalPosition.left) >= 200 {
+                let w = (wp.rcNormalPosition.right - wp.rcNormalPosition.left) as u32;
+                let h = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top) as u32;
+                (wp.rcNormalPosition.left, wp.rcNormalPosition.top, w, h)
+            } else {
+                (work_area.0, work_area.1, work_area.2, work_area.3)
+            };
+
+            return Some(WindowPlacement {
+                x: nx,
+                y: ny,
+                width: nw,
+                height: nh,
+                is_maximized: true,
+            });
+        }
+
+        let mut rect: RECT = std::mem::zeroed();
+        if GetWindowRect(h, &mut rect) != 0 {
+            let width = (rect.right - rect.left).max(0) as u32;
+            let height = (rect.bottom - rect.top).max(0) as u32;
+            if rect.left > -10000 && rect.top > -10000 && width >= 200 && height >= 200 {
+                let raw = WindowPlacement {
+                    x: rect.left,
+                    y: rect.top,
+                    width,
+                    height,
+                    is_maximized: false,
+                };
+                return Some(sanitize_placement(raw, work_area));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn query_window_rect(_hwnd: isize) -> Option<WindowPlacement> { None }
+
+pub fn record_window_rect(hwnd: isize, account_key: &str) -> Option<WindowPlacement> {
+    if !is_layout_persistence_enabled() {
+        return None;
+    }
+    if let Some(placement) = query_window_rect(hwnd) {
+        let _ = save_placement_for_account(account_key, placement);
+        Some(placement)
+    } else {
+        None
+    }
+}
+
+pub fn record_all_open_game_windows() {
+    if !is_layout_persistence_enabled() {
+        return;
+    }
+    if RESET_COOLDOWN.swap(false, Ordering::Relaxed) {
+        // Cooldown after reset: skip this tick to let restored windows settle
+        return;
+    }
+
+    let windows = super::focus::list_game_windows();
+    if windows.is_empty() { return; }
+
+    let mut placements = load_placements();
+    let mut changed = false;
+
+    for (hwnd, title) in windows {
+        let key_storage: String;
+        let key = if title.contains("(F1)") || title.contains("Principal") {
+            "user_0"
+        } else if title.contains("(F2)") || title.contains("Clone 1") || title.contains("dtsync1") {
+            "user_2"
+        } else if title.contains("(F3)") || title.contains("Clone 2") || title.contains("dtsync2") || title.contains("Clone") {
+            "user_3"
+        } else if title.contains("(F4)") || title.contains("Clone 3") || title.contains("dtsync3") {
+            "user_4"
+        } else if let Some(pos) = title.find("(User ") {
+            let rest = &title[pos + 6..];
+            if let Some(end) = rest.find(')') {
+                key_storage = format!("user_{}", rest[..end].trim());
+                &key_storage
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+
+        if let Some(rect) = query_window_rect(hwnd) {
+            let current = placements.placements.get(key);
+            if current != Some(&rect) {
+                placements.placements.insert(key.to_string(), rect);
+                changed = true;
+            }
+        }
+    }
+
+    if changed {
+        let _ = save_placements(&placements);
+    }
+}
+
+pub fn start_periodic_placement_recorder() {
+    if let Err(e) = std::thread::Builder::new()
+        .name("dtsync-window-placement-recorder".to_string())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                record_all_open_game_windows();
+            }
+        })
+    {
+        eprintln!("[WARN] Impossible de démarrer le thread d'enregistrement de placement: {}", e);
+    }
+}
