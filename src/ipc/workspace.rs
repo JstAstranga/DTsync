@@ -95,12 +95,16 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
             if let Some(k) = &msg.key {
                 let v = msg.value.as_deref().unwrap_or_default();
                 let _ = window::save_app_setting(k, v);
+                apply_live_setting(ctx, k, v);
             }
             true
         }
         "save_app_settings" => {
             if let Some(settings) = &msg.settings {
                 let _ = window::save_app_settings_bulk(settings);
+                for (k, v) in settings {
+                    apply_live_setting(ctx, k, v);
+                }
             }
             true
         }
@@ -285,6 +289,7 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                     && cf.exists()
                     && let Ok(cached_json) = std::fs::read_to_string(cf)
                     && let Ok(parsed) = serde_json::from_str::<Vec<crate::almanax::AlmanaxDay>>(&cached_json)
+                    && parsed.len() >= target_dates.len()
                     && let Ok(safe_json) = serde_json::to_string(&parsed)
                 {
                     let _ = proxy.send_event(UserEvent::AlmanaxData(safe_json));
@@ -298,17 +303,31 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                 {
                     Ok(days) => {
                         if let Ok(json_str) = serde_json::to_string(&days) {
-                            if let Some(ref cf) = cache_file {
+                            // Never poison the daily cache with truncated/partial fetches when only 1-2 days succeeded.
+                            if days.len() >= target_dates.len()
+                                && let Some(ref cf) = cache_file
+                            {
                                 let _ = std::fs::write(cf, &json_str);
                             }
                             let _ = proxy.send_event(UserEvent::AlmanaxData(json_str));
                         }
                     }
                     Err(e) => {
-                        let _ = proxy.send_event(UserEvent::Log(format!(
-                            "[WARN] Synchronisation Almanax impossible : {}",
-                            e
-                        )));
+                        if let Some(ref cf) = cache_file
+                            && let Some(cache_dir) = cf.parent()
+                            && let Some(offline_days) = load_offline_almanax_fallback(cache_dir, &target_dates)
+                            && let Ok(offline_json) = serde_json::to_string(&offline_days)
+                        {
+                            let _ = proxy.send_event(UserEvent::AlmanaxData(offline_json));
+                            let _ = proxy.send_event(UserEvent::Log(
+                                "[INFO] Almanax chargé depuis le cache hors-ligne.".into(),
+                            ));
+                        } else {
+                            let _ = proxy.send_event(UserEvent::Log(format!(
+                                "[WARN] Synchronisation Almanax impossible : {}",
+                                e
+                            )));
+                        }
                     }
                 }
             });
@@ -567,8 +586,49 @@ pub fn resolve_external_url(target_id: &str) -> Option<&'static str> {
         "paypal_donate" | "donate" => {
             Some("https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=seinsi%40live.fr&item_name=Support%20DTSync&currency_code=EUR")
         }
+        "github_releases" | "releases" => {
+            Some("https://github.com/JstAstranga/DTsync/releases/latest")
+        }
         _ => None,
     }
+}
+
+fn parse_semver_triple(raw: &str) -> Option<(u32, u32, u32)> {
+    let cleaned = raw.trim().trim_start_matches(['v', 'V']);
+    let core = cleaned.split(['-', '+']).next().unwrap_or(cleaned);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Parses a GitHub `/releases/latest` JSON payload and returns update JSON only if strictly newer.
+pub fn parse_newer_github_release(json_body: &str, current_version: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(json_body).ok()?;
+    if val.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+        || val.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false)
+    {
+        return None;
+    }
+    let tag = val.get("tag_name")?.as_str()?.trim();
+    let latest_ver = parse_semver_triple(tag)?;
+    let cur_ver = parse_semver_triple(current_version)?;
+    if latest_ver <= cur_ver {
+        return None;
+    }
+    let html_url = val
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|u| u.starts_with("https://github.com/JstAstranga/DTsync/"))
+        .unwrap_or("https://github.com/JstAstranga/DTsync/releases/latest");
+    Some(
+        serde_json::json!({
+            "version": tag.trim_start_matches(['v', 'V']),
+            "url": html_url,
+        })
+        .to_string(),
+    )
 }
 
 fn parse_quality_preset(raw: &str) -> scrcpy::QualityPreset {
@@ -598,12 +658,69 @@ fn parse_camera_zoom(raw: &str) -> CameraZoomMode {
     }
 }
 
+fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
+    match key {
+        "dtsync_video_codec" => ctx.scrcpy.set_video_codec(value),
+        "dtsync_quality_preset" => {
+            let preset = match value.to_lowercase().as_str() {
+                "ultra" | "120" => crate::scrcpy::QualityPreset::Ultra,
+                "balanced" | "equilibre" | "45" => crate::scrcpy::QualityPreset::Balanced,
+                "eco" | "30" => crate::scrcpy::QualityPreset::Eco,
+                _ => crate::scrcpy::QualityPreset::Performance,
+            };
+            ctx.scrcpy.set_preset(preset);
+        }
+        "dtsync_display_mode" => ctx.scrcpy.set_display_preset(parse_display_mode(value)),
+        "dtsync_camera_zoom" => ctx.scrcpy.set_camera_zoom(parse_camera_zoom(value)),
+        "dtsync_physical_keyboard" => ctx.scrcpy.set_physical_keyboard(value != "false"),
+        "dtsync_auto_oauth_routing" => {
+            *ctx.scrcpy.auto_oauth_routing.lock().unwrap_or_else(|p| p.into_inner()) = value != "false";
+        }
+        "dtsync_background_throttling" => window::focus::set_background_throttling(value != "false"),
+        "dtsync_layout_persistence" => window::placement::set_layout_persistence_enabled(value != "false"),
+        "dtsync_auto_maximize" => window::placement::set_auto_maximize_enabled(value == "true"),
+        _ => {}
+    }
+}
+
+fn load_offline_almanax_fallback(
+    cache_dir: &std::path::Path,
+    target_dates: &[String],
+) -> Option<Vec<crate::almanax::AlmanaxDay>> {
+    let entries = std::fs::read_dir(cache_dir).ok()?;
+    let mut files: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("almanax_") && n.ends_with(".json"))
+        })
+        .collect();
+    // Try newest date caches first
+    files.sort();
+    files.reverse();
+
+    for path in files {
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(cached_days) = serde_json::from_str::<Vec<crate::almanax::AlmanaxDay>>(&raw)
+            && let Some(reconstructed) =
+                crate::almanax::reconstruct_cached_almanax(&cached_days, target_dates)
+        {
+            return Some(reconstructed);
+        }
+    }
+    None
+}
+
 fn next_eight_almanax_dates() -> Vec<String> {
     let mut d_list = Vec::with_capacity(8);
+    // Align to Paris time (CET UTC+1; avoids 00:00-01:00 UTC day drift for DOFUS Touch reset)
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
+        .as_secs()
+        + 3_600;
     for i in 0..8 {
         let day_secs = secs + i * 86_400;
         let z = (day_secs / 86_400) as i64 + 719_468;

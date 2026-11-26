@@ -207,8 +207,14 @@ impl CaptureManager {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        let mut child = cmd.spawn().context("Impossible de démarrer l'enregistrement scrcpy")?;
+        let mut child = cmd
+            .kill_on_drop(true)
+            .spawn()
+            .context("Impossible de démarrer l'enregistrement scrcpy")?;
         let pid = child.id().context("PID enregistrement scrcpy introuvable")?;
+        static CAPTURE_JOB: std::sync::OnceLock<Option<isize>> = std::sync::OnceLock::new();
+        let job = *CAPTURE_JOB.get_or_init(crate::scrcpy::process::init_job_object);
+        crate::scrcpy::process::assign_to_job(job, pid);
 
         let started_epoch_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -627,6 +633,35 @@ pub fn open_folder_in_explorer(dir: &Path) {
     }
     #[cfg(not(windows))]
     let _ = dir;
+}
+
+/// Opens a captured screenshot or video file with the default system viewer.
+pub fn open_file_in_viewer(file_path: &Path) {
+    if !file_path.exists() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = file_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = file_path;
 }
 
 /// Opens an HTTPS URL in the user's default system browser without spawning a shell.

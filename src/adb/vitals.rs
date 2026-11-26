@@ -106,14 +106,32 @@ pub fn parse_usb_speed(speed_output: &str) -> Option<String> {
     }
 }
 
+pub fn is_battery_protection_active(raw: &str, sdk: Option<u32>) -> bool {
+    let trimmed = raw.trim();
+    if sdk.is_some_and(|v| v >= 34) {
+        // Samsung One UI 6.1+ (Android 14+): "3" = Maximum (80%), "1" = Basic (95-100%)
+        trimmed == "3"
+    } else {
+        trimmed == "1" || trimmed == "3"
+    }
+}
+
+pub fn battery_protection_target_value(sdk: Option<u32>) -> &'static str {
+    if sdk.is_some_and(|v| v >= 34) {
+        "3"
+    } else {
+        "1"
+    }
+}
+
 impl AdbClient {
     pub async fn get_vitals(&self, serial: &str) -> DeviceVitals {
         let mut vitals = DeviceVitals::disconnected();
 
         let t0 = std::time::Instant::now();
 
-        // Single batched ADB shell reduces USB/Wi-Fi telemetry overhead by ~5x
-        let batch_cmd = "dumpsys battery 2>/dev/null; echo '===DTSYNC_V==='; grep -m1 '^MemAvailable:' /proc/meminfo 2>/dev/null; echo '===DTSYNC_V==='; head -n1 /proc/stat 2>/dev/null; echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; echo '===DTSYNC_V==='; settings get global protect_battery 2>/dev/null";
+        // Single batched ADB shell reduces USB/Wi-Fi telemetry overhead by ~5x; "; true" prevents sysfs misses from discarding output.
+        let batch_cmd = "dumpsys battery 2>/dev/null; echo '===DTSYNC_V==='; grep -m1 '^MemAvailable:' /proc/meminfo 2>/dev/null; echo '===DTSYNC_V==='; head -n1 /proc/stat 2>/dev/null; echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; echo '===DTSYNC_V==='; settings get global protect_battery 2>/dev/null; echo '===DTSYNC_V==='; getprop ro.build.version.sdk 2>/dev/null; echo '===DTSYNC_V==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; true";
         let batch_out = self.shell_async(serial, &[batch_cmd]).await.unwrap_or_default();
         let sections: Vec<&str> = batch_out.split("===DTSYNC_V===").collect();
         let bat_res: Result<String> = Ok(sections.first().copied().unwrap_or_default().to_string());
@@ -121,6 +139,10 @@ impl AdbClient {
         let stat_res: Result<String> = Ok(sections.get(2).copied().unwrap_or_default().to_string());
         let gpu_res: Result<String> = Ok(sections.get(3).copied().unwrap_or_default().to_string());
         let prot_res: Result<String> = Ok(sections.get(4).copied().unwrap_or_default().to_string());
+        let sdk_opt: Option<u32> = sections
+            .get(5)
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        let usb_speed_raw = sections.get(6).copied().unwrap_or_default();
 
         let is_wifi = serial.contains('.') || serial.contains(':');
         let mut conn_label = if is_wifi { "Wi-Fi".to_string() } else { "USB".to_string() };
@@ -136,15 +158,20 @@ impl AdbClient {
             } else {
                 5555
             };
-            let addr = format!("{}:{}", host, port);
-            let t_probe = std::time::Instant::now();
-            let probe_res = tokio::time::timeout(
-                std::time::Duration::from_millis(500),
-                tokio::net::TcpStream::connect(&addr),
-            ).await;
-            if let Ok(Ok(_)) = probe_res {
-                let ms = t_probe.elapsed().as_millis() as u32;
-                vitals.latency_ms = Some(ms.clamp(1, 999));
+            if crate::adb::wifi::is_valid_ipv4(host) {
+                let addr = format!("{}:{}", host, port);
+                let t_probe = std::time::Instant::now();
+                let probe_res = tokio::time::timeout(
+                    std::time::Duration::from_millis(500),
+                    tokio::net::TcpStream::connect(&addr),
+                ).await;
+                if let Ok(Ok(_)) = probe_res {
+                    let ms = t_probe.elapsed().as_millis() as u32;
+                    vitals.latency_ms = Some(ms.clamp(1, 999));
+                } else {
+                    let latency = t0.elapsed().as_millis() as u32;
+                    vitals.latency_ms = Some(latency.clamp(1, 999));
+                }
             } else {
                 let latency = t0.elapsed().as_millis() as u32;
                 vitals.latency_ms = Some(latency.clamp(1, 999));
@@ -184,9 +211,9 @@ impl AdbClient {
                 }
             }
         } else {
-            // Over physical USB cable: ultra-low round-trip latency & negotiated USB speed
+            // Over physical USB cable: ultra-low round-trip latency & real negotiated USB speed
             vitals.latency_ms = Some(3);
-            vitals.usb_speed = Some("USB 3.0".to_string());
+            vitals.usb_speed = parse_usb_speed(usb_speed_raw).or_else(|| Some("USB".to_string()));
         }
         vitals.connection_type = Some(conn_label);
 
@@ -258,9 +285,9 @@ impl AdbClient {
             vitals.gpu_load_percent = parse_gpu_busy(&raw);
         }
 
-        // 5. Samsung Battery Protection 80% (Bypass)
+        // 5. Samsung Battery Protection 80% (Bypass — One UI 6.1+ uses "3", legacy uses "1")
         if let Ok(prot_out) = prot_res {
-            vitals.is_battery_protected_80 = prot_out.trim() == "1";
+            vitals.is_battery_protected_80 = is_battery_protection_active(&prot_out, sdk_opt);
         }
 
         vitals.is_layout_persistence_enabled = Some(crate::window::placement::is_layout_persistence_enabled());
@@ -269,16 +296,30 @@ impl AdbClient {
     }
 
     pub async fn toggle_battery_protection_80(&self, serial: &str) -> Result<bool> {
+        let sdk = self
+            .shell_async(serial, &["getprop", "ro.build.version.sdk"])
+            .await
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
         let current = self.get_battery_protection(serial).await;
-        let new_val = if current { "0" } else { "1" };
+        let new_val = if current {
+            "0"
+        } else {
+            battery_protection_target_value(sdk)
+        };
         self.shell_async(serial, &["settings", "put", "global", "protect_battery", new_val]).await?;
-        self.shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"]).await?;
+        let _ = self.shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"]).await;
         Ok(!current)
     }
 
     pub async fn get_battery_protection(&self, serial: &str) -> bool {
+        let sdk = self
+            .shell_async(serial, &["getprop", "ro.build.version.sdk"])
+            .await
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
         if let Ok(out) = self.shell_async(serial, &["settings", "get", "global", "protect_battery"]).await {
-            return out.trim() == "1";
+            return is_battery_protection_active(&out, sdk);
         }
         false
     }

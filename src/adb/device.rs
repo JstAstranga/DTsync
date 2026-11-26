@@ -127,6 +127,7 @@ impl AdbClient {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdin(std::process::Stdio::null());
+        cmd.kill_on_drop(true);
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             cmd.arg("devices").output(),
@@ -164,6 +165,7 @@ impl AdbClient {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdin(std::process::Stdio::null());
+        cmd.kill_on_drop(true);
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             cmd.arg("devices").arg("-l").output(),
@@ -184,7 +186,7 @@ impl AdbClient {
         Ok(Self::parse_devices_list_text(&text))
     }
 
-    fn parse_devices_list_text(text: &str) -> Vec<DeviceSummary> {
+    pub fn parse_devices_list_text(text: &str) -> Vec<DeviceSummary> {
         let mut devices = Vec::new();
         for line in text.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('*')) {
             let parts: Vec<&str> = line.split_whitespace().collect();
@@ -194,9 +196,37 @@ impl AdbClient {
                 devices.push(DeviceSummary { serial, model, is_connected: true });
             }
         }
-        let has_direct = devices.iter().any(|d| !d.serial.contains("_adb-tls-connect._tcp"));
-        if has_direct {
-            devices.retain(|d| !d.serial.contains("_adb-tls-connect._tcp"));
+        let direct_tcp_models: std::collections::HashSet<String> = devices
+            .iter()
+            .filter(|d| !d.serial.contains("_adb-tls-connect._tcp") && d.serial.contains(':'))
+            .map(|d| d.model.to_lowercase())
+            .collect();
+        let has_single_direct_match = devices
+            .iter()
+            .filter(|d| !d.serial.contains("_adb-tls-connect._tcp"))
+            .count()
+            == 1
+            && devices
+                .iter()
+                .filter(|d| d.serial.contains("_adb-tls-connect._tcp"))
+                .count()
+                == 1
+            && devices
+                .iter()
+                .map(|d| d.model.to_lowercase())
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == 1;
+        if !direct_tcp_models.is_empty() || has_single_direct_match {
+            devices.retain(|d| {
+                if !d.serial.contains("_adb-tls-connect._tcp") {
+                    return true;
+                }
+                if has_single_direct_match {
+                    return false;
+                }
+                !direct_tcp_models.contains(&d.model.to_lowercase())
+            });
         }
         devices.sort_by_key(|d| {
             if d.serial.contains(':') || d.serial.contains('.') { 1 } else { 0 }
@@ -207,8 +237,9 @@ impl AdbClient {
     pub async fn get_device_info(&self, serial: &str) -> DeviceInfo {
         let mut info = DeviceInfo { is_connected: true, serial: serial.to_string(), ..Default::default() };
 
-        // Requête groupée haute performance : réduit la latence de 2500ms à <180ms
-        let batch_cmd = "getprop; echo '===DTSYNC_SPLIT==='; wm size; echo '===DTSYNC_SPLIT==='; wm density; echo '===DTSYNC_SPLIT==='; settings get secure android_id; echo '===DTSYNC_SPLIT==='; cat /sys/class/android_usb/android0/speed 2>/dev/null";
+        // Requête groupée haute performance : "; true" garantit que les sysfs absents (Wi-Fi, Android 15+)
+        // ne provoquent jamais d'exit code 1 qui annulerait getprop / wm size / android_id.
+        let batch_cmd = "getprop; echo '===DTSYNC_SPLIT==='; wm size; echo '===DTSYNC_SPLIT==='; wm density; echo '===DTSYNC_SPLIT==='; settings get secure android_id; echo '===DTSYNC_SPLIT==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; true";
         let batch_out = self.shell_async(serial, &[batch_cmd]).await.unwrap_or_default();
         let sections: Vec<&str> = batch_out.split("===DTSYNC_SPLIT===").collect();
 

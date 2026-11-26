@@ -488,7 +488,12 @@ pub fn record_all_open_game_windows() {
 
     for (hwnd, title) in windows {
         let key_storage: String;
-        let key = if title.contains("(F1)") || title.contains("Principal") {
+        let key = if let Some(pos) = title.find("(User ")
+            && let Some(end) = title[pos + 6..].find(')')
+        {
+            key_storage = format!("user_{}", title[pos + 6..pos + 6 + end].trim());
+            &key_storage
+        } else if title.contains("(F1)") || title.contains("Principal") {
             "user_0"
         } else if title.contains("(F2)") || title.contains("Clone 1") || title.contains("dtsync1") {
             "user_2"
@@ -496,14 +501,6 @@ pub fn record_all_open_game_windows() {
             "user_3"
         } else if title.contains("(F4)") || title.contains("Clone 3") || title.contains("dtsync3") {
             "user_4"
-        } else if let Some(pos) = title.find("(User ") {
-            let rest = &title[pos + 6..];
-            if let Some(end) = rest.find(')') {
-                key_storage = format!("user_{}", rest[..end].trim());
-                &key_storage
-            } else {
-                continue;
-            }
         } else {
             continue;
         };

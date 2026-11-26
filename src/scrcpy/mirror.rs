@@ -23,7 +23,12 @@ impl ScrcpyManager {
         self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).contains_key(serial)
     }
 
-    pub async fn launch_mirror(&self, serial: &str, log_tx: Option<mpsc::Sender<String>>) -> Result<()> {
+    pub fn launch_mirror<'a>(
+        &'a self,
+        serial: &'a str,
+        log_tx: Option<mpsc::Sender<String>>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
         let target_serial = if serial.is_empty() {
             self.default_serial.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_default()
         } else {
@@ -98,6 +103,12 @@ impl ScrcpyManager {
         self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).insert(target_serial.clone(), pid);
         self.assign_to_job(pid);
         *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
+        if !is_locked {
+            self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).insert(target_serial.clone());
+        } else {
+            self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
+        }
         *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = !is_locked;
 
         let fps_val = match preset {
@@ -163,7 +174,7 @@ impl ScrcpyManager {
                 tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
                 if scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock)
                     && adb_unlock_watcher.is_screen_awake(&serial_unlock).await {
-                        let _ = crate::window::focus::send_alt_o_to_mirror();
+                        let _ = tokio::task::spawn_blocking(crate::window::focus::send_alt_o_to_mirror).await;
                     }
             }
         });
@@ -221,6 +232,7 @@ impl ScrcpyManager {
         tokio::spawn(async move {
             let status = child.wait().await;
             mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
+            scrcpy_mgr_watcher.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             let is_empty = mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
             if is_empty {
                 *scrcpy_mgr_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
@@ -243,8 +255,17 @@ impl ScrcpyManager {
                         if !was_user_stopped && code != Some(0) {
                             let _ = tx.send(format!("[WARN] Coupure du flux miroir ({}) (Code: {:?}). Auto-reconnexion réseau silencieuse...", serial_watcher, code)).await;
                             tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
-                            if !scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher) && scrcpy_mgr_watcher.adb.is_device_connected(&serial_watcher) {
-                                let _ = tx.send(format!("[INFO] Reconnexion du miroir ({}) programmée...", serial_watcher)).await;
+                            let still_connected = scrcpy_mgr_watcher
+                                .adb
+                                .list_devices_async()
+                                .await
+                                .map(|devs| devs.iter().any(|d| d.serial == serial_watcher || d.serial.starts_with(&serial_watcher)))
+                                .unwrap_or(false);
+                            if !scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher) && still_connected {
+                                let _ = tx.send(format!("[INFO] Reconnexion automatique du miroir ({})...", serial_watcher)).await;
+                                if let Err(re) = scrcpy_mgr_watcher.launch_mirror(&serial_watcher, log_tx_watcher.clone()).await {
+                                    let _ = tx.send(format!("[WARN] Échec reconnexion miroir ({}) : {}", serial_watcher, re)).await;
+                                }
                             }
                         } else {
                             let _ = tx.send(format!("[DTSync] Miroir ({}) terminé (Code: {:?}). Écran physique restauré.", serial_watcher, code)).await;
@@ -258,6 +279,7 @@ impl ScrcpyManager {
         });
 
         Ok(())
+        })
     }
 
     pub fn stop_mirror(&self, serial: &str) -> Result<()> {

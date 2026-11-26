@@ -198,11 +198,46 @@ export interface CloneProgressState {
   label: string;
 }
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: number;
   message: string;
   type: 'info' | 'success' | 'warn' | 'almanax';
+  actions?: ToastAction[];
 }
+
+export interface UpdateAvailableInfo {
+  version: string;
+  url: string;
+}
+
+export interface DofusClassMeta {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export const DOFUS_CLASSES: DofusClassMeta[] = [
+  { id: 'iop', name: 'Iop', color: '#E05252' },
+  { id: 'cra', name: 'Crâ', color: '#22C55E' },
+  { id: 'eni', name: 'Eniripsa', color: '#F472B6' },
+  { id: 'panda', name: 'Pandawa', color: '#E5E7EB' },
+  { id: 'feca', name: 'Féca', color: '#38BDF8' },
+  { id: 'sacri', name: 'Sacrieur', color: '#B91C1C' },
+  { id: 'enu', name: 'Enutrof', color: '#FACC15' },
+  { id: 'sram', name: 'Sram', color: '#A855F7' },
+  { id: 'xel', name: 'Xélor', color: '#6366F1' },
+  { id: 'eca', name: 'Ecaflip', color: '#F97316' },
+  { id: 'osa', name: 'Osamodas', color: '#60A5FA' },
+  { id: 'sadi', name: 'Sadida', color: '#16A34A' },
+  { id: 'zob', name: 'Zobal', color: '#FB7185' },
+  { id: 'roub', name: 'Roublard', color: '#DC2626' },
+  { id: 'steam', name: 'Steamer', color: '#06B6D4' },
+];
 
 export interface CaptureStatusPayload {
   capture_dir: string;

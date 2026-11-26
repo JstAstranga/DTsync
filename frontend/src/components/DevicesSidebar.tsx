@@ -16,7 +16,7 @@ import {
   IconWifi,
   IconZap,
 } from './Icons';
-import type { DetectedAccountStatus, MultiDeviceItem } from '../types/dtsync';
+import { DOFUS_CLASSES, type DetectedAccountStatus, type MultiDeviceItem } from '../types/dtsync';
 
 function getProfileClass(slot: number, kindDesc: string): string {
   const lower = kindDesc.toLowerCase();
@@ -70,6 +70,8 @@ export const DevicesSidebar: React.FC = () => {
     focusAccount,
     saveAccountAlias,
     reorderAccounts,
+    accountClasses,
+    setAccountClass,
     toggleDeviceMirror,
     disconnectDevice,
     resumeDevice,
@@ -89,7 +91,22 @@ export const DevicesSidebar: React.FC = () => {
     takeScreenshot,
   } = useDtsync();
 
-  const [autoAllEnabled, setAutoAllEnabled] = useState<boolean>(false);
+  const autoAllEnabled = useMemo(
+    () => savedDevices.length > 0 && savedDevices.every((d) => d.auto_connect),
+    [savedDevices],
+  );
+  const [busyAccountKeys, setBusyAccountKeys] = useState<Record<string, boolean>>({});
+  const markAccountBusy = (key: string) => {
+    setBusyAccountKeys((prev) => ({ ...prev, [key]: true }));
+    window.setTimeout(() => {
+      setBusyAccountKeys((prev) => {
+        if (!prev[key]) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+    }, 1800);
+  };
   const [editingDeviceSerial, setEditingDeviceSerial] = useState<string | null>(null);
   const [editingDeviceText, setEditingDeviceText] = useState<string>('');
   const [editingAccountUid, setEditingAccountUid] = useState<number | null>(null);
@@ -173,10 +190,22 @@ export const DevicesSidebar: React.FC = () => {
     });
   };
 
+  const globalReadySlotMap = useMemo(() => {
+    const map = new Map<string, number>();
+    let globalIdx = 1;
+    for (const dev of effectiveDevices) {
+      const ready = sortAccountsByOrder((dev.accounts || []).filter((a) => a.state === 'Ready' || a.action_type === 'launch'));
+      for (const acc of ready) {
+        const uid = acc.user_id ?? (acc.slot - 1) * 10;
+        map.set(`${dev.serial}:${uid}`, globalIdx);
+        globalIdx += 1;
+      }
+    }
+    return map;
+  }, [effectiveDevices, accountOrder]);
+
   const handleToggleAutoAll = () => {
-    const next = !autoAllEnabled;
-    setAutoAllEnabled(next);
-    toggleAutoConnectAll(next);
+    toggleAutoConnectAll(!autoAllEnabled);
   };
 
   const beginDeviceEdit = (dev: MultiDeviceItem) => {
@@ -233,8 +262,35 @@ export const DevicesSidebar: React.FC = () => {
     setDraggedDeviceSerial(null);
   };
 
+  const moveAccountByStep = (uid: number, delta: -1 | 1, siblingUids: number[]) => {
+    const current = accountOrder.length > 0 ? [...accountOrder] : [...siblingUids];
+    for (const sUid of siblingUids) {
+      if (!current.includes(sUid)) current.push(sUid);
+    }
+    const idx = current.indexOf(uid);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= current.length) return;
+    const [moved] = current.splice(idx, 1);
+    current.splice(nextIdx, 0, moved);
+    reorderAccounts(current);
+  };
+
+  const cycleAccountClass = (uid: number) => {
+    const cur = accountClasses[String(uid)] || '';
+    if (!cur) {
+      setAccountClass(uid, DOFUS_CLASSES[0].id);
+      return;
+    }
+    const idx = DOFUS_CLASSES.findIndex((c) => c.id === cur);
+    if (idx === -1 || idx + 1 >= DOFUS_CLASSES.length) {
+      setAccountClass(uid, '');
+    } else {
+      setAccountClass(uid, DOFUS_CLASSES[idx + 1].id);
+    }
+  };
+
   return (
-    <aside className="w-[300px] lg:w-[336px] xl:w-[368px] shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col min-h-0">
+    <aside className="w-[276px] xl:w-[348px] shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col min-h-0">
       <div
         id="multi-device-toolbar"
         className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex flex-col gap-2 shrink-0"
@@ -257,7 +313,7 @@ export const DevicesSidebar: React.FC = () => {
                 className="px-2 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent)] tabular-nums shrink-0 whitespace-nowrap"
                 title={t('panel_detected_count', 'Comptes Détectés')}
               >
-                {readyCount}/{totalSlotsCount} comptes
+                {readyCount}/{totalSlotsCount} {t('count_accounts_suffix', 'comptes')}
               </span>
             )}
           </div>
@@ -292,17 +348,17 @@ export const DevicesSidebar: React.FC = () => {
             onClick={refreshDevicesAndAccounts}
             className="py-1.5 px-2.5 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
           >
-            <IconRefresh size={12} />
-            <span>Actualiser</span>
-          </button>
+              <IconRefresh size={12} />
+              <span>{t('btn_refresh_devices', 'Actualiser').replace(/^🔄\s*/, '')}</span>
+            </button>
 
-          <button
-            id="btn-disconnect-all"
-            type="button"
-            onClick={disconnectAllDevices}
-            className="btn-disconnect-all py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
-          >
-            Déco Tout
+            <button
+              id="btn-disconnect-all"
+              type="button"
+              onClick={disconnectAllDevices}
+              className="btn-disconnect-all py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
+            >
+              {t('btn_disconnect_all', 'Déco Tout').replace(/^✕\s*/, '')}
           </button>
         </div>
       </div>
@@ -349,10 +405,10 @@ export const DevicesSidebar: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Bienvenue sur DTSync
+                    {t('welcome_dtsync', 'Bienvenue sur DTSync')}
                   </div>
                   <p className="text-[12px] text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    Aucun appareil Android détecté pour le moment.
+                    {t('zero_no_dev_short', 'Aucun appareil Android détecté pour le moment.')}
                   </p>
                 </div>
               </div>
@@ -370,7 +426,7 @@ export const DevicesSidebar: React.FC = () => {
                   className="flex-1 py-2 px-2.5 rounded-md text-[12px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] hover:bg-[var(--cta-bg-hover)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <IconWifi size={13} />
-                  <span>Connecter via Wi-Fi</span>
+                  <span>{t('wifi_connect_btn', 'Connecter via Wi-Fi')}</span>
                 </button>
                 <button
                   type="button"
@@ -378,7 +434,7 @@ export const DevicesSidebar: React.FC = () => {
                   className="py-2 px-3 rounded-md text-[12px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
                 >
                   <IconBook size={13} />
-                  <span>Guide USB</span>
+                  <span>{t('usb_guide', 'Guide USB')}</span>
                 </button>
               </div>
             </div>
@@ -465,7 +521,7 @@ export const DevicesSidebar: React.FC = () => {
                           if (e.key === 'Enter') commitDeviceEdit(dev);
                           if (e.key === 'Escape') cancelDeviceEdit();
                         }}
-                        className="device-name-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none"
+                        className="device-name-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)]"
                       />
                     ) : (
                       <button
@@ -577,7 +633,7 @@ export const DevicesSidebar: React.FC = () => {
                       } py-1 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap truncate`}
                     >
                       <IconMonitor size={12} />
-                      <span>Miroir</span>
+                      <span>{t('btn_mirror_label', 'Miroir')}</span>
                     </button>
 
                     <button
@@ -631,7 +687,20 @@ export const DevicesSidebar: React.FC = () => {
                       );
                       const cleanDefault = getCleanAccountName(acc);
                       const aliasName = accountAliases[String(uid)] || cleanDefault;
-                      const hotkey = slotHotkeys[idx + 1] || `F${idx + 1}`;
+                      const classMeta = DOFUS_CLASSES.find((c) => c.id === accountClasses[String(uid)]);
+                      const siblingReadyUids = sortedAccounts
+                        .filter((a) => a.state === 'Ready' || a.action_type === 'launch')
+                        .map((a) => a.user_id ?? (a.slot - 1) * 10);
+                      const readyPos = siblingReadyUids.indexOf(uid);
+                      const globalSlotNum = globalReadySlotMap.get(scopedKey) ?? (idx + 1);
+                      const hotkey = slotHotkeys[globalSlotNum] || `F${globalSlotNum}`;
+                      const isAccountBusy = Boolean(
+                        busyAccountKeys[scopedKey] ||
+                          (cloneProgress &&
+                            cloneProgress.serial === dev.serial &&
+                            cloneProgress.slot === acc.slot &&
+                            cloneProgress.percent < 100),
+                      );
                       const profileClass = getProfileClass(acc.slot, acc.kind_desc || '');
                       const shortStatus = getShortStatusLabel(acc);
                       const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
@@ -666,6 +735,27 @@ export const DevicesSidebar: React.FC = () => {
                                 {hotkey}
                               </span>
 
+                              {isReady && (
+                                <button
+                                  type="button"
+                                  onClick={() => cycleAccountClass(uid)}
+                                  className="w-3.5 h-3.5 rounded-full border border-white/25 shrink-0 cursor-pointer transition-transform hover:scale-110"
+                                  style={{
+                                    backgroundColor: classMeta ? classMeta.color : 'var(--border-strong)',
+                                  }}
+                                  title={
+                                    classMeta
+                                      ? `Classe : ${classMeta.name} (cliquer pour changer)`
+                                      : 'Associer une couleur de classe (cliquer)'
+                                  }
+                                  aria-label={
+                                    classMeta
+                                      ? `Classe ${classMeta.name}, changer`
+                                      : 'Choisir une couleur de classe'
+                                  }
+                                />
+                              )}
+
                               <div className="acc-title-wrapper min-w-0 flex items-center gap-1 flex-1">
                                 {editingAccountUid === uid ? (
                                   <input
@@ -679,7 +769,7 @@ export const DevicesSidebar: React.FC = () => {
                                       if (e.key === 'Enter') commitAccountEdit(uid);
                                       if (e.key === 'Escape') setEditingAccountUid(null);
                                     }}
-                                    className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none"
+                                    className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)]"
                                   />
                                 ) : (
                                   <button
@@ -699,20 +789,46 @@ export const DevicesSidebar: React.FC = () => {
                               </div>
                             </div>
 
-                            <span
-                              id={`badge-user-${uid}`}
-                              className={`${
-                                isRunning ? 'running' : ''
-                              } px-2 py-0.5 rounded text-[11px] font-medium shrink-0 whitespace-nowrap ${
-                                isRunning
-                                  ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
-                                  : isReady
-                                    ? 'bg-[var(--bg-card)] text-[var(--status-ok)] border border-[var(--border-subtle)]'
-                                    : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
-                              }`}
-                            >
-                              {isRunning ? t('acc_running', 'En jeu') : isReady ? t('acc_ready', 'Prêt') : shortStatus}
-                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isReady && siblingReadyUids.length > 1 && (
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={readyPos <= 0}
+                                    onClick={() => moveAccountByStep(uid, -1, siblingReadyUids)}
+                                    className="w-5 h-5 rounded text-[10px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer flex items-center justify-center"
+                                    title="Monter dans l'initiative"
+                                    aria-label={`Monter ${aliasName} dans l'ordre`}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={readyPos === -1 || readyPos >= siblingReadyUids.length - 1}
+                                    onClick={() => moveAccountByStep(uid, 1, siblingReadyUids)}
+                                    className="w-5 h-5 rounded text-[10px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer flex items-center justify-center"
+                                    title="Descendre dans l'initiative"
+                                    aria-label={`Descendre ${aliasName} dans l'ordre`}
+                                  >
+                                    ↓
+                                  </button>
+                                </div>
+                              )}
+                              <span
+                                id={`badge-user-${uid}`}
+                                className={`${
+                                  isRunning ? 'running' : ''
+                                } px-2 py-0.5 rounded text-[11px] font-medium shrink-0 whitespace-nowrap ${
+                                  isRunning
+                                    ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
+                                    : isReady
+                                      ? 'bg-[var(--bg-card)] text-[var(--status-ok)] border border-[var(--border-subtle)]'
+                                      : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                                }`}
+                              >
+                                {isRunning ? t('acc_running', 'En jeu') : isReady ? t('acc_ready', 'Prêt') : shortStatus}
+                              </span>
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-1.5">
@@ -735,7 +851,11 @@ export const DevicesSidebar: React.FC = () => {
                                   }`}
                                 >
                                   {!isRunning && <IconPlay size={11} />}
-                                  <span>{isRunning ? 'Afficher' : 'Lancer'}</span>
+                                  <span>
+                                    {isRunning
+                                      ? t('acc_show', 'Afficher')
+                                      : t('acc_launch', 'Lancer').replace(/^▶\s*/, '')}
+                                  </span>
                                 </button>
 
                                 {isRunning && (
@@ -791,11 +911,21 @@ export const DevicesSidebar: React.FC = () => {
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => createClone(dev.serial, acc.slot)}
-                                  className="flex-1 py-1.5 px-2.5 rounded text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center gap-1 cursor-pointer"
+                                  disabled={isAccountBusy}
+                                  onClick={() => {
+                                    markAccountBusy(scopedKey);
+                                    createClone(dev.serial, acc.slot);
+                                  }}
+                                  className={`flex-1 py-1.5 px-2.5 rounded text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center justify-center gap-1 transition-opacity ${
+                                    isAccountBusy ? 'opacity-65 cursor-wait' : 'cursor-pointer'
+                                  }`}
                                 >
-                                  <IconZap size={12} />
-                                  <span>Préparer (1 clic)</span>
+                                  <IconZap size={12} className={isAccountBusy ? 'animate-spin' : ''} />
+                                  <span>
+                                    {isAccountBusy
+                                      ? t('acc_preparing', 'Préparation...')
+                                      : t('btn_act_clone1_1click', 'Préparer (1 clic)').replace(/^⚡\s*/, '')}
+                                  </span>
                                 </button>
                                 <button
                                   type="button"
@@ -808,10 +938,18 @@ export const DevicesSidebar: React.FC = () => {
                             ) : isNeedInstall ? (
                               <button
                                 type="button"
-                                onClick={() => installDofus(uid, acc.slot, dev.serial)}
-                                className="auto-install-gold flex-1 py-1.5 px-2 rounded text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-amber-500/40 text-amber-300 cursor-pointer"
+                                disabled={isAccountBusy}
+                                onClick={() => {
+                                  markAccountBusy(scopedKey);
+                                  installDofus(uid, acc.slot, dev.serial);
+                                }}
+                                className={`auto-install-gold flex-1 py-1.5 px-2 rounded text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-amber-500/40 text-amber-300 transition-opacity ${
+                                  isAccountBusy ? 'opacity-65 cursor-wait' : 'cursor-pointer'
+                                }`}
                               >
-                                Installer DOFUS Touch
+                                {isAccountBusy
+                                  ? t('acc_installing', 'Installation...')
+                                  : t('btn_install_dofus', 'Installer DOFUS Touch')}
                               </button>
                             ) : (
                               <>
@@ -845,7 +983,7 @@ export const DevicesSidebar: React.FC = () => {
         {effectiveDevices.length > 0 && disconnectedSavedDevices.length > 0 && (
           <div className="saved-devices-secondary-card shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-1.5">
             <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              <span>Appareils Wi-Fi mémorisés</span>
+              <span>{t('saved_wifi_devices', 'Appareils Wi-Fi mémorisés')}</span>
               <span>{disconnectedSavedDevices.length}</span>
             </div>
             {disconnectedSavedDevices.map((sd) => (
@@ -891,17 +1029,17 @@ export const DevicesSidebar: React.FC = () => {
           type="button"
           onClick={cyclePrev}
           className="flex-1 py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          title="Fenêtre précédente"
+          title={t('nav_prev_window', 'Fenêtre précédente')}
         >
-          ← Précédente
+          {t('nav_prev_window', '← Précédente')}
         </button>
         <button
           type="button"
           onClick={cycleNext}
           className="flex-1 py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          title="Fenêtre suivante"
+          title={t('nav_next_window', 'Fenêtre suivante')}
         >
-          Suivante →
+          {t('nav_next_window', 'Suivante →')}
         </button>
       </div>
     </aside>

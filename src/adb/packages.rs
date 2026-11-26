@@ -217,10 +217,70 @@ impl AdbClient {
         let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", "0"]).await;
         let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", "-1"]).await;
 
+        struct PlayProtectRestoreGuard {
+            adb_path: std::path::PathBuf,
+            serial: String,
+            prev_verify: Option<String>,
+            prev_consent: Option<String>,
+            armed: bool,
+        }
+        impl Drop for PlayProtectRestoreGuard {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                let adb = self.adb_path.clone();
+                let ser = self.serial.clone();
+                let pv = self.prev_verify.clone();
+                let pc = self.prev_consent.clone();
+                let restore = move || {
+                    let run_setting = |key: &str, val: Option<&str>| {
+                        let mut c = std::process::Command::new(&adb);
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            c.creation_flags(0x08000000);
+                        }
+                        if !ser.is_empty() {
+                            c.args(["-s", &ser]);
+                        }
+                        match val {
+                            Some("null") | None | Some("") => {
+                                let _ = c.args(["shell", "settings", "delete", "global", key]).output();
+                            }
+                            Some(v) if v.chars().all(|ch| ch.is_ascii_digit() || ch == '-') => {
+                                let _ = c.args(["shell", "settings", "put", "global", key, v]).output();
+                            }
+                            _ => {
+                                let _ = c.args(["shell", "settings", "put", "global", key, "1"]).output();
+                            }
+                        }
+                    };
+                    run_setting("verifier_verify_adb_installs", pv.as_deref());
+                    run_setting("package_verifier_user_consent", pc.as_deref());
+                };
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    tokio::task::spawn_blocking(restore);
+                } else {
+                    std::thread::spawn(restore);
+                }
+            }
+        }
+
+        let mut pp_guard = PlayProtectRestoreGuard {
+            adb_path: self.adb_path.clone(),
+            serial: serial.to_string(),
+            prev_verify: prev_verify.clone(),
+            prev_consent: prev_consent.clone(),
+            armed: true,
+        };
+
         let path_str = apk_path.to_string_lossy().to_string();
         let install_res = self
             .run_async_with_timeout(&["-s", serial, "install", "-r", "-d", "-g", "-t", &path_str], Duration::from_secs(120))
             .await;
+
+        pp_guard.armed = false;
 
         // Always restore Android Play Protect ADB verifier settings regardless of install outcome
         match prev_verify.as_deref() {
@@ -253,11 +313,15 @@ impl AdbClient {
         let user_str = user_id.to_string();
         let out = self.shell_async(serial, &["pm", "uninstall", "--user", &user_str, package]).await?;
         if out.contains("Failure") || out.contains("Error") {
-            let full_out = self.shell_async(serial, &["pm", "uninstall", package]).await.unwrap_or_default();
-            if full_out.contains("Success") {
-                return Ok(full_out);
+            // Only retry bare uninstall on User 0 for non-official clone packages;
+            // never risk wiping official User 0 DOFUS Touch when uninstalling a secondary slot/profile.
+            if should_allow_bare_uninstall_fallback(user_id, package) {
+                let full_out = self.shell_async(serial, &["pm", "uninstall", package]).await.unwrap_or_default();
+                if full_out.contains("Success") {
+                    return Ok(full_out);
+                }
             }
-            anyhow::bail!("Échec de la désinstallation de {} : {}", package, out.trim());
+            anyhow::bail!("Échec de la désinstallation de {} (user {}) : {}", package, user_id, out.trim());
         }
         Ok(out)
     }
@@ -430,12 +494,21 @@ impl AdbClient {
         self.stop_package(serial, user_id, "com.ankama.dofustouch").await
     }
 
-    pub fn stop_dofus_sync(&self, serial: &str, user_id: u32) -> Result<()> {
-        let pkg = "com.ankama.dofustouch";
+    pub fn stop_package_sync(&self, serial: &str, user_id: u32, package: &str) -> Result<()> {
         let user_str = user_id.to_string();
-        let _ = self.shell(serial, &["am", "force-stop", "--user", &user_str, pkg]);
+        let _ = self.shell(serial, &["am", "force-stop", "--user", &user_str, package]);
         Ok(())
     }
+
+    pub fn stop_dofus_sync(&self, serial: &str, user_id: u32) -> Result<()> {
+        self.stop_package_sync(serial, user_id, "com.ankama.dofustouch")
+    }
+}
+
+/// Returns true only when falling back from `pm uninstall --user` to bare `pm uninstall`
+/// cannot accidentally remove the official Play Store app on User 0.
+pub fn should_allow_bare_uninstall_fallback(user_id: u32, package: &str) -> bool {
+    user_id == 0 && !package.eq_ignore_ascii_case("com.ankama.dofustouch")
 }
 
 pub fn parse_created_user_id(output: &str) -> Option<u32> {

@@ -633,6 +633,15 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             });
             true
         }
+        "open_capture_file" => {
+            let status = ctx.capture.status_payload();
+            if let Some(ref last_file) = status.last_screenshot_file {
+                crate::capture::open_file_in_viewer(std::path::Path::new(last_file));
+            } else if let Some(dir) = crate::capture::CaptureManager::get_saved_capture_dir() {
+                crate::capture::open_folder_in_explorer(&dir);
+            }
+            true
+        }
         "open_capture_dir" => {
             if let Some(dir) = crate::capture::CaptureManager::get_saved_capture_dir() {
                 crate::capture::open_folder_in_explorer(&dir);
@@ -867,6 +876,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
         // ==================== WI-FI, QR, LAN, SAVED DEVICES ====================
         "toggle_wifi_mode" | "enable_wifi_mode" | "connect_wifi" | "wifi_mode"
         | "disconnect_wifi" | "disable_wifi_mode" => {
+            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
             let adb_ref = ctx.adb.clone();
             let scrcpy_ref = ctx.scrcpy.clone();
             let paused_ref = ctx.paused_devices.clone();
@@ -876,10 +886,27 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
 
             ctx.rt_handle.spawn(async move {
                 let devs = adb_ref.list_devices_async().await.unwrap_or_default();
-                let active_wifi_dev = devs.iter().find(|d| d.serial.contains(':')).map(|d| d.serial.clone());
-                let active_usb_dev = devs.iter().find(|d| !d.serial.contains(':')).map(|d| d.serial.clone());
                 let current_serial = serial_target.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                let is_wifi_connected = active_wifi_dev.is_some() || current_serial.contains(':');
+                let preferred_serial = explicit_ser
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| current_serial.clone());
+                let active_wifi_dev = devs
+                    .iter()
+                    .find(|d| d.serial == preferred_serial && d.serial.contains(':'))
+                    .or_else(|| devs.iter().find(|d| d.serial.contains(':')))
+                    .map(|d| d.serial.clone());
+                let active_usb_dev = devs
+                    .iter()
+                    .find(|d| d.serial == preferred_serial && !d.serial.contains(':'))
+                    .or_else(|| devs.iter().find(|d| !d.serial.contains(':')))
+                    .map(|d| d.serial.clone());
+                let is_wifi_connected = if preferred_serial.contains(':') {
+                    devs.iter().any(|d| d.serial == preferred_serial) || current_serial == preferred_serial
+                } else if devs.iter().any(|d| d.serial == preferred_serial && !d.serial.contains(':')) {
+                    false
+                } else {
+                    active_wifi_dev.is_some() || current_serial.contains(':')
+                };
                 let is_explicit_disconnect =
                     action == "disconnect_wifi" || action == "disable_wifi_mode";
 
@@ -1242,8 +1269,10 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     let mut cmd = tokio::process::Command::new(&adb_path);
                     #[cfg(windows)]
                     cmd.creation_flags(0x08000000);
+                    cmd.stdin(std::process::Stdio::null());
+                    cmd.kill_on_drop(true);
                     cmd.arg("mdns").arg("services");
-                    if let Ok(out) = cmd.output().await {
+                    if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await {
                         let txt = String::from_utf8_lossy(&out.stdout);
                         for (s_name, ip, port) in crate::adb::wifi::parse_mdns_pairing_services(&txt) {
                             if s_name.contains(&service) {
@@ -1265,19 +1294,25 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     let mut pair_cmd = tokio::process::Command::new(&adb_path);
                     #[cfg(windows)]
                     pair_cmd.creation_flags(0x08000000);
+                    pair_cmd.stdin(std::process::Stdio::null());
+                    pair_cmd.kill_on_drop(true);
                     pair_cmd
                         .arg("pair")
                         .arg(format!("{}:{}", target_ip, target_port))
                         .arg(&pwd);
-                    let is_paired = pair_cmd.output().await.is_ok_and(|res| {
-                        let combined = format!(
-                            "{} {}",
-                            String::from_utf8_lossy(&res.stdout),
-                            String::from_utf8_lossy(&res.stderr)
-                        )
-                        .to_lowercase();
-                        combined.contains("successfully paired") || combined.contains("already paired")
-                    });
+                    let is_paired = tokio::time::timeout(Duration::from_secs(8), pair_cmd.output())
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .is_some_and(|res| {
+                            let combined = format!(
+                                "{} {}",
+                                String::from_utf8_lossy(&res.stdout),
+                                String::from_utf8_lossy(&res.stderr)
+                            )
+                            .to_lowercase();
+                            combined.contains("successfully paired") || combined.contains("already paired")
+                        });
 
                     if is_paired && run_flag.load(std::sync::atomic::Ordering::Relaxed) {
                         let _ = proxy_task
@@ -1287,8 +1322,10 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                         let mut mdns_cmd = tokio::process::Command::new(&adb_path);
                         #[cfg(windows)]
                         mdns_cmd.creation_flags(0x08000000);
+                        mdns_cmd.stdin(std::process::Stdio::null());
+                        mdns_cmd.kill_on_drop(true);
                         mdns_cmd.arg("mdns").arg("services");
-                        if let Ok(m_out) = mdns_cmd.output().await {
+                        if let Ok(Ok(m_out)) = tokio::time::timeout(Duration::from_secs(3), mdns_cmd.output()).await {
                             let m_txt = String::from_utf8_lossy(&m_out.stdout);
                             for line in m_txt.lines() {
                                 if line.contains("_adb-tls-connect") && line.contains(&target_ip) {
@@ -1306,26 +1343,38 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
 
                         let endpoint = format!("{}:{}", target_ip, connect_port);
                         scrcpy_task.unhide_device(&endpoint);
-                        let _ = adb_task.connect_wifi_endpoint(&endpoint).await;
-                        *serial_target.lock().unwrap_or_else(|p| p.into_inner()) = endpoint.clone();
-                        let dev_info = adb_task.get_device_info(&endpoint).await;
-                        let _ = proxy_task.send_event(UserEvent::DeviceInfo(dev_info.clone()));
-                        save_wifi_device_record(&endpoint, &dev_info.model, target_ip, connect_port, &dev_info.hw_serial);
-                        let saved = crate::adb::wifi::load_saved_devices();
-                        if let Ok(json) = serde_json::to_string(&saved) {
-                            let _ = proxy_task.send_event(UserEvent::SavedDevicesList(json));
+                        match adb_task.connect_wifi_endpoint(&endpoint).await {
+                            Ok(connected_ep) => {
+                                scrcpy_task.unhide_device(&connected_ep);
+                                *serial_target.lock().unwrap_or_else(|p| p.into_inner()) = connected_ep.clone();
+                                let dev_info = adb_task.get_device_info(&connected_ep).await;
+                                let _ = proxy_task.send_event(UserEvent::DeviceInfo(dev_info.clone()));
+                                let (clean_ip, clean_port) = split_ip_port(&connected_ep);
+                                save_wifi_device_record(&connected_ep, &dev_info.model, clean_ip, clean_port, &dev_info.hw_serial);
+                                let saved = crate::adb::wifi::load_saved_devices();
+                                if let Ok(json) = serde_json::to_string(&saved) {
+                                    let _ = proxy_task.send_event(UserEvent::SavedDevicesList(json));
+                                }
+                                let _ = proxy_task.send_event(UserEvent::QrPairingStatus("success".to_string()));
+                                tokio::time::sleep(Duration::from_millis(1000)).await;
+                                let _ = proxy_task.send_event(UserEvent::Log("[WIFI_MODAL_CLOSE]".into()));
+                                broadcast_devices_and_accounts(
+                                    &adb_task,
+                                    &scrcpy_task,
+                                    &proxy_task,
+                                    &paused_task,
+                                    &connected_ep,
+                                )
+                                .await;
+                            }
+                            Err(e) => {
+                                let _ = proxy_task.send_event(UserEvent::Log(format!(
+                                    "[ERROR] Appairage QR réussi, mais connexion Wi-Fi à {} impossible : {}",
+                                    endpoint, e
+                                )));
+                                let _ = proxy_task.send_event(UserEvent::QrPairingStatus("error".to_string()));
+                            }
                         }
-                        let _ = proxy_task.send_event(UserEvent::QrPairingStatus("success".to_string()));
-                        tokio::time::sleep(Duration::from_millis(1000)).await;
-                        let _ = proxy_task.send_event(UserEvent::Log("[WIFI_MODAL_CLOSE]".into()));
-                        broadcast_devices_and_accounts(
-                            &adb_task,
-                            &scrcpy_task,
-                            &proxy_task,
-                            &paused_task,
-                            &endpoint,
-                        )
-                        .await;
                     } else if run_flag.load(std::sync::atomic::Ordering::Relaxed) {
                         let _ = proxy_task.send_event(UserEvent::QrPairingStatus("error".to_string()));
                     }
@@ -1348,14 +1397,23 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
         "connect_saved_device" => {
             let ip = msg.ip.clone().unwrap_or_default();
             let port = msg.port.unwrap_or(5555);
-            let endpoint = if ip.contains(':') {
-                ip.clone()
-            } else {
-                format!("{}:{}", ip.trim(), port)
-            };
-            if ip.trim().is_empty() {
+            let trimmed = ip.trim();
+            if trimmed.is_empty() {
                 return true;
             }
+            let (raw_host, _) = split_ip_port(trimmed);
+            if !crate::adb::wifi::is_valid_ipv4(&raw_host) {
+                let _ = ctx.proxy.send_event(UserEvent::Log(format!(
+                    "[ERROR] Adresse IP invalide pour reconnexion Wi-Fi : '{}'",
+                    trimmed
+                )));
+                return true;
+            }
+            let endpoint = if trimmed.contains(':') {
+                trimmed.to_string()
+            } else {
+                format!("{}:{}", trimmed, port)
+            };
             let adb_ref = ctx.adb.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_target = ctx.active_serial.clone();
@@ -1414,6 +1472,9 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                         }
                         if let Ok(json) = serde_json::to_string(&items) {
                             let _ = proxy_ref.send_event(UserEvent::MultiDevicesList(json));
+                        }
+                        if let Some(active_item) = items.iter().find(|i| i.serial == wifi_serial).or_else(|| items.first()) {
+                            let _ = proxy_ref.send_event(UserEvent::AccountsDetected(active_item.accounts.clone()));
                         }
                         let saved = crate::adb::wifi::load_saved_devices();
                         if let Ok(json) = serde_json::to_string(&saved) {

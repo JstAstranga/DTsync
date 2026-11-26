@@ -294,11 +294,17 @@ fn test_ui_html_launch_button_classes_and_data_attributes() {
 
 #[test]
 fn test_adb_discover_and_scrcpy_paths() {
-    let adb = dtsync::adb::AdbClient::discover().expect("ADB should discover successfully");
-    assert!(adb.adb_path.exists(), "Discovered ADB path must exist on disk: {:?}", adb.adb_path);
+    let adb = dtsync::adb::AdbClient::discover().expect("ADB discovery must never panic even in clean CI");
+    let local_tools_present = std::path::Path::new("tools/adb.exe").exists()
+        || std::path::Path::new("tools/scrcpy.exe").exists();
+    if local_tools_present {
+        assert!(adb.adb_path.exists(), "Discovered ADB path must exist on disk when tools/ is present: {:?}", adb.adb_path);
+    }
 
     let scrcpy = dtsync::scrcpy::ScrcpyManager::new(adb).expect("ScrcpyManager should initialize");
-    assert!(scrcpy.scrcpy_path.exists(), "Discovered scrcpy path must exist on disk: {:?}", scrcpy.scrcpy_path);
+    if local_tools_present {
+        assert!(scrcpy.scrcpy_path.exists(), "Discovered scrcpy path must exist on disk when tools/ is present: {:?}", scrcpy.scrcpy_path);
+    }
 }
 
 #[test]
@@ -3561,6 +3567,114 @@ fn test_saved_devices_deduplicate_transient_wifi_port_hw_serial() {
 }
 
 #[test]
+fn test_delete_clone_safety_never_wipes_official_user0_app() {
+    use dtsync::adb::packages::should_allow_bare_uninstall_fallback;
+    use dtsync::ipc::accounts::should_uninstall_profile_main_package;
+
+    assert!(!should_allow_bare_uninstall_fallback(0, "com.ankama.dofustouch"));
+    assert!(!should_allow_bare_uninstall_fallback(2, "com.ankama.dofustouch"));
+    assert!(!should_allow_bare_uninstall_fallback(10, "com.ankama.dofustouch"));
+    assert!(should_allow_bare_uninstall_fallback(0, "com.ankama.dofustouc1"));
+
+    assert!(!should_uninstall_profile_main_package(0));
+    assert!(!should_uninstall_profile_main_package(2));
+    assert!(!should_uninstall_profile_main_package(4));
+    assert!(should_uninstall_profile_main_package(10));
+    assert!(should_uninstall_profile_main_package(13));
+}
+
+#[test]
+fn test_almanax_utf8_truncation_entities_and_offline_reconstruction() {
+    use dtsync::almanax::{parse_touch_almanax_html, reconstruct_cached_almanax};
+
+    // Place multibyte UTF-8 characters ('é') around byte 4000 with missing <div class="bot"></div>
+    let padding = "é".repeat(2100);
+    let html = format!(
+        r#"<div id="almanax_boss_desc"><span class="title">Méryde Test</span>L&rsquo;esprit d&#039;&eacute;t&eacute;</div>
+        <h4>Bonus et Quêtes DOFUS Touch</h4>
+        Bonus : R&eacute;colte d&rsquo;or<div class="more">Gains augment&eacute;s de 50&nbsp;% {pad}</div>
+        <img src="http://insecure.example/icon.png"/>"#,
+        pad = padding
+    );
+
+    let day = parse_touch_almanax_html(&html, "2026-11-26", 0)
+        .expect("Must never panic when byte 4000 falls mid UTF-8 codepoint");
+    assert_eq!(day.bonus_title, "Récolte d’or");
+    assert!(day.meryde_desc.contains("L’esprit d'été"));
+    assert_eq!(day.item_icon_url, "", "Non-HTTPS icon URLs must be rejected");
+
+    let day_tomorrow = parse_touch_almanax_html(&html, "2026-11-27", 1).unwrap();
+    let offline = reconstruct_cached_almanax(
+        &[day, day_tomorrow],
+        &["2026-11-27".to_string()],
+    )
+    .expect("Offline cache reconstruction should match tomorrow as today");
+    assert_eq!(offline.len(), 1);
+    assert_eq!(offline[0].day_offset, 0);
+    assert_eq!(offline[0].day_label, "Aujourd'hui");
+}
+
+#[test]
+fn test_samsung_oneui_61_and_legacy_battery_protection_mapping() {
+    use dtsync::adb::vitals::{
+        battery_protection_target_value, is_battery_protection_active, parse_battery_temperature, parse_usb_speed,
+    };
+
+    assert_eq!(battery_protection_target_value(Some(35)), "3");
+    assert_eq!(battery_protection_target_value(Some(33)), "1");
+    assert!(is_battery_protection_active("3", Some(35)));
+    assert!(!is_battery_protection_active("1", Some(35)), "One UI 6.1+ '1' is Basic (95-100%), not 80% Limit");
+    assert!(is_battery_protection_active("1", Some(33)));
+    assert_eq!(parse_battery_temperature("temperature: 750"), Some(75.0));
+    assert_eq!(parse_usb_speed("high-speed\n"), Some("USB 2.0".to_string()));
+}
+
+#[test]
+fn test_patch_axml_rejects_corrupted_string_pool_bounds() {
+    use dtsync::cloner::patch_axml;
+
+    let mut bad = vec![0u8; 40];
+    bad[0..2].copy_from_slice(&0x0003u16.to_le_bytes()); // root_type
+    bad[8..10].copy_from_slice(&0x0001u16.to_le_bytes()); // sp_type
+    bad[12..16].copy_from_slice(&32u32.to_le_bytes()); // sp_chunk_size
+    bad[28..32].copy_from_slice(&999u32.to_le_bytes()); // invalid strings_start > sp_chunk_size
+
+    let res = patch_axml(&bad, "com.ankama.dofustouch", "com.ankama.dofustouc1", Some("DOFUS Touch #1"));
+    assert!(res.is_err(), "Malformed AXML bounds must return Err rather than panicking");
+}
+
+#[test]
+fn test_window_sort_key_multi_digit_f_slots_and_disjoint_ports() {
+    use dtsync::adb::AdbClient;
+    use dtsync::scrcpy::ScrcpyManager;
+    use dtsync::window::focus::get_window_sort_key;
+
+    assert_eq!(get_window_sort_key("DTSync - Compte 1 (F1)").0, 1);
+    assert_eq!(get_window_sort_key("DTSync - Compte 10 (F10)").0, 10);
+    assert!(
+        get_window_sort_key("DTSync - Compte 10 (F10)") > get_window_sort_key("DTSync - Compte 2 (F2)"),
+        "F10 must sort after F2 rather than colliding with F1"
+    );
+
+    let adb = AdbClient { adb_path: std::path::PathBuf::from("adb.exe") };
+    let scrcpy = ScrcpyManager::new(adb).unwrap();
+    scrcpy.active_device_processes.lock().unwrap().insert(("dev1".to_string(), 0), 99991);
+    let p1 = scrcpy.allocate_port_for_device("dev1", 0);
+    let p2 = scrcpy.allocate_port_for_device("dev2", 0);
+    scrcpy.active_device_processes.lock().unwrap().insert(("dev2".to_string(), 0), 99992);
+    let p3 = scrcpy.allocate_port_for_device("dev3", 0);
+    scrcpy.active_device_processes.lock().unwrap().insert(("dev3".to_string(), 0), 99993);
+    let p4 = scrcpy.allocate_port_for_device("dev4", 0);
+    scrcpy.active_device_processes.lock().unwrap().insert(("dev4".to_string(), 0), 99994);
+    let p5 = scrcpy.allocate_port_for_device("dev5", 0);
+    assert_eq!(p1, 27183);
+    assert_eq!(p2, 27193);
+    assert_eq!(p3, 27194);
+    assert_eq!(p4, 27195);
+    assert!(p5 >= 27251, "5th device port ({}) must jump cleanly past mirror/screen_off reserved band 27196..27250", p5);
+}
+
+#[test]
 fn test_ui_multi_device_scroll_and_delete_device_controls() {
     let html = include_str!("../src/ui/index.html");
     let sidebar_tsx = include_str!("../frontend/src/components/DevicesSidebar.tsx");
@@ -3580,6 +3694,61 @@ fn test_ui_multi_device_scroll_and_delete_device_controls() {
         html.contains("Lancer tous"),
         "Built UI must label the per-device launch button 'Lancer tous'"
     );
+}
+
+#[test]
+fn test_parse_devices_list_retains_secondary_tls_mdns_and_dedups_matching_tcp() {
+    use dtsync::adb::AdbClient;
+
+    // 1. Device 1 via USB (SM_X920) + Device 2 via TLS mDNS (SM_T220) -> MUST keep both
+    let mixed = "List of devices attached\n\
+        R52T123456\tdevice product:gts10u model:SM_X920 transport_id:1\n\
+        adb-R52T999-xyz._adb-tls-connect._tcp\tdevice product:gta7lite model:SM_T220 transport_id:2\n";
+    let parsed_mixed = AdbClient::parse_devices_list_text(mixed);
+    assert_eq!(parsed_mixed.len(), 2, "Secondary TLS mDNS tablet must not be dropped when another tablet is USB-connected");
+
+    // 2. Single tablet appearing both via TCP IP:port and TLS mDNS -> deduplicate cleanly
+    let dup = "List of devices attached\n\
+        192.168.1.44:37891\tdevice product:gta7lite model:SM_T220 transport_id:3\n\
+        adb-R52T999-xyz._adb-tls-connect._tcp\tdevice product:gta7lite model:SM_T220 transport_id:4\n";
+    let parsed_dup = AdbClient::parse_devices_list_text(dup);
+    assert_eq!(parsed_dup.len(), 1);
+    assert_eq!(parsed_dup[0].serial, "192.168.1.44:37891");
+}
+
+#[test]
+fn test_github_release_update_parser_and_allowlist() {
+    use dtsync::ipc::workspace::{parse_newer_github_release, resolve_external_url};
+
+    assert_eq!(
+        resolve_external_url("github_releases"),
+        Some("https://github.com/JstAstranga/DTsync/releases/latest")
+    );
+
+    let newer_json = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/JstAstranga/DTsync/releases/tag/v0.2.0"}"#;
+    let parsed = parse_newer_github_release(newer_json, "0.1.0");
+    assert!(parsed.is_some());
+    let body = parsed.unwrap();
+    assert!(body.contains("\"version\":\"0.2.0\""));
+
+    let same_json = r#"{"tag_name":"v0.1.0","draft":false,"prerelease":false}"#;
+    assert!(parse_newer_github_release(same_json, "0.1.0").is_none());
+
+    let prerelease_json = r#"{"tag_name":"v0.9.0-beta.1","draft":false,"prerelease":true}"#;
+    assert!(parse_newer_github_release(prerelease_json, "0.1.0").is_none());
+    assert!(parse_newer_github_release("not-json", "0.1.0").is_none());
+}
+
+#[test]
+fn test_capture_manager_defaults_and_safe_open_nonexistent() {
+    use dtsync::capture::{open_file_in_viewer, CaptureManager};
+
+    let mgr = CaptureManager::default();
+    assert!(!mgr.is_recording());
+    let status = mgr.status_payload();
+    assert!(!status.is_recording);
+    assert!(status.last_screenshot_file.is_none());
+    open_file_in_viewer(std::path::Path::new("Z:\\__dtsync_nonexistent_test_file__.png"));
 }
 
 

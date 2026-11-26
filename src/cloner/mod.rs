@@ -168,10 +168,15 @@ pub fn patch_axml(
 
     let pool_raw_start = 8 + strings_start;
     let pool_raw_end = 8 + sp_chunk_size;
-    if pool_raw_end > data.len() {
-        anyhow::bail!("StringPool chunk extends past end of data");
+    if strings_start < 28 || pool_raw_start > pool_raw_end || pool_raw_end > data.len() {
+        anyhow::bail!("Invalid AXML StringPool bounds (strings_start={}, chunk_size={}, len={})", strings_start, sp_chunk_size, data.len());
     }
-    let pool_raw = &data[pool_raw_start..pool_raw_end];
+    let style_payload_end = if style_count > 0 && styles_start > strings_start && styles_start <= sp_chunk_size {
+        8 + styles_start
+    } else {
+        pool_raw_end
+    };
+    let pool_raw = &data[pool_raw_start..style_payload_end];
 
     let mut strings = Vec::with_capacity(string_count);
     for &off in &offsets {
@@ -240,9 +245,9 @@ pub fn patch_axml(
     for s in &strings {
         new_offsets.push(new_pool_data.len() as u32);
         if is_utf8 {
-            let char_count = s.chars().count();
+            let u16_char_count = s.encode_utf16().count();
             let bytes = s.as_bytes();
-            encode_axml_utf8_len(&mut new_pool_data, char_count);
+            encode_axml_utf8_len(&mut new_pool_data, u16_char_count);
             encode_axml_utf8_len(&mut new_pool_data, bytes.len());
             new_pool_data.extend_from_slice(bytes);
             new_pool_data.push(0);
@@ -268,23 +273,48 @@ pub fn patch_axml(
         new_pool_data.push(0);
     }
 
-    let new_strings_start = 28 + (new_offsets.len() * 4) + (style_count * 4);
-    let new_sp_chunk_size = new_strings_start + new_pool_data.len();
+    let style_offsets_start = 36 + string_count * 4;
+    let style_offsets_len = style_count * 4;
+    let has_styles = style_count > 0
+        && styles_start > strings_start
+        && styles_start <= sp_chunk_size
+        && style_offsets_start + style_offsets_len <= data.len();
+
+    let style_offsets_bytes: &[u8] = if has_styles {
+        &data[style_offsets_start..style_offsets_start + style_offsets_len]
+    } else {
+        &[]
+    };
+    let style_payload_bytes: &[u8] = if has_styles {
+        &data[8 + styles_start..pool_raw_end]
+    } else {
+        &[]
+    };
+    let effective_style_count = if has_styles { style_count } else { 0 };
+    let new_strings_start = 28 + (new_offsets.len() * 4) + style_offsets_bytes.len();
+    let new_styles_start = if has_styles {
+        new_strings_start + new_pool_data.len()
+    } else {
+        0
+    };
+    let new_sp_chunk_size = new_strings_start + new_pool_data.len() + style_payload_bytes.len();
 
     let mut new_sp = Vec::with_capacity(new_sp_chunk_size);
     new_sp.extend_from_slice(&sp_type.to_le_bytes());
     new_sp.extend_from_slice(&sp_header_size.to_le_bytes());
     new_sp.extend_from_slice(&(new_sp_chunk_size as u32).to_le_bytes());
     new_sp.extend_from_slice(&(string_count as u32).to_le_bytes());
-    new_sp.extend_from_slice(&(style_count as u32).to_le_bytes());
+    new_sp.extend_from_slice(&(effective_style_count as u32).to_le_bytes());
     new_sp.extend_from_slice(&flags.to_le_bytes());
     new_sp.extend_from_slice(&(new_strings_start as u32).to_le_bytes());
-    new_sp.extend_from_slice(&(styles_start as u32).to_le_bytes());
+    new_sp.extend_from_slice(&(new_styles_start as u32).to_le_bytes());
 
     for off in new_offsets {
         new_sp.extend_from_slice(&off.to_le_bytes());
     }
+    new_sp.extend_from_slice(style_offsets_bytes);
     new_sp.extend_from_slice(&new_pool_data);
+    new_sp.extend_from_slice(style_payload_bytes);
 
     let remainder = &data[8 + sp_chunk_size..];
     let new_file_size = 8 + new_sp.len() + remainder.len();
@@ -665,7 +695,10 @@ pub fn clone_apk(
         let mut buf = Vec::with_capacity(entry.size() as usize);
         entry.read_to_end(&mut buf)?;
 
-        if name == "AndroidManifest.xml" || name == "res/xml/config.xml" {
+        if name == "AndroidManifest.xml" {
+            buf = patch_axml(&buf, "com.ankama.dofustouch", target_pkg, Some(new_label))
+                .context("Échec du patch AndroidManifest.xml lors du clonage")?;
+        } else if name == "res/xml/config.xml" && buf.len() >= 2 && u16::from_le_bytes([buf[0], buf[1]]) == 0x0003 {
             if let Ok(patched) = patch_axml(&buf, "com.ankama.dofustouch", target_pkg, Some(new_label)) {
                 buf = patched;
             }
@@ -771,15 +804,21 @@ pub fn find_uber_apk_signer(tools_dir: &Path) -> Result<PathBuf> {
     }
 }
 
+static CLONE_PREP_LOCK: tokio::sync::OnceCell<tokio::sync::Mutex<()>> =
+    tokio::sync::OnceCell::const_new();
+
 /// Verifies that Java 17+ is installed and callable before extracting/patching an APK.
 pub async fn check_java_runtime() -> Result<()> {
     let mut cmd = tokio::process::Command::new("java");
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
-    cmd.arg("-version");
-    let out = cmd.output().await.map_err(|_| {
-        anyhow::anyhow!("Java 17+ est requis sur ce PC pour créer un compte additionnel. Installez Eclipse Temurin (Adoptium Java 17+) puis réessayez.")
-    })?;
+    cmd.kill_on_drop(true).arg("-version");
+    let out = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("Délai dépassé lors de la vérification de Java 17+."))?
+        .map_err(|_| {
+            anyhow::anyhow!("Java 17+ est requis sur ce PC pour créer un compte additionnel. Installez Eclipse Temurin (Adoptium Java 17+) puis réessayez.")
+        })?;
     if !out.status.success() {
         anyhow::bail!("Java semble mal configuré (code {:?}). Vérifiez votre installation Java 17+.", out.status.code());
     }
@@ -792,6 +831,9 @@ pub async fn sign_apk(
     output_dir: &Path,
     tools_dir: &Path,
 ) -> Result<PathBuf> {
+    if output_dir.exists() {
+        let _ = tokio::fs::remove_dir_all(output_dir).await;
+    }
     tokio::fs::create_dir_all(output_dir).await?;
 
     let signer_jar = find_uber_apk_signer(tools_dir)?;
@@ -799,7 +841,8 @@ pub async fn sign_apk(
     let mut cmd = tokio::process::Command::new("java");
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    cmd.arg("-jar")
+    cmd.kill_on_drop(true)
+        .arg("-jar")
         .arg(&signer_jar)
         .arg("-a")
         .arg(unsigned_apk)
@@ -807,7 +850,10 @@ pub async fn sign_apk(
         .arg(output_dir)
         .arg("--allowResign");
 
-    let output = cmd.output().await.context("Échec d'exécution de java -jar uber-apk-signer.jar")?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("Délai dépassé (120s) lors de la signature APK avec uber-apk-signer.jar"))?
+        .context("Échec d'exécution de java -jar uber-apk-signer.jar")?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         let out = String::from_utf8_lossy(&output.stdout);
@@ -846,6 +892,11 @@ pub async fn create_and_install_cloned_account(
     tools_dir: &Path,
     log_tx: Option<mpsc::Sender<String>>,
 ) -> Result<String> {
+    let prep_mutex = CLONE_PREP_LOCK
+        .get_or_init(|| async { tokio::sync::Mutex::new(()) })
+        .await;
+    let _prep_guard = prep_mutex.lock().await;
+
     let send_log = |msg: String| {
         let tx = log_tx.clone();
         async move {
@@ -867,13 +918,25 @@ pub async fn create_and_install_cloned_account(
     let _ = find_uber_apk_signer(tools_dir)?;
 
     tokio::fs::create_dir_all(cache_dir).await?;
-    let mut standalone_apk_path = cache_dir.join("dofus_standalone_merged.apk");
-    if !standalone_apk_path.exists() && cache_dir.join("dofus_merged_standalone.apk").exists() {
-        standalone_apk_path = cache_dir.join("dofus_merged_standalone.apk");
-    }
+    let raw_abi = adb
+        .shell_async(serial, &["getprop", "ro.product.cpu.abi"])
+        .await
+        .unwrap_or_default();
+    let abi_tag: String = raw_abi
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let abi_suffix = if abi_tag.is_empty() {
+        "default".to_string()
+    } else {
+        abi_tag
+    };
+
+    let standalone_apk_path = cache_dir.join(format!("dofus_standalone_{}.apk", abi_suffix));
 
     // Détection de la version installée sur l'appareil pour invalider le cache lors d'une mise à jour Play Store
-    let version_cache_file = cache_dir.join("dofus_cached_version.txt");
+    let version_cache_file = cache_dir.join(format!("dofus_cached_version_{}.txt", abi_suffix));
     let current_device_version = adb.shell_async(serial, &["dumpsys", "package", "com.ankama.dofustouch"])
         .await
         .ok()
@@ -932,7 +995,10 @@ pub async fn create_and_install_cloned_account(
                 std::time::Duration::from_secs(120),
             ).await?;
         } else {
-            let splits_dir = cache_dir.join("dofus_splits");
+            let splits_dir = cache_dir.join(format!("dofus_splits_{}", abi_suffix));
+            if splits_dir.exists() {
+                let _ = tokio::fs::remove_dir_all(&splits_dir).await;
+            }
             tokio::fs::create_dir_all(&splits_dir).await?;
             send_log(format!("[CLONAGE] 📦 Étape 1/4 : Extraction de {} composants split DOFUS Touch...", split_paths.len())).await;
             for (idx, sp) in split_paths.iter().enumerate() {
@@ -950,7 +1016,8 @@ pub async fn create_and_install_cloned_account(
             let mut cmd = tokio::process::Command::new("java");
             #[cfg(windows)]
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-            cmd.arg("-jar")
+            cmd.kill_on_drop(true)
+                .arg("-jar")
                 .arg(&apk_editor_jar)
                 .arg("m")
                 .arg("-i")
@@ -962,7 +1029,10 @@ pub async fn create_and_install_cloned_account(
                 .arg("false")
                 .arg("-f");
 
-            let output = cmd.output().await.context("Échec d'exécution de APKEditor.jar pour la fusion des splits")?;
+            let output = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
+                .await
+                .map_err(|_| anyhow::anyhow!("Délai dépassé (120s) lors de la fusion APK avec APKEditor.jar"))?
+                .context("Échec d'exécution de APKEditor.jar pour la fusion des splits")?;
             if !output.status.success() {
                 let err = String::from_utf8_lossy(&output.stderr);
                 let out = String::from_utf8_lossy(&output.stdout);

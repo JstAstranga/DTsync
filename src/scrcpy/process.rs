@@ -188,6 +188,36 @@ impl ScrcpyManager {
             return Ok(());
         }
 
+        struct InFlightLaunchGuard {
+            set: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, u32)>>>,
+            key: (String, u32),
+        }
+        impl Drop for InFlightLaunchGuard {
+            fn drop(&mut self) {
+                if let Ok(mut guard) = self.set.lock() {
+                    guard.remove(&self.key);
+                }
+            }
+        }
+
+        let _launch_guard = {
+            let inserted = self
+                .in_flight_launches
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(instance_key.clone());
+            if !inserted {
+                if let Some(ref tx) = log_tx {
+                    let _ = tx.send(format!("[INFO] Lancement déjà en cours pour Compte {} ({})...", slot, account_name)).await;
+                }
+                return Ok(());
+            }
+            InFlightLaunchGuard {
+                set: self.in_flight_launches.clone(),
+                key: instance_key.clone(),
+            }
+        };
+
         *self.default_serial.lock().unwrap_or_else(|p| p.into_inner()) = Some(serial.to_string());
 
         let preset = *self.preset.lock().unwrap_or_else(|p| p.into_inner());
@@ -197,8 +227,10 @@ impl ScrcpyManager {
         let camera_zoom = *self.camera_zoom.lock().unwrap_or_else(|p| p.into_inner());
         let physical_keyboard = self.is_physical_keyboard_enabled();
 
-        // Terminate any background screen-off keeper process to prevent resource contention
-        if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        // Terminate only this device's background screen-off keeper process to prevent resource contention
+        if let Some(pid) = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(serial) {
+            kill_process_by_pid(pid);
+        } else if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
             kill_process_by_pid(pid);
         }
 

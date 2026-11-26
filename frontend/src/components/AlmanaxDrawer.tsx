@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 
@@ -12,7 +12,67 @@ export const AlmanaxDrawer: React.FC = () => {
     almanaxDays,
     loadAlmanaxData,
     openAlmanaxDetailModal,
+    multiDevices,
+    accountsDetected,
+    dailyPlanner,
+    toggleDailyTaskCheck,
+    showToast,
   } = useDtsync();
+
+  const [almanaxTimedOut, setAlmanaxTimedOut] = useState(false);
+
+  const todayChecked = Boolean(dailyPlanner.checks['almanax_1']);
+
+  const handleCopyShoppingList = async () => {
+    if (almanaxDays.length === 0) return;
+    const header =
+      lang === 'en'
+        ? `Almanax Shopping List (x${almanaxMultiplier}):`
+        : lang === 'es'
+          ? `Lista de compras Almanax (x${almanaxMultiplier}):`
+          : `Liste de courses Almanax (x${almanaxMultiplier}) :`;
+    const lines = almanaxDays.slice(0, 7).map((d) => {
+      const total = d.item_quantity * almanaxMultiplier;
+      return `- ${d.day_label || d.date} : ${total}x ${d.item_name}`;
+    });
+    const text = [header, ...lines].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showToast(
+      lang === 'en'
+        ? '7-day shopping list copied!'
+        : lang === 'es'
+          ? '¡Lista de 7 días copiada!'
+          : 'Liste de courses 7 jours copiée !',
+      'success',
+    );
+  };
+
+  useEffect(() => {
+    if (!isAlmanaxDrawerOpen || almanaxDays.length > 0) {
+      setAlmanaxTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setAlmanaxTimedOut(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [isAlmanaxDrawerOpen, almanaxDays.length]);
+
+  const teamScale = Math.max(
+    1,
+    (multiDevices.length > 0
+      ? multiDevices.flatMap((d) => d.accounts || []).filter((a) => a.state === 'Ready').length
+      : accountsDetected.filter((a) => a.state === 'Ready').length) || 4,
+  );
 
   return (
     <>
@@ -23,6 +83,8 @@ export const AlmanaxDrawer: React.FC = () => {
 
       <aside
         id="almanax-slide-drawer"
+        role="dialog"
+        aria-modal="true"
         className={`almanax-slide-drawer ${isAlmanaxDrawerOpen ? 'open' : ''}`}
         aria-label={t('tab_almanax', '📜 Almanax')}
         aria-hidden={!isAlmanaxDrawerOpen}
@@ -70,35 +132,81 @@ export const AlmanaxDrawer: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setAlmanaxMultiplier(4)}
+              onClick={() => setAlmanaxMultiplier(teamScale === 1 ? 4 : (teamScale as 1 | 4))}
               className={`px-3 py-1 rounded text-[12px] font-semibold cursor-pointer transition-colors ${
-                almanaxMultiplier === 4
+                almanaxMultiplier > 1
                   ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Team x4
+              Team x{teamScale === 1 ? 4 : teamScale}
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => loadAlmanaxData(true)}
-            className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            Actualiser
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleDailyTaskCheck('almanax', 1)}
+              className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
+                todayChecked
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+              }`}
+              title="Synchronisé avec votre checklist Tâches du jour"
+            >
+              {todayChecked ? '✓ Fait' : 'Fait ?'}
+            </button>
+
+            <button
+              id="btn-copy-almanax-list"
+              type="button"
+              onClick={handleCopyShoppingList}
+              disabled={almanaxDays.length === 0}
+              className="px-2 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer disabled:opacity-45"
+              title="Copier la liste des offrandes sur 7 jours"
+            >
+              {lang === 'en' ? 'Copy 7d' : lang === 'es' ? 'Copiar 7d' : 'Copier 7j'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => loadAlmanaxData(true)}
+              className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Actualiser
+            </button>
+          </div>
         </div>
 
         {/* 8-Day Cards List */}
         <div className="flex-1 overflow-y-auto p-3.5 flex flex-col gap-2">
           {almanaxDays.length === 0 ? (
-            <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center text-[13px] text-[var(--text-secondary)]">
-              {lang === 'en'
-                ? 'Loading weekly offerings...'
-                : lang === 'es'
-                  ? 'Cargando ofrendas semanales...'
-                  : 'Chargement des offrandes de la semaine...'}
+            <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center flex flex-col items-center gap-3 text-[13px] text-[var(--text-secondary)]">
+              <span>
+                {almanaxTimedOut
+                  ? lang === 'en'
+                    ? 'Unable to load Almanax offerings right now (offline or site unreachable).'
+                    : lang === 'es'
+                      ? 'No se pudieron cargar las ofrendas (sin conexión o sitio inaccesible).'
+                      : 'Impossible de charger les offrandes Almanax (hors ligne ou site indisponible).'
+                  : lang === 'en'
+                    ? 'Loading weekly offerings...'
+                    : lang === 'es'
+                      ? 'Cargando ofrendas semanales...'
+                      : 'Chargement des offrandes de la semaine...'}
+              </span>
+              {almanaxTimedOut && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAlmanaxTimedOut(false);
+                    loadAlmanaxData(true);
+                  }}
+                  className="px-3 py-1.5 rounded-md text-[12px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
+                >
+                  {lang === 'en' ? 'Retry' : lang === 'es' ? 'Reintentar' : 'Réessayer'}
+                </button>
+              )}
             </div>
           ) : (
             almanaxDays.map((day, idx) => {

@@ -129,7 +129,7 @@ export const DailyTasksTab: React.FC = () => {
           value={newTaskTitle}
           onChange={(e) => setNewTaskTitle(e.target.value)}
           placeholder={t('daily_add_placeholder', 'Nouvelle tâche personnalisée...')}
-          className="flex-1 h-8 px-2.5 rounded-md text-[11.5px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-border)]"
+          className="flex-1 h-8 px-2.5 rounded-md text-[11.5px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-border)]"
         />
         <button
           type="submit"

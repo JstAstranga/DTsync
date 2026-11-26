@@ -35,6 +35,7 @@ export const HeaderTelemetry: React.FC = () => {
     runHardwareDiagnostic,
     toggleRecording,
     showToast,
+    updateAvailable,
   } = useDtsync();
 
   const handleOpenDonate = () => {
@@ -112,10 +113,10 @@ export const HeaderTelemetry: React.FC = () => {
   const usbUnauthHeader = usbDebugStatus?.state === 'unauthorized';
 
   return (
-    <header className="shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] px-4 py-2 flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center gap-2 shrink-0 pr-1">
+    <header className="shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] px-3 xl:px-4 py-2 flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 xl:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 xl:gap-2 min-w-0">
+          <div className="flex items-center gap-2 shrink-0 pr-0.5 xl:pr-1">
             <img
               src={brandIconUrl}
               alt="DTSync"
@@ -125,7 +126,9 @@ export const HeaderTelemetry: React.FC = () => {
               <div className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">
                 DTSync
               </div>
-              <div className="text-[11px] text-[var(--text-muted)]">Multi-Comptes</div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {t('subtitle_multi', 'Multi-Comptes')}
+              </div>
             </div>
           </div>
 
@@ -133,7 +136,7 @@ export const HeaderTelemetry: React.FC = () => {
             id="btn-open-fairplay"
             type="button"
             onClick={() => openModal('fairplay')}
-            className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="h-8 px-2 xl:px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             title={t('fairplay_badge', '100% Conforme CGU Ankama')}
           >
             <IconShieldCheck size={13} className="text-[var(--status-ok)]" />
@@ -144,7 +147,7 @@ export const HeaderTelemetry: React.FC = () => {
             id="btn-open-usb-guide"
             type="button"
             onClick={() => openModal('usb-guide')}
-            className="h-8 px-3 rounded-md text-[12.5px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="h-8 px-2 xl:px-3 rounded-md text-[12px] xl:text-[12.5px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             title={
               usbDebugStatus?.detail ||
               t('usb_guide', 'Tester le Débogage USB ou ouvrir le tutoriel')
@@ -159,7 +162,7 @@ export const HeaderTelemetry: React.FC = () => {
             )}
             {usbUnauthHeader && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10.5px] font-semibold">
-                Autoriser
+                {t('usb_auth_btn', 'Autoriser')}
               </span>
             )}
           </button>
@@ -168,7 +171,7 @@ export const HeaderTelemetry: React.FC = () => {
             id="btn-header-wifi"
             type="button"
             onClick={openWifiConnectModal}
-            className={`h-8 px-3 rounded-md text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors border ${
+            className={`h-8 px-2 xl:px-3 rounded-md text-[12px] xl:text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors border ${
               hasWifiConnected
                 ? 'bg-emerald-500/12 hover:bg-emerald-500/18 border-emerald-500/45 text-emerald-300'
                 : 'bg-[var(--accent-muted)]/70 hover:bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--text-primary)]'
@@ -180,7 +183,11 @@ export const HeaderTelemetry: React.FC = () => {
               size={14}
               className={hasWifiConnected ? 'text-emerald-300' : 'text-[var(--accent)]'}
             />
-            <span>{hasWifiConnected ? 'Wi-Fi connecté' : 'Connecter via Wi-Fi'}</span>
+            <span>
+              {hasWifiConnected
+                ? t('wifi_connected_btn', 'Wi-Fi connecté')
+                : t('wifi_connect_btn', 'Connecter via Wi-Fi')}
+            </span>
           </button>
         </div>
 
@@ -198,12 +205,12 @@ export const HeaderTelemetry: React.FC = () => {
             </button>
           )}
 
-          <div className="flex items-center gap-1.5 mr-4">
+          <div className="flex items-center gap-1 xl:gap-1.5 mr-1 xl:mr-3">
             <button
               id="btn-header-discord"
               type="button"
               onClick={handleCopyDiscord}
-              className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[#7984F5]/45 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="h-8 px-2 xl:px-2.5 rounded-md text-[11.5px] xl:text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[#7984F5]/45 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               title={t('discord_badge_title', 'Discord : jstastranger (cliquer pour copier)')}
             >
               <IconDiscord size={13} className="text-[#7984F5]" />
@@ -214,7 +221,7 @@ export const HeaderTelemetry: React.FC = () => {
               id="btn-header-donate"
               type="button"
               onClick={handleOpenDonate}
-              className="h-8 px-2.5 rounded-md text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-rose-400/45 text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="h-8 px-2 xl:px-2.5 rounded-md text-[11.5px] xl:text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-rose-400/45 text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               title={t('btn_donate_title', 'Soutenir via PayPal (seinsi@live.fr)')}
             >
               <IconHeart size={13} className="text-rose-400" />
@@ -226,19 +233,42 @@ export const HeaderTelemetry: React.FC = () => {
             id="btn-health-diagnostic"
             type="button"
             onClick={runHardwareDiagnostic}
-            className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            className="h-8 px-2 xl:px-2.5 rounded-md text-[11.5px] xl:text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
             title="Vérifier câble USB, température et état du matériel"
           >
             <IconActivity size={13} className="text-[var(--accent)]" />
             <span>{t('btn_diag_health', 'Santé')}</span>
           </button>
 
+          <button
+            id="btn-header-shortcuts"
+            type="button"
+            onClick={() => openModal('shortcuts')}
+            className="h-8 w-8 rounded-md text-[12.5px] font-bold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            title="Raccourcis clavier & souris (?)"
+            aria-label="Raccourcis clavier"
+          >
+            ?
+          </button>
+
+          {updateAvailable && (
+            <button
+              id="btn-header-update"
+              type="button"
+              onClick={() => postIpcAction('open_external_url', { id: 'github_releases' })}
+              className="h-8 px-2 rounded-md text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/22 border border-emerald-500/45 text-emerald-300 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              title={`Nouvelle version v${updateAvailable.version} disponible sur GitHub`}
+            >
+              <span>↑ v{updateAvailable.version}</span>
+            </button>
+          )}
+
           <select
             id="header-theme-select"
             value={theme}
             onChange={(e) => setTheme(e.target.value as ThemeId)}
             aria-label="Thème de l'interface"
-            className="h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] focus:outline-none cursor-pointer"
+            className="h-8 px-2 rounded-md text-[11.5px] xl:text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {LEGACY_THEME_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -283,7 +313,7 @@ export const HeaderTelemetry: React.FC = () => {
       </div>
 
       {/* Live Hardware Telemetry Strip */}
-      <div className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)]">
+      <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 px-2.5 xl:px-3 py-1.5 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${

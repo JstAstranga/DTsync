@@ -26,6 +26,10 @@ pub struct ScrcpyManager {
     pub adb_screen_is_off: Arc<Mutex<bool>>,             // Screen off observed via ADB power state (without keeper PID)
     pub mirror_processes: Arc<Mutex<HashMap<String, u32>>>, // Serial -> PID of device mirror process
     pub mirror_screen_off: Arc<Mutex<bool>>,             // Track if physical screen was turned off while mirror is active
+    pub screen_off_serials: Arc<Mutex<HashMap<String, u32>>>, // Serial -> keeper PID
+    pub adb_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial ADB screen off state
+    pub mirror_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial mirror screen off state
+    pub in_flight_launches: Arc<Mutex<std::collections::HashSet<(String, u32)>>>, // Guard against double-click concurrent launches
     pub user_stopped_mirrors: Arc<Mutex<std::collections::HashSet<String>>>, // Serials intentionally stopped by user
     pub hidden_devices: Arc<Mutex<std::collections::HashSet<String>>>, // Serials removed/hidden by user while USB remains plugged
     pub preset: Arc<Mutex<QualityPreset>>,
@@ -129,6 +133,10 @@ impl ScrcpyManager {
             adb_screen_is_off: Arc::new(Mutex::new(false)),
             mirror_processes: Arc::new(Mutex::new(HashMap::new())),
             mirror_screen_off: Arc::new(Mutex::new(false)),
+            screen_off_serials: Arc::new(Mutex::new(HashMap::new())),
+            adb_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            mirror_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            in_flight_launches: Arc::new(Mutex::new(std::collections::HashSet::new())),
             user_stopped_mirrors: Arc::new(Mutex::new(std::collections::HashSet::new())),
             hidden_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
             preset: Arc::new(Mutex::new(QualityPreset::Performance)),
@@ -374,14 +382,22 @@ impl ScrcpyManager {
 
         let mut candidate = base_port;
         let mut step = 0u16;
+        let is_reserved_band = |p: u16| (27196..=27250).contains(&p);
         while used_ports.contains(&candidate)
+            || is_reserved_band(candidate)
             || procs
                 .iter()
                 .any(|((s, u), &pid)| s != serial && *u == user_id && pid != 0 && step == 0)
         {
             step += 1;
-            candidate = base_port.saturating_add(step * 10);
-            if step > 20 {
+            // First try free secondary ports 27193..=27195 (outside mirror 27196..27250), then jump above 27250
+            candidate = match step {
+                1 => 27193,
+                2 => 27194,
+                3 => 27195,
+                n => 27250 + (n - 3),
+            };
+            if step > 100 {
                 break;
             }
         }
@@ -503,24 +519,26 @@ impl ScrcpyManager {
         for ((ser, uid), pid) in dev_procs {
             process::kill_process_by_pid(pid);
             if !ser.is_empty() {
+                let (target_uid, pkg) = self.resolve_account_target(&ser, uid);
                 let adb = self.adb.clone();
                 let ser_clone = ser.clone();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move { let _ = adb.stop_dofus(&ser_clone, uid).await; });
+                    handle.spawn(async move { let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await; });
                 } else {
-                    let _ = self.adb.stop_dofus_sync(&ser, uid);
+                    let _ = self.adb.stop_package_sync(&ser, target_uid, &pkg);
                 }
             }
         }
 
         if !serial.is_empty() {
-            for uid in [0u32, 10, 13] {
+            for uid in [0u32, 2, 3, 4, 10, 13] {
+                let (target_uid, pkg) = self.resolve_account_target(&serial, uid);
                 let adb = self.adb.clone();
                 let ser_clone = serial.clone();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move { let _ = adb.stop_dofus(&ser_clone, uid).await; });
+                    handle.spawn(async move { let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await; });
                 } else {
-                    let _ = self.adb.stop_dofus_sync(&serial, uid);
+                    let _ = self.adb.stop_package_sync(&serial, target_uid, &pkg);
                 }
             }
         }

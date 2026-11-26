@@ -614,71 +614,72 @@ fn main() -> anyhow::Result<()> {
                     *poll_scrcpy.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = is_screen_off;
                 }
 
-                // OAuthRouterState supervision (isolates clone only during browser OAuth when enabled and Main is not open)
+                // OAuthRouterState supervision across all active non-paused devices
+                // Always enter when `has_isolated_session` is true so toggling auto_oauth off mid-login still restores packages.
                 let auto_oauth = *poll_scrcpy.auto_oauth_routing.lock().unwrap_or_else(|p| p.into_inner());
-                let active_clone_pkgs_for_dev: Vec<String> = {
-                    let displays = poll_scrcpy.active_device_displays.lock().unwrap_or_else(|p| p.into_inner());
-                    let pkgs_map = poll_scrcpy.account_packages.lock().unwrap_or_else(|p| p.into_inner());
-                    displays
-                        .keys()
-                        .filter(|(s, _)| s == &first.serial)
-                        .filter_map(|k| pkgs_map.get(k).cloned())
-                        .collect()
-                };
-                let has_active_clone = active_clone_pkgs_for_dev
-                    .iter()
-                    .any(|p| dtsync::adb::oauth::is_dofus_clone_package(p));
-                let has_isolated_session = poll_scrcpy
-                    .oauth_registry
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .get(&first.serial)
-                    .is_some_and(|st| st.isolated.is_some());
-
-                if auto_oauth && (has_active_clone || has_isolated_session) {
-                    let resumed = poll_adb.get_resumed_entries(&first.serial).await;
-                    let mut installed_u0 = poll_adb.get_installed_dtsync_packages(&first.serial).await;
-                    if !installed_u0.iter().any(|p| p == "com.ankama.dofustouch") {
-                        installed_u0.push("com.ankama.dofustouch".to_string());
+                for dev_item in &multi_device_items {
+                    if dev_item.is_paused {
+                        continue;
                     }
-                    let action = {
-                        let mut reg = poll_scrcpy.oauth_registry.lock().unwrap_or_else(|p| p.into_inner());
-                        let state = reg.entry(first.serial.clone()).or_default();
-                        state.step(
-                            &resumed,
-                            &installed_u0,
-                            &active_clone_pkgs_for_dev,
-                            true,
-                            std::time::Instant::now(),
-                        )
-                    };
-                    match action {
-                        dtsync::adb::oauth::OAuthAction::IsolateClone { clone_pkg, pause_packages } => {
-                            for p in &pause_packages {
-                                let _ = poll_adb.set_package_enabled_user0(&first.serial, p, false).await;
+                    let ser = &dev_item.serial;
+                    let active_pkgs_for_dev = poll_scrcpy.get_active_packages_for_device(ser);
+                    let has_active_clone = active_pkgs_for_dev
+                        .iter()
+                        .any(|p| dtsync::adb::oauth::is_dofus_clone_package(p));
+                    let has_isolated_session = poll_scrcpy
+                        .oauth_registry
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .get(ser)
+                        .is_some_and(|st| st.isolated.is_some());
+
+                    if (auto_oauth && has_active_clone) || has_isolated_session {
+                        let resumed = poll_adb.get_resumed_entries(ser).await;
+                        let mut installed_u0 = poll_adb.get_installed_dtsync_packages(ser).await;
+                        if !installed_u0.iter().any(|p| p == "com.ankama.dofustouch") {
+                            installed_u0.push("com.ankama.dofustouch".to_string());
+                        }
+                        let action = {
+                            let mut reg = poll_scrcpy.oauth_registry.lock().unwrap_or_else(|p| p.into_inner());
+                            let state = reg.entry(ser.clone()).or_default();
+                            state.step(
+                                &resumed,
+                                &installed_u0,
+                                &active_pkgs_for_dev,
+                                auto_oauth,
+                                std::time::Instant::now(),
+                            )
+                        };
+                        match action {
+                            dtsync::adb::oauth::OAuthAction::IsolateClone { clone_pkg, pause_packages } => {
+                                for p in &pause_packages {
+                                    let _ = poll_adb.set_package_enabled_user0(ser, p, false).await;
+                                }
+                                let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                                    "[OAUTH] Routage automatique activé sur {} vers {} (pause temporaire de {})",
+                                    ser,
+                                    clone_pkg,
+                                    pause_packages.join(", ")
+                                )));
                             }
-                            let _ = poll_proxy.send_event(UserEvent::Log(format!(
-                                "[OAUTH] Routage automatique activé vers {} (pause temporaire de {})",
-                                clone_pkg,
-                                pause_packages.join(", ")
-                            )));
-                        }
-                        dtsync::adb::oauth::OAuthAction::RestoreAll { clone_pkg: _, packages, reason } => {
-                            for p in &packages {
-                                let _ = poll_adb.set_package_enabled_user0(&first.serial, p, true).await;
+                            dtsync::adb::oauth::OAuthAction::RestoreAll { clone_pkg: _, packages, reason } => {
+                                for p in &packages {
+                                    let _ = poll_adb.set_package_enabled_user0(ser, p, true).await;
+                                }
+                                let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                                    "[OAUTH] Packages DOFUS restaurés sur {} après connexion ({})",
+                                    ser,
+                                    reason
+                                )));
                             }
-                            let _ = poll_proxy.send_event(UserEvent::Log(format!(
-                                "[OAUTH] Packages DOFUS restaurés après connexion ({})",
-                                reason
-                            )));
+                            dtsync::adb::oauth::OAuthAction::BlockedByRunningMain { clone_pkg } => {
+                                let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                                    "[OAUTH] {} : un autre compte DOFUS est déjà ouvert, sélectionnez votre icône puis « Une seule fois ».",
+                                    clone_pkg
+                                )));
+                            }
+                            dtsync::adb::oauth::OAuthAction::None => {}
                         }
-                        dtsync::adb::oauth::OAuthAction::BlockedByRunningMain { clone_pkg } => {
-                            let _ = poll_proxy.send_event(UserEvent::Log(format!(
-                                "[OAUTH] {} : un autre compte DOFUS est déjà ouvert, sélectionnez votre icône puis « Une seule fois ».",
-                                clone_pkg
-                            )));
-                        }
-                        dtsync::adb::oauth::OAuthAction::None => {}
                     }
                 }
                 let mirror_now = poll_scrcpy.is_mirror_active();
@@ -805,6 +806,37 @@ fn main() -> anyhow::Result<()> {
         }
     });
 
+    // Non-blocking startup GitHub Releases check (silent if offline or up-to-date)
+    let update_proxy = proxy.clone();
+    rt_handle.spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut cmd = tokio::process::Command::new("curl.exe");
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        cmd.stdin(std::process::Stdio::null());
+        cmd.kill_on_drop(true);
+        cmd.args([
+            "-fsSL",
+            "--max-time",
+            "5",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: DTSync",
+            "https://api.github.com/repos/JstAstranga/DTsync/releases/latest",
+        ]);
+        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(6), cmd.output()).await
+            && out.status.success()
+        {
+            let body = String::from_utf8_lossy(&out.stdout);
+            if let Some(update_json) =
+                dtsync::ipc::workspace::parse_newer_github_release(&body, env!("CARGO_PKG_VERSION"))
+            {
+                let _ = update_proxy.send_event(UserEvent::UpdateAvailable(update_json));
+            }
+        }
+    });
+
     // 7. Tao Event Loop Handling
     let adb_loop = adb.clone();
     let scrcpy_loop = scrcpy.clone();
@@ -824,9 +856,29 @@ fn main() -> anyhow::Result<()> {
                 }
                 let _ = capture_loop.stop_recording();
                 let s = serial_loop.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                adb_loop.ensure_all_dofus_packages_enabled_sync(&s);
-                scrcpy_loop.stop_all();
-                let _ = scrcpy_loop.power_off_tablet(&s);
+                let adb_exit = adb_loop.clone();
+                let scrcpy_exit = scrcpy_loop.clone();
+                let _ = rt_handle.block_on(tokio::time::timeout(
+                    std::time::Duration::from_millis(1800),
+                    async move {
+                        // Inside Tokio context so stop_all spawns non-blocking async ADB force-stops
+                        scrcpy_exit.stop_all();
+                        let mut serials: Vec<String> = adb_exit
+                            .list_devices_async()
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|d| d.serial)
+                            .collect();
+                        if !s.is_empty() && !serials.iter().any(|x| x == &s) {
+                            serials.push(s);
+                        }
+                        for ser in serials {
+                            let _ = adb_exit.ensure_all_dofus_packages_enabled(&ser).await;
+                            let _ = scrcpy_exit.power_off_tablet(&ser);
+                        }
+                    },
+                ));
                 *control_flow = ControlFlow::Exit;
             }
             Event::LoopDestroyed => {
@@ -981,6 +1033,10 @@ fn main() -> anyhow::Result<()> {
                 }
                 UserEvent::UsbDebugStatus(json) => {
                     let js = format!("if (window.updateUsbDebugStatus) window.updateUsbDebugStatus({});", json);
+                    let _ = webview.evaluate_script(&js);
+                }
+                UserEvent::UpdateAvailable(json) => {
+                    let js = format!("if (window.updateAppUpdateAvailable) window.updateAppUpdateAvailable({});", json);
                     let _ = webview.evaluate_script(&js);
                 }
             },

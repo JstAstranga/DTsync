@@ -1,0 +1,20 @@
+name: Proposer une amélioration / Feature Request
+description: Suggérer une fonctionnalité conforme aux CGU Ankama
+title: "[Feature] : "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Toute proposition doit respecter la règle d'or 1 clic = 1 action humaine sur matériel réel (aucun bot, aucune macro, aucun broadcasting de clics).
+  - type: textarea
+    id: need
+    attributes:
+      label: Besoin & cas d'usage joueur
+      placeholder: "Décrivez ce que cela vous faciliterait en session multi-comptes..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Piste d'interface ou de comportement souhaitée

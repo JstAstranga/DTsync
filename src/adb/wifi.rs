@@ -631,6 +631,7 @@ impl AdbClient {
                 #[cfg(windows)]
                 mdns_cmd.creation_flags(CREATE_NO_WINDOW);
                 mdns_cmd.stdin(std::process::Stdio::null());
+                mdns_cmd.kill_on_drop(true);
                 mdns_cmd.arg("mdns").arg("services");
                 if let Ok(Ok(m_out)) = tokio::time::timeout(std::time::Duration::from_secs(3), mdns_cmd.output()).await {
                     let m_txt = String::from_utf8_lossy(&m_out.stdout);
@@ -655,13 +656,14 @@ impl AdbClient {
                         candidate_ports.push(5555);
                     }
 
-                    // 3. Tester chaque port candidat
+                    // 3. Tester chaque port candidat uniquement pour l'IP demandée (jamais un autre appareil LAN)
                     for cand_port in candidate_ports {
                         let new_target = format!("{}:{}", target_ip, cand_port);
                         let mut retry_cmd = tokio::process::Command::new(&self.adb_path);
                         #[cfg(windows)]
                         retry_cmd.creation_flags(CREATE_NO_WINDOW);
                         retry_cmd.stdin(std::process::Stdio::null());
+                        retry_cmd.kill_on_drop(true);
                         retry_cmd.arg("connect").arg(&new_target);
                         if let Ok(Ok(r_out)) = tokio::time::timeout(std::time::Duration::from_secs(3), retry_cmd.output()).await {
                             let r_comb = format!("{} {}", String::from_utf8_lossy(&r_out.stdout), String::from_utf8_lossy(&r_out.stderr)).to_lowercase();
@@ -671,34 +673,6 @@ impl AdbClient {
                             {
                                 save_last_wifi_ip(&new_target);
                                 return Ok(new_target);
-                            }
-                        }
-                    }
-
-                    // 4. Si aucun port n'a fonctionné pour target_ip, tester s'il y a un autre appareil mDNS sur le réseau local
-                    for line in m_txt.lines().rev() {
-                        if line.contains("_adb-tls-connect") || line.contains("_adb.") {
-                            for part in line.split_whitespace() {
-                                if let Some((ip, p_str)) = part.split_once(':')
-                                    && is_valid_ipv4(ip) && ip != target_ip
-                                        && let Ok(p_num) = p_str.parse::<u16>() {
-                                            let fallback_target = format!("{}:{}", ip, p_num);
-                                            let mut fb_cmd = tokio::process::Command::new(&self.adb_path);
-                                            #[cfg(windows)]
-                                            fb_cmd.creation_flags(CREATE_NO_WINDOW);
-                                            fb_cmd.stdin(std::process::Stdio::null());
-                                            fb_cmd.arg("connect").arg(&fallback_target);
-                                            if let Ok(Ok(f_out)) = tokio::time::timeout(std::time::Duration::from_secs(3), fb_cmd.output()).await {
-                                                let f_comb = format!("{} {}", String::from_utf8_lossy(&f_out.stdout), String::from_utf8_lossy(&f_out.stderr)).to_lowercase();
-                                                if (f_comb.contains("connected to") || f_comb.contains("already connected"))
-                                                    && !f_comb.contains("unable to connect")
-                                                    && !f_comb.contains("failed")
-                                                {
-                                                    save_last_wifi_ip(&fallback_target);
-                                                    return Ok(fallback_target);
-                                                }
-                                            }
-                                        }
                             }
                         }
                     }

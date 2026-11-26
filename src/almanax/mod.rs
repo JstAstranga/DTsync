@@ -61,8 +61,9 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
         .context("Bloc DOFUS Touch non trouvé sur la page Almanax")?;
 
     let touch_part = &html[touch_idx..];
-    let end_part = touch_part.find("<div class=\"bot\"></div>")
-        .unwrap_or(touch_part.len().min(4000));
+    let end_part = touch_part
+        .find("<div class=\"bot\"></div>")
+        .unwrap_or_else(|| touch_part.floor_char_boundary(4000));
     let touch_block = &touch_part[..end_part];
 
     // 3. Extract bonus title: "Bonus : <Title>"
@@ -70,9 +71,9 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
     if let Some(bonus_pos) = touch_block.find("Bonus :") {
         let after_bonus = &touch_block[bonus_pos + "Bonus :".len()..];
         if let Some(end_line) = after_bonus.find('<') {
-            let b_title = after_bonus[..end_line].trim();
+            let b_title = decode_html_entities(after_bonus[..end_line].trim());
             if !b_title.is_empty() {
-                bonus_title = b_title.to_string();
+                bonus_title = b_title;
             }
         }
     }
@@ -91,19 +92,22 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
     if let Some(quest_pos) = touch_block.find("Quête :") {
         let after_quest = &touch_block[quest_pos + "Quête :".len()..];
         if let Some(end_p) = after_quest.find('<') {
-            let q_name = after_quest[..end_p].trim();
+            let q_name = decode_html_entities(after_quest[..end_p].trim());
             if !q_name.is_empty() {
                 quest_name = format!("Quête : {}", q_name);
             }
         }
     }
 
-    // 6. Extract item image sprite: <img src="https://static.ankama.com/dofus-touch/www/game/items/..." />
+    // 6. Extract item image sprite: <img src="https://static.ankama.com/..." />
     let mut item_icon_url = String::new();
     if let Some(img_pos) = touch_block.find("<img src=\"") {
         let after_img = &touch_block[img_pos + "<img src=\"".len()..];
         if let Some(end_quote) = after_img.find('"') {
-            item_icon_url = after_img[..end_quote].trim().to_string();
+            let candidate = after_img[..end_quote].trim();
+            if candidate.starts_with("https://") {
+                item_icon_url = candidate.to_string();
+            }
         }
     }
 
@@ -114,7 +118,7 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
     if let Some(recup_pos) = touch_block.find("Récupérer ") {
         let after_recup = &touch_block[recup_pos + "Récupérer ".len()..];
         if let Some(et_pos) = after_recup.find(" et rapporter") {
-            let offering_raw = after_recup[..et_pos].trim();
+            let offering_raw = decode_html_entities(after_recup[..et_pos].trim());
             // offering_raw is e.g. "1 Chair de Mansot" or "20 Avoine"
             let mut parts = offering_raw.splitn(2, ' ');
             if let Some(qty_str) = parts.next() {
@@ -124,24 +128,20 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
                         item_name = name_str.trim().to_string();
                     }
                 } else {
-                    item_name = offering_raw.to_string();
+                    item_name = offering_raw;
                 }
             }
         }
     }
 
     // Format day label in French
-    let day_label = match offset {
-        0 => "Aujourd'hui".to_string(),
-        1 => "Demain (+1j)".to_string(),
-        n => format!("Dans {} jours (+{}j)", n, n),
-    };
+    let day_label = format_day_label(offset);
 
     Ok(AlmanaxDay {
         date: date_str.to_string(),
         day_offset: offset,
         day_label,
-        meryde_name,
+        meryde_name: decode_html_entities(&meryde_name),
         meryde_desc,
         bonus_title,
         bonus_desc,
@@ -152,7 +152,63 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
     })
 }
 
-/// Strips HTML tags and normalizes whitespace
+pub fn format_day_label(offset: i32) -> String {
+    match offset {
+        0 => "Aujourd'hui".to_string(),
+        1 => "Demain (+1j)".to_string(),
+        n => format!("Dans {} jours (+{}j)", n, n),
+    }
+}
+
+/// Reconstructs upcoming Almanax days from an earlier cached list when offline.
+pub fn reconstruct_cached_almanax(
+    cached_days: &[AlmanaxDay],
+    target_dates: &[String],
+) -> Option<Vec<AlmanaxDay>> {
+    let mut out = Vec::new();
+    for (idx, d_str) in target_dates.iter().enumerate() {
+        if let Some(found) = cached_days.iter().find(|d| &d.date == d_str) {
+            let mut cloned = found.clone();
+            cloned.day_offset = idx as i32;
+            cloned.day_label = format_day_label(idx as i32);
+            out.push(cloned);
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Decodes common HTML entities found in French Krosmoz Almanax pages.
+pub fn decode_html_entities(raw: &str) -> String {
+    raw.replace("&rsquo;", "’")
+        .replace("&lsquo;", "‘")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&ldquo;", "« ")
+        .replace("&rdquo;", " »")
+        .replace("&laquo;", "«")
+        .replace("&raquo;", "»")
+        .replace("&nbsp;", " ")
+        .replace("&eacute;", "é")
+        .replace("&egrave;", "è")
+        .replace("&ecirc;", "ê")
+        .replace("&agrave;", "à")
+        .replace("&acirc;", "â")
+        .replace("&ocirc;", "ô")
+        .replace("&ucirc;", "û")
+        .replace("&ccedil;", "ç")
+        .replace("&iuml;", "ï")
+        .replace("&Eacute;", "É")
+        .replace("&Agrave;", "À")
+        .replace("&amp;", "&")
+}
+
+/// Strips HTML tags, decodes entities, and normalizes whitespace
 fn clean_html_text(raw: &str) -> String {
     let mut result = String::with_capacity(raw.len());
     let mut inside_tag = false;
@@ -168,8 +224,8 @@ fn clean_html_text(raw: &str) -> String {
         }
     }
 
-    // Normalize multiple spaces into single space
-    result
+    let decoded = decode_html_entities(&result);
+    decoded
         .split_whitespace()
         .collect::<Vec<&str>>()
         .join(" ")

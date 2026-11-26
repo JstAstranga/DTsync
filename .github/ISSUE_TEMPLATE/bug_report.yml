@@ -1,0 +1,46 @@
+name: Signaler un bug / Bug Report
+description: Signaler un problème reproductible sur DTSync
+title: "[Bug] : "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de décrire le problème avec précision.
+        Pensez à ne jamais partager de code PIN, mot de passe ou identifiant Ankama dans un ticket public.
+  - type: input
+    id: version
+    attributes:
+      label: Version de DTSync
+      placeholder: "Ex: v0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Appareil(s) Android utilisé(s)
+      placeholder: "Ex: Samsung Galaxy Tab S10 Ultra (Android 15), Xiaomi Pad 6..."
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Mode de connexion
+      options:
+        - Câble USB
+        - Wi-Fi (QR Code / Appairage)
+        - Wi-Fi (port 5555 via USB)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description du problème & étapes pour le reproduire
+      placeholder: "1. Je clique sur...\n2. Comportement observé...\n3. Comportement attendu..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Extrait du journal d'activité (onglet Journal en bas)
+      render: text

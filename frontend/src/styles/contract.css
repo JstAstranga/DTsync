@@ -17,6 +17,8 @@
 
 .right-tabs-bar .tab-label-ellipsis {
   flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }

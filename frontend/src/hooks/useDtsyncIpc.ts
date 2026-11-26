@@ -30,7 +30,9 @@ import type {
   RightTabId,
   SavedDevice,
   TeamPreset,
+  ToastAction,
   ToastMessage,
+  UpdateAvailableInfo,
   UsbDebugStatus,
   VideoCodecId,
 } from '../types/dtsync';
@@ -48,7 +50,8 @@ export type ActiveModalId =
   | 'account-guide'
   | 'fairplay'
   | 'almanax-detail'
-  | 'diagnostic';
+  | 'diagnostic'
+  | 'shortcuts';
 
 export type GuideBrand = 'samsung' | 'xiaomi' | 'pixel' | 'honor';
 export type WifiTabMode = 'auto' | 'qr' | 'manual';
@@ -165,8 +168,17 @@ export interface DtsyncContextValue {
   resetDailyPlanner: () => void;
 
   toasts: ToastMessage[];
-  showToast: (message: string, type?: ToastMessage['type'], durationMs?: number) => void;
+  showToast: (
+    message: string,
+    type?: ToastMessage['type'],
+    durationMs?: number,
+    actions?: ToastAction[],
+  ) => void;
   dismissToast: (id: number) => void;
+  updateAvailable: UpdateAvailableInfo | null;
+  accountClasses: Record<string, string>;
+  setAccountClass: (uid: number, classId: string) => void;
+  activateComfortMode: () => void;
 
   sendAction: (action: string, payload?: Record<string, unknown>) => void;
   launchAccount: (userId: number, name: string, slot?: number, deviceSerial?: string) => void;
@@ -501,6 +513,15 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [accountsDetected, setAccountsDetected] = useState<DetectedAccountStatus[]>([]);
   const [runningAccounts, setRunningAccounts] = useState<Record<string, boolean>>({});
   const [accountAliases, setAccountAliases] = useState<Record<string, string>>({});
+  const [accountClasses, setAccountClasses] = useState<Record<string, string>>(() => {
+    try {
+      const raw = safeGetStorage('dtsync_account_classes');
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [updateAvailable, setUpdateAvailable] = useState<UpdateAvailableInfo | null>(null);
   const [accountOrder, setAccountOrder] = useState<number[]>([0, 10, 13, 14]);
   const [savedDevices, setSavedDevices] = useState<SavedDevice[]>([]);
   const [lanScanResults, setLanScanResults] = useState<DiscoveredLanDevice[]>([]);
@@ -609,6 +630,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const logIdRef = useRef(0);
   const toastIdRef = useRef(0);
   const thermalWarnedRef = useRef(false);
+  const startupAutoConnectDoneRef = useRef(false);
+  const lastFocusedBeforeModalRef = useRef<HTMLElement | null>(null);
+  const wasDialogOpenRef = useRef(false);
 
   // Mutable ref snapshot so window.* handlers registered once never trigger stale state resets
   const liveRef = useRef({
@@ -621,6 +645,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     wifiPairCode,
     wifiPairPort,
     activeModal,
+    cloneTipSlot,
     isAlmanaxDrawerOpen,
     rebindingCycle,
     rebindingSlot,
@@ -653,6 +678,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     wifiPairCode,
     wifiPairPort,
     activeModal,
+    cloneTipSlot,
     isAlmanaxDrawerOpen,
     rebindingCycle,
     rebindingSlot,
@@ -695,10 +721,15 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const showToast = useCallback(
-    (message: string, type: ToastMessage['type'] = 'info', durationMs = 3600) => {
+    (
+      message: string,
+      type: ToastMessage['type'] = 'info',
+      durationMs = 3600,
+      actions?: ToastAction[],
+    ) => {
       toastIdRef.current += 1;
       const id = toastIdRef.current;
-      setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+      setToasts((prev) => [...prev.slice(-3), { id, message, type, actions }]);
       toastTimersRef.current[id] = window.setTimeout(() => {
         delete toastTimersRef.current[id];
         setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -1044,6 +1075,34 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     safeSetStorage('dtsync_fps_throttling', String(next));
     postIpcAction('set_background_throttling', { enabled: next });
   }, []);
+
+  const setAccountClass = useCallback((uid: number, classId: string) => {
+    setAccountClasses((prev) => {
+      const next = { ...prev };
+      if (!classId) {
+        delete next[String(uid)];
+      } else {
+        next[String(uid)] = classId;
+      }
+      safeSetStorage('dtsync_account_classes', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const activateComfortMode = useCallback(() => {
+    if (!liveRef.current.isBatteryProtected) {
+      setIsBatteryProtected(true);
+      safeSetStorage('dtsync_battery_protect', 'true');
+      postIpcAction('toggle_battery_protect', { enabled: true });
+    }
+    if (!liveRef.current.isFpsThrottling) {
+      setIsFpsThrottling(true);
+      safeSetStorage('dtsync_fps_throttling', 'true');
+      postIpcAction('set_background_throttling', { enabled: true });
+    }
+    postIpcAction('turn_screen_off');
+    showToast('Mode Confort Session activé (Écran OFF · Charge 80% · Éco FPS).', 'success');
+  }, [showToast]);
 
   const triggerPowerButton = useCallback(() => {
     postIpcAction('toggle_power_button');
@@ -1540,12 +1599,22 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (payload) {
         setCaptureStatus((prev) => {
           if (payload.last_screenshot_file && payload.last_screenshot_file !== prev.last_screenshot_file) {
-            showToast('Capture enregistrée.', 'success', 2800);
+            showToast('Capture enregistrée.', 'success', 4800, [
+              { label: 'Ouvrir', onClick: () => postIpcAction('open_capture_file') },
+              { label: 'Dossier', onClick: () => postIpcAction('open_capture_dir') },
+            ]);
           } else if (prev.is_recording && !payload.is_recording) {
-            showToast('Vidéo enregistrée avec succès.', 'success', 3400);
+            showToast('Vidéo enregistrée avec succès.', 'success', 4800, [
+              { label: 'Dossier', onClick: () => postIpcAction('open_capture_dir') },
+            ]);
           }
           return payload;
         });
+      }
+    };
+    win.updateAppUpdateAvailable = (info: UpdateAvailableInfo) => {
+      if (info?.version) {
+        setUpdateAvailable(info);
       }
     };
     win.updateDiagnosticResult = (report: DiagnosticReport) => {
@@ -1631,7 +1700,21 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setIsScanningLan(Boolean(stillScanning));
     };
     win.updateSavedDevices = (list: SavedDevice[]) => {
-      setSavedDevices(Array.isArray(list) ? list : []);
+      const nextList = Array.isArray(list) ? list : [];
+      setSavedDevices(nextList);
+      if (!startupAutoConnectDoneRef.current && nextList.length > 0) {
+        startupAutoConnectDoneRef.current = true;
+        const connected = liveRef.current.multiDevices;
+        nextList.forEach((dev) => {
+          if (!dev.auto_connect || !dev.ip) return;
+          const alreadyOnline = connected.some(
+            (d) => d.is_connected && (d.serial === dev.id || d.serial.startsWith(`${dev.ip}:`)),
+          );
+          if (!alreadyOnline) {
+            postIpcAction('connect_saved_device', { ip: dev.ip, port: dev.port || 5555 });
+          }
+        });
+      }
     };
     win.updateTeamsList = (list: TeamPreset[]) => {
       setTeams(Array.isArray(list) ? list : []);
@@ -1839,6 +1922,24 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     connectWifiDirect,
   ]);
 
+  // Save & restore trigger focus across modal open/close cycles
+  useEffect(() => {
+    const isDialogOpen = Boolean(activeModal) || cloneTipSlot !== null;
+    if (isDialogOpen && !wasDialogOpenRef.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && !active.closest('.modal-backdrop')) {
+        lastFocusedBeforeModalRef.current = active;
+      }
+    } else if (!isDialogOpen && wasDialogOpenRef.current) {
+      const prev = lastFocusedBeforeModalRef.current;
+      lastFocusedBeforeModalRef.current = null;
+      if (prev && prev.isConnected) {
+        window.requestAnimationFrame(() => prev.focus());
+      }
+    }
+    wasDialogOpenRef.current = isDialogOpen;
+  }, [activeModal, cloneTipSlot]);
+
   // Global dashboard keyboard shortcuts (dynamic slotHotkeys + F1-F8 focus, Alt+O screen off, Escape)
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -1851,11 +1952,18 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       if (e.key === 'Escape') {
-        if (liveRef.current.activeModal) {
+        if (liveRef.current.cloneTipSlot !== null) {
+          setCloneTipSlot(null);
+        } else if (liveRef.current.activeModal) {
           closeModal();
         } else if (liveRef.current.isAlmanaxDrawerOpen) {
           setAlmanaxDrawerOpen(false);
         }
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setActiveModal((prev) => (prev === 'shortcuts' ? null : 'shortcuts'));
         return;
       }
       if (e.altKey && e.key.toLowerCase() === 'o') {
@@ -2077,6 +2185,10 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toasts,
       showToast,
       dismissToast,
+      updateAvailable,
+      accountClasses,
+      setAccountClass,
+      activateComfortMode,
       sendAction,
       launchAccount,
       restartAccount,
@@ -2234,6 +2346,10 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toasts,
       showToast,
       dismissToast,
+      updateAvailable,
+      accountClasses,
+      setAccountClass,
+      activateComfortMode,
       sendAction,
       launchAccount,
       restartAccount,

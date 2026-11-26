@@ -11,7 +11,7 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: false,
     assetsInlineLimit: 100_000_000,
-    minify: false,
+    minify: true,
     cssMinify: false,
   },
 });

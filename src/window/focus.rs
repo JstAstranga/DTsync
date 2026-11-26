@@ -41,11 +41,11 @@ unsafe extern "system" fn enum_dtsync_windows(hwnd: HWND, lparam: LPARAM) -> BOO
 }
 
 pub fn get_window_sort_key(title: &str) -> (u32, String) {
-    if let Some(pos) = title.find("(F")
-        && let Some(num_char) = title[pos + 2..].chars().next()
-        && let Some(digit) = num_char.to_digit(10)
-    {
-        return (digit, title.to_string());
+    if let Some(pos) = title.find("(F") {
+        let digits: String = title[pos + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(num) = digits.parse::<u32>() {
+            return (num, title.to_string());
+        }
     }
     let slot = if title.contains("Principal") || title.contains("Compte 1") {
         1

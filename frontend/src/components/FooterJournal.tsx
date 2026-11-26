@@ -91,11 +91,27 @@ export const FooterJournal: React.FC = () => {
       {isLogsOpen && (
         <div
           id="footer-resizer"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Redimensionner le journal"
+          aria-valuenow={logsHeight}
+          aria-valuemin={96}
+          aria-valuemax={420}
+          tabIndex={0}
           className="footer-resizer"
           onMouseDown={(e) => {
             draggingRef.current = true;
             startYRef.current = e.clientY;
             startHeightRef.current = logsHeight;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setLogsHeight(Math.min(420, logsHeight + 24));
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setLogsHeight(Math.max(96, logsHeight - 24));
+            }
           }}
         >
           <span className="footer-resizer-handle" />
@@ -113,10 +129,10 @@ export const FooterJournal: React.FC = () => {
           <div className="flex items-center gap-1">
             {(
               [
-                { id: 'all', label: 'Tous' },
-                { id: 'system', label: 'Système' },
-                { id: 'game', label: 'Jeu' },
-                { id: 'alert', label: 'Alertes' },
+                { id: 'all', label: t('label_log_all', 'Tous').replace(/^📋\s*/, '') },
+                { id: 'system', label: t('label_log_system', 'Système').replace(/^📱\s*/, '') },
+                { id: 'game', label: t('label_log_game', 'Jeu').replace(/^⚔️\s*/, '') },
+                { id: 'alert', label: t('label_log_alert', 'Alertes').replace(/^⚠️\s*/, '') },
               ] as const
             ).map((tab) => (
               <button
@@ -141,9 +157,9 @@ export const FooterJournal: React.FC = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filtrer..."
-                aria-label="Filtrer le journal"
-                className="h-6 pl-6 pr-2 w-36 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                placeholder={t('log_search_placeholder', 'Filtrer...')}
+                aria-label={t('log_search_placeholder', 'Filtrer le journal')}
+                className="h-6 pl-6 pr-2 w-36 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
 
@@ -157,7 +173,7 @@ export const FooterJournal: React.FC = () => {
               }`}
               title="Afficher les détails techniques ADB / scrcpy"
             >
-              Technique
+              {t('log_tech_btn', 'Technique')}
             </button>
 
             <button

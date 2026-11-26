@@ -10,8 +10,10 @@ import {
   IconMonitor,
   IconPlay,
   IconRefresh,
+  IconSmartphone,
   IconStop,
   IconVideo,
+  IconWifi,
 } from './Icons';
 import type { MultiDeviceItem, TeamMember, TeamPreset } from '../types/dtsync';
 
@@ -57,6 +59,10 @@ export const TeamComposer: React.FC = () => {
     chooseCaptureDir,
     openCaptureDir,
     tileWindows,
+    openWifiConnectModal,
+    savedDevices,
+    connectSavedDevice,
+    accountOrder,
   } = useDtsync();
 
   const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
@@ -123,6 +129,29 @@ export const TeamComposer: React.FC = () => {
 
   const selectedCount = activeTeam.members.length;
   const totalRunningCount = Object.values(runningAccounts).filter(Boolean).length;
+
+  const globalReadySlotMap = useMemo(() => {
+    const map = new Map<string, number>();
+    let globalIdx = 1;
+    for (const dev of effectiveDevices) {
+      const ready = (dev.accounts || []).filter(
+        (a) => a.state === 'Ready' || a.action_type === 'launch',
+      );
+      if (accountOrder.length > 0) {
+        ready.sort((a, b) => {
+          const ia = accountOrder.indexOf(a.user_id ?? (a.slot - 1) * 10);
+          const ib = accountOrder.indexOf(b.user_id ?? (b.slot - 1) * 10);
+          return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+        });
+      }
+      for (const acc of ready) {
+        const uid = acc.user_id ?? (acc.slot - 1) * 10;
+        map.set(`${dev.serial}:${uid}`, globalIdx);
+        globalIdx += 1;
+      }
+    }
+    return map;
+  }, [effectiveDevices, accountOrder]);
 
   const isMemberChecked = (serial: string, userId: number): boolean => {
     if (isFleetAll) return true;
@@ -328,7 +357,7 @@ export const TeamComposer: React.FC = () => {
               title="Agencer toutes les fenêtres en grille équilibrée"
             >
               <IconGrid size={12} />
-              <span>Grille</span>
+              <span>{t('btn_quick_tile', 'Grille').replace(' 1-Clic', '').replace('1-Click ', '').replace(' 1-Clic', '')}</span>
             </button>
             <button
               type="button"
@@ -341,8 +370,8 @@ export const TeamComposer: React.FC = () => {
             </button>
             <span className="text-[12px] text-[var(--text-secondary)] pl-1">
               {totalRunningCount > 0
-                ? `${totalRunningCount} en jeu`
-                : 'Prêt'}
+                ? `${totalRunningCount} ${t('in_game_suffix', 'en jeu')}`
+                : t('ready_short', 'Prêt')}
             </span>
           </div>
         </div>
@@ -353,13 +382,56 @@ export const TeamComposer: React.FC = () => {
           className="team-device-sections-container flex-1 min-h-0 overflow-y-auto pr-1"
         >
           {filteredDevices.length === 0 ? (
-            <div className="rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-6 text-center flex flex-col items-center gap-2">
-              <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Aucun appareil connecté
+            <div className="rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-5 flex flex-col items-center text-center gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent)]">
+                <IconSmartphone size={20} />
               </div>
-              <p className="text-[12px] text-[var(--text-secondary)] max-w-md">
-                Branchez votre tablette ou connectez-la en Wi-Fi : vos comptes détectés apparaîtront ici automatiquement.
-              </p>
+              <div className="flex flex-col gap-1">
+                <div className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  {t('no_device_short', 'Aucun appareil connecté')}
+                </div>
+                <p className="text-[12px] text-[var(--text-secondary)] max-w-md leading-relaxed">
+                  {t('zero_center_desc', 'Branchez votre appareil Android en USB (avec Débogage USB activé) ou connectez-le sans fil en 10 secondes via QR Code.')}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={openWifiConnectModal}
+                  className="px-3.5 py-2 rounded-lg text-[12.5px] font-semibold bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-text)] flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <IconWifi size={14} />
+                  <span>{t('btn_wifi_qr', 'Connecter via Wi-Fi / QR')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openModal('usb-guide')}
+                  className="px-3.5 py-2 rounded-lg text-[12.5px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <IconBook size={14} className="text-[var(--accent)]" />
+                  <span>{t('btn_usb_guide_steps', 'Guide USB étape par étape')}</span>
+                </button>
+              </div>
+              {savedDevices.length > 0 && (
+                <div className="w-full max-w-md pt-2 border-t border-[var(--border-subtle)] flex flex-col gap-1.5 text-left">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    {t('saved_wifi_devices', 'Appareils Wi-Fi mémorisés')}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedDevices.slice(0, 4).map((sd) => (
+                      <button
+                        key={sd.id}
+                        type="button"
+                        onClick={() => connectSavedDevice(sd)}
+                        className="px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <IconWifi size={12} />
+                        <span>{sd.name || sd.model || sd.ip}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             filteredDevices.map((dev) => {
@@ -411,7 +483,8 @@ export const TeamComposer: React.FC = () => {
                             runningAccounts[scopedKey] ||
                             runningAccounts[String(uid)],
                         );
-                        const hotkey = slotHotkeys[idx + 1] || `F${idx + 1}`;
+                        const globalSlotNum = globalReadySlotMap.get(scopedKey) ?? (idx + 1);
+                        const hotkey = slotHotkeys[globalSlotNum] || `F${globalSlotNum}`;
                         const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
 
                         return (
@@ -513,7 +586,7 @@ export const TeamComposer: React.FC = () => {
               id="btn-restart-team"
               type="button"
               onClick={restartActiveTeam}
-              className="flex-1 min-w-[100px] py-1.5 px-3 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="flex-1 min-w-[84px] py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <IconRefresh size={13} />
               <span>{t('btn_restart_team', 'Relancer')}</span>
@@ -523,7 +596,7 @@ export const TeamComposer: React.FC = () => {
               id="btn-stop-all"
               type="button"
               onClick={stopActiveTeam}
-              className="flex-1 min-w-[100px] py-1.5 px-3 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-red-400 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="flex-1 min-w-[84px] py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-red-400 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <IconStop size={12} />
               <span>{t('btn_stop_team', 'Tout fermer')}</span>
@@ -535,10 +608,14 @@ export const TeamComposer: React.FC = () => {
               onClick={toggleMirror}
               className={`btn-mirror ${
                 isMirrorActive ? 'active' : ''
-              } flex-1 min-w-[105px] py-1.5 px-3 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
+              } flex-1 min-w-[84px] py-1.5 px-2.5 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
             >
               <IconMonitor size={13} />
-              <span>{isMirrorActive ? 'Arrêter Miroir' : 'Miroir'}</span>
+              <span>
+                {isMirrorActive
+                  ? t('btn_stop_mirror_label', 'Arrêter Miroir')
+                  : t('btn_mirror_label', 'Miroir')}
+              </span>
             </button>
           </div>
 
@@ -608,7 +685,7 @@ export const TeamComposer: React.FC = () => {
                 className="h-7 px-2 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer whitespace-nowrap"
                 title="Choisir un autre dossier de sauvegarde (mémorisé automatiquement)"
               >
-                Changer dossier
+                {t('change_folder', 'Changer dossier')}
               </button>
             </div>
           </div>

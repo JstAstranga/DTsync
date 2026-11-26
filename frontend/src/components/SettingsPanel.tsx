@@ -156,6 +156,7 @@ export const SettingsPanel: React.FC = () => {
     runHardwareDiagnostic,
     exportConfig,
     importConfig,
+    activateComfortMode,
   } = useDtsync();
 
   const [selectedPresetName, setSelectedPresetName] = useState('');
@@ -170,7 +171,7 @@ export const SettingsPanel: React.FC = () => {
   };
 
   return (
-    <aside className="w-[320px] lg:w-[356px] xl:w-[392px] shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] flex flex-col min-h-0">
+    <aside className="w-[292px] xl:w-[360px] shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] flex flex-col min-h-0">
       {/* Top Target Device & Preset Picker */}
       <div className="p-2.5 border-b border-[var(--border-subtle)] flex flex-col gap-2 shrink-0">
         <div className="flex items-center gap-2">
@@ -180,11 +181,11 @@ export const SettingsPanel: React.FC = () => {
             disabled={applyAllDevices}
             onChange={(e) => setTargetDeviceSerial(e.target.value)}
             aria-label="Appareil cible"
-            className={`flex-1 min-w-0 h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none ${
+            className={`flex-1 min-w-0 h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] ${
               applyAllDevices ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
             }`}
           >
-            <option value="">Tous les appareils</option>
+            <option value="">{t('target_all_option', 'Tous les appareils')}</option>
             {multiDevices.length > 0 ? (
               multiDevices.map((d) => (
                 <option key={d.serial} value={d.serial}>
@@ -204,7 +205,7 @@ export const SettingsPanel: React.FC = () => {
               onChange={(e) => setApplyAllDevices(e.target.checked)}
               className="w-3.5 h-3.5 accent-[var(--accent)] cursor-pointer"
             />
-            <span>Tous</span>
+            <span>{t('target_chk_all', 'Tous')}</span>
           </label>
         </div>
 
@@ -218,13 +219,13 @@ export const SettingsPanel: React.FC = () => {
               if (val) applyCustomPreset(val);
             }}
             aria-label="Profils prédéfinis"
-            className="flex-1 min-w-0 h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] focus:outline-none cursor-pointer"
+            className="flex-1 min-w-0 h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
           >
-            <option value="">Profils : Choisir...</option>
-            <option value="eco_30">Éco Batterie 30 FPS</option>
-            <option value="balanced_45">Équilibré 45 FPS</option>
-            <option value="perf_60">Performance 60 FPS</option>
-            <option value="ultra_120">Ultra 120 FPS</option>
+            <option value="">{t('preset_placeholder', 'Profils : Choisir...')}</option>
+            <option value="eco_30">{t('preset_eco', 'Éco Batterie 30 FPS')}</option>
+            <option value="balanced_45">{t('preset_balanced', 'Équilibré 45 FPS')}</option>
+            <option value="perf_60">{t('preset_perf', 'Performance 60 FPS')}</option>
+            <option value="ultra_120">{t('preset_ultra', 'Ultra 120 FPS')}</option>
             {Object.keys(customPresets).map((name) => (
               <option key={name} value={name}>
                 {name}
@@ -237,7 +238,7 @@ export const SettingsPanel: React.FC = () => {
             onClick={() => openModal('save-preset')}
             className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer shrink-0"
           >
-            Sauver
+            {t('btn_save_short', 'Sauver')}
           </button>
 
           <button
@@ -250,7 +251,7 @@ export const SettingsPanel: React.FC = () => {
                 : 'text-[var(--text-muted)] opacity-50 cursor-not-allowed'
             }`}
           >
-            Appliquer
+            {t('btn_apply_short', 'Appliquer')}
           </button>
 
           {isUserCustomPreset ? (
@@ -400,23 +401,23 @@ export const SettingsPanel: React.FC = () => {
                   [
                     {
                       id: 'eco' as QualityPresetId,
-                      title: 'Mode Éco',
-                      desc: `30 FPS · ${bitrateMbpsFor('eco', displayMode)} Mbps · ${activeCodecText} · Basse conso`,
+                      title: t('title_preset_eco', 'Mode Éco'),
+                      desc: `30 FPS · ${bitrateMbpsFor('eco', displayMode)} Mbps · ${activeCodecText}`,
                     },
                     {
                       id: 'balanced' as QualityPresetId,
-                      title: 'Équilibré',
-                      desc: `45 FPS · ${bitrateMbpsFor('balanced', displayMode)} Mbps · ${activeCodecText} · Réactif`,
+                      title: t('title_preset_balanced', 'Équilibré'),
+                      desc: `45 FPS · ${bitrateMbpsFor('balanced', displayMode)} Mbps · ${activeCodecText}`,
                     },
                     {
                       id: 'perf' as QualityPresetId,
-                      title: 'Performance',
-                      desc: `60 FPS · ${bitrateMbpsFor('perf', displayMode)} Mbps · ${activeCodecText} · Zéro latence`,
+                      title: t('title_preset_perf', 'Performance'),
+                      desc: `60 FPS · ${bitrateMbpsFor('perf', displayMode)} Mbps · ${activeCodecText} · ${t('zero_latency', 'Zéro Latence (0ms)')}`,
                     },
                     {
                       id: 'ultra' as QualityPresetId,
-                      title: '120 FPS',
-                      desc: `120 FPS · ${bitrateMbpsFor('ultra', displayMode)} Mbps · ${activeCodecText} · Écrans 120Hz+`,
+                      title: t('title_preset_ultra', '120 FPS'),
+                      desc: `120 FPS · ${bitrateMbpsFor('ultra', displayMode)} Mbps · ${activeCodecText} · ${t('screens_120hz', 'Écrans 120Hz / 144Hz')}`,
                     },
                   ] as const
                 ).map((item) => {
@@ -463,26 +464,26 @@ export const SettingsPanel: React.FC = () => {
                     {
                       id: 'tablet2k' as DisplayModeId,
                       cls: 'mode-tablet2k',
-                      label: 'Tablette 2K',
-                      sub: '2960×1848 net',
+                      label: t('mode_tablet2k', 'Tablette 2K'),
+                      sub: t('sub_mode_tablet2k', 'Tab Haut de Gamme'),
                     },
                     {
                       id: 'tablet1080p' as DisplayModeId,
                       cls: 'mode-tablet1080p',
-                      label: 'Tablette 1080p',
-                      sub: 'Standard recommandé',
+                      label: t('mode_tablet1080p', 'Tablette 1080p'),
+                      sub: t('sub_mode_tablet1080p', 'Standard Recommandé'),
                     },
                     {
                       id: 'phone900p' as DisplayModeId,
                       cls: 'mode-phone900p',
-                      label: 'Format 900p',
-                      sub: 'Idéal multi-comptes',
+                      label: t('mode_phone900p', 'Format 900p'),
+                      sub: t('sub_mode_phone900p', 'Idéal Multi-Comptes'),
                     },
                     {
                       id: 'phone720p' as DisplayModeId,
                       cls: 'mode-phone720p',
-                      label: 'Compact 720p',
-                      sub: 'Basse consommation',
+                      label: t('mode_phone720p', 'Compact 720p'),
+                      sub: t('sub_mode_phone720p', 'Basse Conso / Petits Appareils'),
                     },
                   ] as const
                 ).map((mode) => {
@@ -517,9 +518,9 @@ export const SettingsPanel: React.FC = () => {
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { id: 'wide_black_bars' as CameraZoomId, label: 'Éloigné', hint: 'Grand angle' },
-                    { id: 'normal' as CameraZoomId, label: 'Standard', hint: 'Équilibré' },
-                    { id: 'close' as CameraZoomId, label: 'Rapproché', hint: 'Gros plan' },
+                    { id: 'wide_black_bars' as CameraZoomId, label: t('zoom_wide', 'Éloigné'), hint: t('zoom_wide_hint', 'Grand angle') },
+                    { id: 'normal' as CameraZoomId, label: t('zoom_normal', 'Standard'), hint: t('zoom_normal_hint', 'Équilibré') },
+                    { id: 'close' as CameraZoomId, label: t('zoom_close', 'Rapproché'), hint: t('zoom_close_hint', 'Gros plan') },
                   ] as const
                 ).map((opt) => {
                   const active = cameraZoom === opt.id;
@@ -545,20 +546,22 @@ export const SettingsPanel: React.FC = () => {
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Disposition des fenêtres
+                  {t('persistence_header', 'Mémorisation des Fenêtres')}
                 </span>
                 <span
                   id="persistence-header-status"
                   className="text-[11px] text-[var(--accent)] font-medium"
                 >
-                  {isLayoutPersistent ? 'Mémorisation active' : 'Désactivée'}
+                  {isLayoutPersistent
+                    ? t('persistence_on', 'Mémorisation active')
+                    : t('persistence_off', 'Désactivée')}
                 </span>
               </div>
 
               <PillSwitchRow
                 id="btn-toggle-persistence"
-                label="Mémoriser taille & position"
-                sublabel="Restaure exactement vos fenêtres au lancement suivant"
+                label={t('persistence_title', 'Mémoriser taille & position').replace(/^🔘\s*/, '')}
+                sublabel={t('persistence_sub', 'Restaure exactement taille et position de chaque compte')}
                 checked={isLayoutPersistent}
                 onToggle={toggleLayoutPersistence}
                 badgeId="persistence-toggle-badge"
@@ -566,8 +569,8 @@ export const SettingsPanel: React.FC = () => {
 
               <PillSwitchRow
                 id="btn-toggle-auto-maximize"
-                label="Agrandir automatiquement"
-                sublabel="Ajuste le cadre à l'écran lors de l'ouverture"
+                label={t('auto_max_title', 'Agrandir automatiquement').replace(/^⛶\s*/, '')}
+                sublabel={t('auto_max_sub', "Ajuste le cadre à l'écran lors de l'ouverture")}
                 checked={isAutoMaximize}
                 onToggle={toggleAutoMaximize}
                 badgeId="auto-max-badge"
@@ -607,8 +610,25 @@ export const SettingsPanel: React.FC = () => {
 
         {activeRightTab === 'maintenance' && (
           <div className="flex flex-col gap-2.5">
-            <div id="mouse-hint-box" style={{ display: 'none' }} aria-hidden="true">
-              {mouseInfo?.name || ''}
+            <div
+              id="mouse-hint-box"
+              style={mouseInfo?.is_connected ? undefined : { display: 'none' }}
+              aria-hidden={!mouseInfo?.is_connected}
+              className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex items-center justify-between gap-2 text-[11.5px]"
+            >
+              <div className="min-w-0">
+                <div className="font-semibold text-[var(--text-primary)] truncate">
+                  🖱️ {mouseInfo?.name || 'Souris détectée'}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {mouseInfo?.has_side_buttons
+                    ? 'Boutons latéraux (Avant/Arrière) actifs pour naviguer entre comptes'
+                    : 'Navigation clavier (² / F1-F4) active'}
+                </div>
+              </div>
+              <span className="px-1.5 py-0.5 rounded bg-[var(--accent-muted)] text-[var(--accent)] text-[10.5px] font-semibold shrink-0">
+                {mouseInfo?.has_side_buttons ? 'XButton OK' : 'Active'}
+              </span>
             </div>
 
             {/* Captures & Enregistrement Vidéo */}
@@ -694,8 +714,19 @@ export const SettingsPanel: React.FC = () => {
               </button>
             </div>
 
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] pt-1">
-              Énergie & Matériel
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {t('header_power_hardware', 'Énergie & Matériel')}
+              </span>
+              <button
+                id="btn-comfort-session"
+                type="button"
+                onClick={activateComfortMode}
+                className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-[var(--accent-muted)] hover:opacity-90 border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer transition-opacity"
+                title="Active en 1 clic : Écran tablette OFF + Charge limitée 80% + Éco FPS arrière-plan"
+              >
+                Confort Session
+              </button>
             </div>
 
             <PillSwitchRow
@@ -733,7 +764,7 @@ export const SettingsPanel: React.FC = () => {
 
             <PillSwitchRow
               id="btn-mute"
-              label="Couper le son tablette"
+              label={t('label_mute', 'Couper le son tablette').replace(/^🔇\s*/, '')}
               checked={isMuted}
               onToggle={toggleMute}
             />
@@ -749,7 +780,11 @@ export const SettingsPanel: React.FC = () => {
                 } py-2 px-2.5 rounded-lg text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer`}
               >
                 <IconMonitor size={13} />
-                <span>{isMirrorActive ? 'Arrêter Miroir' : 'Miroir Appareil'}</span>
+                <span>
+                  {isMirrorActive
+                    ? t('btn_stop_mirror_label', 'Arrêter Miroir')
+                    : t('btn_mirror_hub', 'Miroir Appareil').replace(/^📱\s*/, '')}
+                </span>
               </button>
 
               <button
@@ -758,13 +793,15 @@ export const SettingsPanel: React.FC = () => {
                 onClick={triggerPowerButton}
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer text-left"
               >
-                <div>Bouton Power</div>
-                <div className="text-[11px] text-[var(--text-secondary)]">Allumer / Veille</div>
+                <div>{t('btn_power_short', 'Bouton Power')}</div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  {t('btn_power_state', 'Allumer / Veille')}
+                </div>
               </button>
             </div>
 
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] pt-1">
-              Diagnostic & Sauvegarde
+              {t('diag_backup_hdr', 'Diagnostic & Sauvegarde')}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -774,7 +811,7 @@ export const SettingsPanel: React.FC = () => {
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--accent)] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <IconActivity size={12} />
-                <span>Diagnostic 1-clic</span>
+                <span>{t('btn_diag_1click', 'Diagnostic 1-clic')}</span>
               </button>
 
               <button
@@ -783,7 +820,7 @@ export const SettingsPanel: React.FC = () => {
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <IconBook size={12} />
-                <span>Tuto Débogage USB</span>
+                <span>{t('btn_usb_tuto', 'Tuto Débogage USB')}</span>
               </button>
 
               <button
@@ -792,7 +829,7 @@ export const SettingsPanel: React.FC = () => {
                 onClick={triggerPurgeCache}
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                Vider le Cache
+                {t('label_purge_cache', 'Vider le Cache').replace(/^🧹\s*/, '')}
               </button>
 
               <button
@@ -801,7 +838,7 @@ export const SettingsPanel: React.FC = () => {
                 onClick={triggerResetAdb}
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                Redétecter USB
+                {t('label_reset_adb', 'Redétecter USB').replace(/^🔄\s*/, '')}
               </button>
 
               <button
@@ -810,7 +847,7 @@ export const SettingsPanel: React.FC = () => {
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <IconDownload size={12} />
-                <span>Exporter Config</span>
+                <span>{t('btn_export_cfg', 'Exporter Config')}</span>
               </button>
 
               <button
@@ -819,17 +856,17 @@ export const SettingsPanel: React.FC = () => {
                 className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <IconUpload size={12} />
-                <span>Importer Config</span>
+                <span>{t('btn_import_cfg', 'Importer Config')}</span>
               </button>
             </div>
 
             <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Accès Direct Comptes
+                  {t('slots_direct_title', 'Accès Direct Comptes')}
                 </span>
                 <span className="text-[11px] text-[var(--text-secondary)]">
-                  Cliquer pour changer
+                  {t('slots_direct_hint', 'Cliquer pour changer')}
                 </span>
               </div>
 
@@ -890,14 +927,14 @@ export const SettingsPanel: React.FC = () => {
                   onClick={() => loadAlmanaxData(true)}
                   className="px-2 py-1 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
                 >
-                  Actualiser
+                  {t('btn_refresh_devices', 'Actualiser').replace(/^🔄\s*/, '')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setAlmanaxDrawerOpen(true)}
                   className="px-2 py-1 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
                 >
-                  Ouvrir volet
+                  {t('open_drawer_btn', 'Ouvrir volet')}
                 </button>
               </div>
             </div>
@@ -937,7 +974,7 @@ export const SettingsPanel: React.FC = () => {
               >
                 <img id="almanax-today-img" alt="" className="hidden" />
                 <span id="almanax-today-qty" className="hidden" />
-                <span id="almanax-today-item">Chargement de l&apos;Almanax...</span>
+                <span id="almanax-today-item">{t('almanax_loading_short', "Chargement de l'Almanax...")}</span>
               </div>
             )}
 

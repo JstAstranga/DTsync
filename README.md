@@ -1,5 +1,8 @@
-﻿# DTSync — Multi-Comptes DOFUS Touch sur PC depuis Android Réel (USB & Wi-Fi)
+﻿# DTSync : Multi-Comptes DOFUS Touch sur PC depuis Android Réel (USB & Wi-Fi)
 
+**Français** | [English](README.en.md)
+
+[![CI](https://github.com/JstAstranga/DTsync/actions/workflows/ci.yml/badge.svg)](https://github.com/JstAstranga/DTsync/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6.svg)](#prérequis--installation)
 [![Android](https://img.shields.io/badge/Android-Uniquement_%7C_iOS_non_support%C3%A9-3DDC84.svg)](#prérequis--installation)
@@ -63,8 +66,10 @@
 
 ### Option 1 : Version portable (Windows 10 / 11 64-bit, Android uniquement)
 1. Téléchargez la dernière archive portable depuis l'onglet **Releases** et extrayez-la intégralement (gardez `tools/` à côté de `DTSync.exe`).
-2. Activez le **Débogage USB** sur votre smartphone ou tablette Android *(Android 10+ recommandé ; iPhone / iPad sous iOS non supportés)*.
-3. Lancez `DTSync.exe`, connectez votre appareil en USB ou en Wi-Fi, puis suivez le **[Guide Complet A à Z](docs/GUIDE_COMPLET_A_A_Z.md)**.
+2. *(Pour le clonage multi-comptes en 1 clic)* Vérifiez que **Java 17+** (`java`) est installé sur votre PC Windows pour l'exécution locale de `APKEditor.jar` et `uber-apk-signer.jar`.
+3. Activez le **Débogage USB** sur votre smartphone ou tablette Android *(Android 10+ recommandé ; iPhone / iPad sous iOS non supportés)*.
+4. Lancez `DTSync.exe`, connectez votre appareil en USB ou en Wi-Fi, puis suivez le **[Guide Complet A à Z](docs/GUIDE_COMPLET_A_A_Z.md)**.
+   > **Note Windows SmartScreen :** DTSync n'étant pas signé numériquement par un certificat payant, Windows Defender peut afficher *"Windows a protégé votre ordinateur"* au premier lancement. Cliquez sur **Informations complémentaires > Exécuter quand même**.
 
 ### Option 2 : Compiler depuis les sources (Développeurs)
 

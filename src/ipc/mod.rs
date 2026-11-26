@@ -71,6 +71,7 @@ pub enum UserEvent {
     CaptureStatus(String),
     DiagnosticResult(String),
     UsbDebugStatus(String),
+    UpdateAvailable(String),
 }
 
 #[derive(serde::Deserialize, Clone, Debug)]

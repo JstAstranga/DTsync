@@ -27,8 +27,16 @@ THIRD-PARTY TOOLS & INTELLECTUAL PROPERTY NOTICE
 1. Bundled Runtime Binaries (`tools/`, downloaded/distributed separately):
    - Android Debug Bridge (ADB / Android SDK Platform-Tools) is licensed
      under the Apache License 2.0 by Google LLC.
+     Official source: https://developer.android.com/tools/releases/platform-tools
    - scrcpy is licensed under the Apache License 2.0 by Genymobile / Romain Vimont.
-   - SDL is licensed under the zlib License.
+     Official source: https://github.com/Genymobile/scrcpy
+   - SDL3 is licensed under the zlib License (https://www.libsdl.org/license.php).
+   - FFmpeg libraries (`avcodec`, `avformat`, `avutil`, `swresample`, bundled with scrcpy)
+     and libusb-1.0 are licensed under the LGPL-2.1+ (see `tools/LICENSE.txt` / ffmpeg.org / libusb.info).
+   - APKEditor (`APKEditor.jar`, REAndroid/APKEditor) and uber-apk-signer
+     (`uber-apk-signer.jar`, patrickfav/uber-apk-signer) are licensed under the
+     Apache License 2.0.
+     Sources: https://github.com/REAndroid/APKEditor and https://github.com/patrickfav/uber-apk-signer
 
 2. Ankama & DOFUS Touch Notice:
    - DTSync is an independent, community open-source hardware display and window

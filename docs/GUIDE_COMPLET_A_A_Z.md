@@ -52,6 +52,8 @@ L'interface se divise en **5 blocs permanents** :
 | **`Connecter via Wi-Fi` / `Wi-Fi connecté`** | Ouvre la modale Wi-Fi complète (`QR Code`, `Câble USB 1 clic`, `Code à 6 chiffres`). Passe au vert (**`Wi-Fi connecté`**) dès qu'un appareil sans fil est actif. |
 | **Discord (`jstastranger`)** | Affiche le pseudo Discord de l'auteur avec son icône ; un clic le copie dans le presse-papiers. |
 | **`Donate`** | Ouvre directement la page de soutien PayPal dans votre navigateur par défaut (`seinsi@live.fr`). |
+| **`?` (Raccourcis)** | Ouvre l'aide-mémoire des raccourcis clavier & souris actifs (également accessible par la touche `?` hors saisie). |
+| **`↑ vX.Y.Z`** *(si mise à jour)* | Apparaît discrètement uniquement lorsqu'une version plus récente est publiée sur GitHub Releases. |
 | **`REC MM:SS`** *(si actif)* | N'apparaît que pendant un enregistrement vidéo `.mkv`. Affiche le chronomètre et stoppe la capture vidéo au clic. |
 | **`Santé`** | Lance le **Diagnostic Santé & Matériel** en 1 clic : teste le câble/port USB, la version Android, le niveau de batterie, la température et l'état du serveur ADB. |
 | **Menu Thèmes** | Bascule instantanément entre 11 thèmes : *Obsidian* (défaut), *Slate*, *Tactical*, *Amakna*, *Bonta*, *Brakmar*, *Pandala*, *Tokyo Night*, *Nord Frost*, *Catppuccin* et *Dracula*. |
@@ -181,7 +183,8 @@ Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authenti
 ### Cartes comptes (`Compte 1` à `Compte 4`)
 * **Badge raccourci (`F1` à `F4`)** : montre la touche de focus assignée à l'emplacement.
 * **Nom cliquable + crayon** : renommez chaque compte avec le pseudo de votre personnage (mémorisé automatiquement).
-* **Glisser-déposer (Drag & Drop)** : faites glisser un compte sur un autre compte du même appareil pour réordonner vos fenêtres et vos touches `F1`-`F4` selon votre **ordre d'initiative** en combat !
+* **Glisser-déposer & flèches `↑` / `↓`** : réordonnez vos comptes par glisser-déposer ou directement au clavier/clic via les flèches `↑` / `↓` selon votre **ordre d'initiative** en combat !
+* **Pastille couleur de classe** : cliquez sur le petit cercle coloré à côté du nom d'un compte pour lui associer la couleur de sa classe DOFUS Touch.
 * **Boutons selon l'état** :
   * *Si `Prêt`* : **`▶ Lancer`**.
   * *Si `En jeu`* : **`Afficher`** (ramène la fenêtre au premier plan), **icône appareil photo** (capture PNG de ce slot), **icône rechargement** (relance proprement le compte), **icône stop** (ferme ce compte).
@@ -283,6 +286,7 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 * **`Paysage (16:9)`** / **`Portrait (9:16)`** : force immédiatement l'orientation souhaitée.
 
 ### Énergie & Matériel
+* **`Confort Session`** *(1 clic)* : active simultanément l'extinction d'écran (`Alt+O`), le **Bypass USB 80%** et l'**Éco arrière-plan** pour optimiser une longue session.
 * **`Éteindre dalle tablette (Alt+O)`** : coupe l'écran physique de la tablette tout en continuant d'afficher et contrôler vos comptes sur PC. Évite le burn-in AMOLED/LCD et divise la chauffe et la consommation batterie.
 * **`Bypass USB 80%`** : active la protection de charge batterie (quand supportée par l'appareil) lors des sessions prolongées sur câble USB.
 * **`Clavier physique UHID`** : transmet vos touches PC nativement en tant que clavier matériel Android (`--keyboard=uhid`), évitant que le clavier tactile virtuel n'apparaisse à l'écran en jeu.
@@ -308,7 +312,8 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 
 ![Onglet Almanax Jour J et Prévisions 7 Jours](images/07-onglet-almanax.png)
 
-* **Basculer `1 Perso` / `Team x4`** : ajuste automatiquement les quantités affichées (`x1` ou `x4`) pour acheter vos ressources d'avance en HDV sans calcul mental.
+* **Basculer `1 Perso` / `Team xN`** : ajuste automatiquement les quantités affichées (`x1` ou selon la taille active de votre équipe) pour acheter vos ressources d'avance en HDV sans calcul mental.
+* **Bouton `Copier 7j`** : copie en 1 clic la liste de courses des 7 prochains jours dans votre presse-papiers, plus un bouton **`✓ Fait`** synchronisé avec l'onglet Tâches.
 * **Offrande d'aujourd'hui + 7 jours d'avance (`J` à `J+7`)** : icône officielle, nom du Méryde, ressource + quantité et bonus du jour.
 * **Fiche détaillée au clic** : cliquez sur n'importe quel jour pour lire le nom exact de la quête, la description complète du bonus et l'histoire du Méryde.
 * **`Ouvrir volet`** : ouvre le grand panneau latéral coulissant Almanax.

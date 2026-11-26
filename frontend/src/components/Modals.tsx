@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useI18n } from './I18nProvider';
-import { useDtsync, type GuideBrand, type WifiTabMode } from '../hooks/useDtsyncIpc';
+import { useDtsync, useDtsyncLogs, type GuideBrand, type WifiTabMode } from '../hooks/useDtsyncIpc';
 import {
   IconAlertTriangle,
   IconBook,
@@ -371,8 +371,11 @@ export const Modals: React.FC = () => {
     checkUsbDebugging,
     isWifiMode,
     openWifiConnectModal,
+    cycleHotkey,
+    slotHotkeys,
   } = useDtsync();
 
+  const { isLogsOpen, logsHeight } = useDtsyncLogs();
   const [teamName, setTeamName] = useState('');
   const [teamIcon, setTeamIcon] = useState('⚔️');
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
@@ -387,13 +390,22 @@ export const Modals: React.FC = () => {
     detail: 'Débogage USB non activé ou aucun câble data détecté.',
   };
 
+  const tRef = React.useRef(t);
+  tRef.current = t;
+
   useEffect(() => {
-    if (activeModal === 'usb-guide' || activeModal === 'wifi') {
+    if (activeModal === 'usb-guide') {
       const shouldExpand =
         effectiveUsbStatus.state !== 'usb_ready' && effectiveUsbStatus.state !== 'wifi_only';
-      setShowUsbTutoInModal(activeModal === 'usb-guide' ? shouldExpand : effectiveUsbStatus.state === 'not_detected' || effectiveUsbStatus.state === 'unauthorized');
+      setShowUsbTutoInModal(shouldExpand);
+    } else if (activeModal === 'wifi') {
+      setShowUsbTutoInModal(
+        wifiTabMode === 'auto' &&
+          (effectiveUsbStatus.state === 'not_detected' ||
+            effectiveUsbStatus.state === 'unauthorized'),
+      );
     }
-  }, [activeModal, effectiveUsbStatus.state]);
+  }, [activeModal, wifiTabMode, effectiveUsbStatus.state]);
 
   useEffect(() => {
     if (wifiDetectedIp && !wifiPairIp) {
@@ -408,7 +420,7 @@ export const Modals: React.FC = () => {
         setTeamIcon(editingTeam.icon || '⚔️');
         setTeamMembers(editingTeam.members || []);
       } else {
-        setTeamName(t('btn_new_team', 'Nouvelle Team'));
+        setTeamName(tRef.current('btn_new_team', 'Nouvelle Team'));
         setTeamIcon('⚔️');
         setTeamMembers([]);
       }
@@ -416,7 +428,7 @@ export const Modals: React.FC = () => {
     if (activeModal === 'save-preset') {
       setPresetNameInput('');
     }
-  }, [activeModal, editingTeam, t]);
+  }, [activeModal, editingTeam]);
 
   const effectiveDevices =
     multiDevices.length > 0
@@ -727,7 +739,7 @@ export const Modals: React.FC = () => {
               <div className="flex items-center gap-2">
                 <IconWifi size={16} className="text-[var(--accent)]" />
                 <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
-                  Connexion Wi-Fi sans fil
+                  {t('wifi_modal_title', 'Connexion Wi-Fi sans fil')}
                 </h3>
               </div>
               <button
@@ -741,14 +753,16 @@ export const Modals: React.FC = () => {
             </div>
 
             <div className="modal-body-content p-4 flex flex-col gap-3.5 text-[12px]">
-              {/* Top Live USB Debug Test + inline Tutorial when needed */}
-              <UsbDebugTestBanner
-                status={effectiveUsbStatus}
-                isTesting={isTestingUsb}
-                onTest={checkUsbDebugging}
-                tutorialOpen={showUsbTutoInModal}
-                onToggleTutorial={() => setShowUsbTutoInModal((v) => !v)}
-              />
+              {/* Top Live USB Debug Test + inline Tutorial when relevant (never frighten QR/6-digit users with missing USB cable warning) */}
+              {(wifiTabMode === 'auto' || effectiveUsbStatus.state !== 'not_detected') && (
+                <UsbDebugTestBanner
+                  status={effectiveUsbStatus}
+                  isTesting={isTestingUsb}
+                  onTest={checkUsbDebugging}
+                  tutorialOpen={showUsbTutoInModal}
+                  onToggleTutorial={() => setShowUsbTutoInModal((v) => !v)}
+                />
+              )}
 
               {showUsbTutoInModal && (
                 <div className="rounded-xl bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-3 flex flex-col gap-2">
@@ -1215,6 +1229,8 @@ export const Modals: React.FC = () => {
         <div className="modal-backdrop" onClick={closeModal}>
           <form
             id="team-modal"
+            role="dialog"
+            aria-modal="true"
             onSubmit={handleSaveTeam}
             className="modal-panel max-w-lg"
             onClick={(e) => e.stopPropagation()}
@@ -1226,6 +1242,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1361,6 +1378,8 @@ export const Modals: React.FC = () => {
         <div className="modal-backdrop" onClick={closeModal}>
           <div
             id="delete-team-modal"
+            role="dialog"
+            aria-modal="true"
             className="modal-panel max-w-md"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1371,6 +1390,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1419,7 +1439,12 @@ export const Modals: React.FC = () => {
       {/* 6. Delete Clone Confirmation Modal */}
       {activeModal === 'delete-clone' && deletingClone && (
         <div className="modal-backdrop" onClick={closeModal}>
-          <div className="modal-panel max-w-md" onClick={(e) => e.stopPropagation()}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="modal-panel max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-[14px] font-semibold text-red-400">
                 Supprimer le profil cloné ?
@@ -1427,6 +1452,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1473,6 +1499,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1513,6 +1540,8 @@ export const Modals: React.FC = () => {
         <div className="modal-backdrop" onClick={closeModal}>
           <form
             id="save-preset-modal"
+            role="dialog"
+            aria-modal="true"
             onSubmit={(e) => {
               e.preventDefault();
               saveCustomPreset(presetNameInput);
@@ -1525,6 +1554,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1570,6 +1600,8 @@ export const Modals: React.FC = () => {
         <div className="modal-backdrop" onClick={closeModal}>
           <div
             id="fairplay-modal"
+            role="dialog"
+            aria-modal="true"
             className="modal-panel max-w-lg"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1583,6 +1615,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1632,6 +1665,8 @@ export const Modals: React.FC = () => {
         <div className="modal-backdrop" onClick={closeModal}>
           <div
             id="almanax-detail-modal"
+            role="dialog"
+            aria-modal="true"
             className="modal-panel max-w-md"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1642,6 +1677,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                aria-label="Fermer"
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1907,25 +1943,72 @@ export const Modals: React.FC = () => {
                 onClick={closeModal}
                 className="px-4 py-1.5 rounded-md text-[12px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
               >
-                Fermer
+                {t('close_label', 'Fermer')}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Bottom-Right Toasts (never overlapping top telemetry or footer) */}
+      {/* 12. Keyboard & Mouse Shortcuts Overview Modal ('?') */}
+      {activeModal === 'shortcuts' && (
+        <div className="modal-backdrop" onClick={closeModal}>
+          <div
+            id="shortcuts-modal"
+            role="dialog"
+            aria-modal="true"
+            className="modal-panel max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                ⌨️ Raccourcis Clavier &amp; Souris
+              </h3>
+              <button
+                type="button"
+                onClick={closeModal}
+                aria-label={t('close_label', 'Fermer')}
+                className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-body-content p-4 flex flex-col gap-2 text-[12px]">
+              {[
+                { key: cycleHotkey, desc: 'Compte suivant (Shift + touche = précédent)' },
+                { key: `${slotHotkeys[1] || 'F1'} / ${slotHotkeys[2] || 'F2'} / ${slotHotkeys[3] || 'F3'} / ${slotHotkeys[4] || 'F4'}`, desc: 'Focus direct sur les comptes 1 à 4' },
+                { key: 'Boutons latéraux souris', desc: 'Défiler vers compte suivant / précédent' },
+                { key: 'Alt + O', desc: 'Allumer / Éteindre la dalle physique tablette' },
+                { key: '?', desc: 'Ouvrir / fermer cet aide-mémoire' },
+                { key: 'Échap (Escape)', desc: 'Fermer la fenêtre ou le tiroir ouvert' },
+              ].map((row) => (
+                <div
+                  key={row.desc}
+                  className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 py-2 flex items-center justify-between gap-3"
+                >
+                  <span className="text-[var(--text-secondary)]">{row.desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-strong)] font-mono text-[11px] font-semibold text-[var(--accent)] shrink-0">
+                    {row.key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Right Toasts (never overlapping top telemetry or expanded footer journal) */}
       <div
         id="toast-container"
         aria-live="polite"
-        className="fixed bottom-[44px] right-[18px] z-[1100] flex flex-col gap-2 pointer-events-none max-w-sm"
+        style={{ bottom: isLogsOpen ? `${Math.min(logsHeight + 52, 420)}px` : '44px' }}
+        className="fixed right-[18px] z-[1100] flex flex-col gap-2 pointer-events-none max-w-sm transition-[bottom] duration-150"
       >
         {toasts.map((toast) => (
-          <button
+          <div
             key={toast.id}
-            type="button"
-            onClick={() => dismissToast(toast.id)}
-            className="pointer-events-auto text-left rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] px-3 py-2 shadow-xl flex items-center gap-2 text-[11.5px] text-[var(--text-primary)] cursor-pointer"
+            role="status"
+            className="pointer-events-auto rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] px-3 py-2 shadow-xl flex items-center gap-2 text-[11.5px] text-[var(--text-primary)]"
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
@@ -1936,8 +2019,33 @@ export const Modals: React.FC = () => {
                     : 'bg-[var(--accent)]'
               }`}
             />
-            <span>{toast.message}</span>
-          </button>
+            <span className="flex-1 min-w-0">{toast.message}</span>
+            {toast.actions && toast.actions.length > 0 && (
+              <div className="flex items-center gap-1 shrink-0">
+                {toast.actions.map((act) => (
+                  <button
+                    key={act.label}
+                    type="button"
+                    onClick={() => {
+                      act.onClick();
+                      dismissToast(toast.id);
+                    }}
+                    className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
+                  >
+                    {act.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              aria-label={t('close_label', 'Fermer')}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer text-[11px] px-1 shrink-0"
+            >
+              ✕
+            </button>
+          </div>
         ))}
       </div>
     </>

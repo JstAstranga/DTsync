@@ -497,13 +497,13 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 let _ = adb_ref.uninstall_package(&serial, 0, &target_pkg).await;
                 let legacy_pkg = format!("com.ankama.dofustouch.dtsync{}", clone_num);
                 let _ = adb_ref.uninstall_package(&serial, 0, &legacy_pkg).await;
-                if user_id != 0 {
+                // Only touch `com.ankama.dofustouch` inside true secondary Android profiles (Work/Island/Clone >= 10),
+                // never for User 0 APK clone slot IDs (2..=4).
+                if should_uninstall_profile_main_package(user_id) {
                     let _ = adb_ref
                         .uninstall_package(&serial, user_id, "com.ankama.dofustouch")
                         .await;
-                    if user_id >= 10
-                        && let Ok(pm_out) = adb_ref.shell_async(&serial, &["pm", "list", "users"]).await
-                    {
+                    if let Ok(pm_out) = adb_ref.shell_async(&serial, &["pm", "list", "users"]).await {
                         let users = crate::adb::users::parse_raw_users(&pm_out);
                         if let Some(u) = users.iter().find(|u| u.id == user_id) {
                             let lower_name = u.raw_name.to_lowercase();
@@ -791,4 +791,10 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
         }
         _ => false,
     }
+}
+
+/// Returns true only for true secondary Android profiles (Work/Island/Clone >= 10),
+/// never for User 0 APK clone slot numbers (2..=4).
+pub fn should_uninstall_profile_main_package(user_id: u32) -> bool {
+    user_id >= 10
 }
