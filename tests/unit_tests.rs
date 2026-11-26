@@ -818,14 +818,19 @@ static PLACEMENT_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn test_window_placement_save_and_retrieve_helper() {
     let _lock = PLACEMENT_TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
-    use dtsync::window::placement::{save_placement_for_account, get_placement_for_account, set_layout_persistence_enabled, WindowPlacement};
+    use dtsync::window::placement::{
+        get_placement_for_account, get_work_area, save_placement_for_account,
+        set_layout_persistence_enabled, WindowPlacement,
+    };
 
     set_layout_persistence_enabled(true);
+    let (wx, wy, _, _) = get_work_area();
+    // Use 16:9 coordinates strictly inside minimum 800x600 headless CI monitors
     let placement = WindowPlacement {
-        x: 250,
-        y: 120,
-        width: 1600,
-        height: 900,
+        x: wx + 40,
+        y: wy + 30,
+        width: 640,
+        height: 360,
         is_maximized: false,
     };
     let res = save_placement_for_account("test_account_slot", placement);
@@ -842,16 +847,19 @@ fn test_window_placement_save_and_retrieve_helper() {
 fn test_scrcpy_builder_uses_saved_placement_coordinates() {
     let _lock = PLACEMENT_TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
     use dtsync::scrcpy::builder::build_instance_args;
-    use dtsync::scrcpy::{QualityPreset, DisplayModePreset, CameraZoomMode};
-    use dtsync::window::placement::{save_placement_for_account, set_layout_persistence_enabled, WindowPlacement};
+    use dtsync::scrcpy::{CameraZoomMode, DisplayModePreset, QualityPreset};
+    use dtsync::window::placement::{
+        get_work_area, save_placement_for_account, set_layout_persistence_enabled, WindowPlacement,
+    };
 
     set_layout_persistence_enabled(true);
-    // Save placement for user_0
+    let (wx, wy, _, _) = get_work_area();
+    // Save 16:9 placement fitting comfortably inside any 800x600+ monitor (including CI VMs)
     let saved = WindowPlacement {
-        x: 55,
-        y: 77,
-        width: 1440,
-        height: 810,
+        x: wx + 55,
+        y: wy + 77,
+        width: 640,
+        height: 360,
         is_maximized: false,
     };
     let _ = save_placement_for_account("user_0", saved);
@@ -867,10 +875,10 @@ fn test_scrcpy_builder_uses_saved_placement_coordinates() {
         true,
     );
 
-    assert!(args.contains(&"--window-x=55".to_string()));
-    assert!(args.contains(&"--window-y=77".to_string()));
-    assert!(args.contains(&"--window-width=1440".to_string()));
-    assert!(args.contains(&"--window-height=810".to_string()));
+    assert!(args.contains(&format!("--window-x={}", wx + 55)));
+    assert!(args.contains(&format!("--window-y={}", wy + 77)));
+    assert!(args.contains(&"--window-width=640".to_string()));
+    assert!(args.contains(&"--window-height=360".to_string()));
 }
 
 #[test]
