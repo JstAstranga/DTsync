@@ -261,8 +261,13 @@ fn is_generic_device_label(s: &str) -> bool {
         || trimmed.eq_ignore_ascii_case("appareil android")
 }
 
+fn is_real_hw_serial(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty() && !t.contains(':') && !t.contains("_adb-tls-connect") && !is_valid_ipv4(t)
+}
+
 fn is_same_saved_device(a: &SavedDevice, b: &SavedDevice) -> bool {
-    if !a.hw_serial.is_empty() && !b.hw_serial.is_empty() {
+    if is_real_hw_serial(&a.hw_serial) && is_real_hw_serial(&b.hw_serial) {
         return a.hw_serial == b.hw_serial;
     }
     if (!a.ip.is_empty() && a.ip == b.ip) || a.id == b.id {
@@ -283,6 +288,10 @@ fn is_same_saved_device(a: &SavedDevice, b: &SavedDevice) -> bool {
 }
 
 fn merge_saved_device(existing: &mut SavedDevice, dev: SavedDevice) {
+    if !is_real_hw_serial(&existing.hw_serial) {
+        existing.hw_serial.clear();
+    }
+
     let ip_changed = !dev.ip.is_empty() && dev.ip != existing.ip;
     let is_newer = dev.last_seen >= existing.last_seen || existing.ip.is_empty();
 
@@ -290,19 +299,19 @@ fn merge_saved_device(existing: &mut SavedDevice, dev: SavedDevice) {
         existing.ip = dev.ip.clone();
         existing.port = if dev.port != 0 { dev.port } else { 5555 };
         existing.id = format!("{}:{}", existing.ip, existing.port);
-    } else if dev.port == 5555 || existing.port == 0 {
-        existing.port = 5555;
-        if !existing.ip.is_empty() {
-            existing.id = format!("{}:5555", existing.ip);
-        }
-    } else if is_newer && dev.port != 0 && existing.port != 5555 {
+    } else if is_newer && dev.port != 0 {
         existing.port = dev.port;
+        if !existing.ip.is_empty() {
+            existing.id = format!("{}:{}", existing.ip, existing.port);
+        }
+    } else if existing.port == 0 {
+        existing.port = if dev.port != 0 { dev.port } else { 5555 };
         if !existing.ip.is_empty() {
             existing.id = format!("{}:{}", existing.ip, existing.port);
         }
     }
 
-    if !dev.hw_serial.is_empty() && existing.hw_serial.is_empty() {
+    if is_real_hw_serial(&dev.hw_serial) && !is_real_hw_serial(&existing.hw_serial) {
         existing.hw_serial = dev.hw_serial;
     }
     if (!is_generic_device_label(&dev.name) && dev.name != existing.name)

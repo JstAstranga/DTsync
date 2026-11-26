@@ -1,0 +1,2 @@
+# Ignore compiled Vite singlefile bundle in GitHub language statistics (keeps Rust & TypeScript accurate)
+src/ui/index.html linguist-generated=true

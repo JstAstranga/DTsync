@@ -2,6 +2,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6.svg)](#prérequis--installation)
+[![Android](https://img.shields.io/badge/Android-Uniquement_%7C_iOS_non_support%C3%A9-3DDC84.svg)](#prérequis--installation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
 [![Fair-Play](https://img.shields.io/badge/Ankama%20CGU-Matériel%20Réel%20%7C%201%20Clic%20%3D%201%20Action-00B894.svg)](docs/CGU_ANKAMA_ET_CONFORMITE.md)
 
@@ -9,6 +10,12 @@
 
 **Zéro émulateur. Zéro bot. Zéro macro. 1 clic = 1 action sur 1 compte.**
 
+> [!IMPORTANT]
+> ### Compatibilité : Android & Windows uniquement (iOS non supporté)
+> DTSync fonctionne **exclusivement sur PC Windows 10 / 11 (64-bit) avec un smartphone ou une tablette Android** (via Google ADB et `scrcpy`).
+> **Les appareils Apple iOS (iPhone / iPad) et macOS / Linux ne sont pas compatibles.**
+
+> [!NOTE]
 > **Transparence :** DTSync est un outil communautaire indépendant. Il n'est ni affilié à, ni sponsorisé par, ni officiellement approuvé par Ankama Games. Voir [docs/CGU_ANKAMA_ET_CONFORMITE.md](docs/CGU_ANKAMA_ET_CONFORMITE.md).
 
 ![Dashboard Principal DTSync](docs/images/01-dashboard-principal.png)
@@ -27,8 +34,8 @@
 ## Fonctionnalités principales
 
 * **100 % matériel Android réel (Zéro Émulateur)** : DOFUS Touch tourne nativement sur le processeur de votre appareil Android. Votre PC affiche simplement des fenêtres à faible latence via **Google ADB** et **scrcpy**.
-* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, aucune synchronisation de clics entre comptes, aucune lecture mémoire ni injection DLL. Les raccourcis (`F1`-`F4`, `²`, boutons latéraux souris) changent uniquement la fenêtre active.
-* **Multi-Appareils & Multi-Comptes (jusqu'à 4 comptes par appareil)** : regroupez vos comptes via profil principal (`User 0`), profil professionnel (*Island / Shelter*) et emplacements isolés sur un ou plusieurs appareils USB/Wi-Fi.
+* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, ni contrôle simultané de plusieurs comptes. Les raccourcis (`F1`-`F4`, `²`, boutons latéraux souris) changent uniquement la fenêtre active au premier plan.
+* **Multi-Appareils & Clonage natif en 1 clic (jusqu'à 4 comptes par appareil)** : sans avoir besoin d'installer Island ou Shelter, cliquez simplement sur **`Préparer (1 clic)`** dans DTSync pour isoler jusqu'à 3 comptes additionnels depuis l'application officielle déjà présente sur votre appareil (extraction locale, isolation du package, signature locale et installation ADB automatique). Les profils déjà existants (*Profil Pro*, *Island*, *Shelter*, *Double Application*) restent également détectés automatiquement.
 * **Assistant USB & Wi-Fi complet** : test live du débogage USB (`Guide USB`), plus connexion Wi-Fi par **QR Code (Android 11+)**, **Câble USB en 1 clic**, **Code à 6 chiffres** ou **Scanner réseau LAN**.
 * **Qualité & Performance temps réel** : encodage **H.264 / H.265** jusqu'à **120 FPS**, compteurs temps réel (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, `FPS` live via `scrcpy --print-fps`, `NET`, `LAT`), agencement **Grille** ou **Focus (72 % + vignettes)** et mémorisation de position.
 * **Protection matérielle & médias** : extinction de l'écran tactile pendant le jeu PC (`Alt+O`), **Bypass USB 80 %**, clavier physique direct **UHID**, **Capture PNG** et **Enregistrement vidéo `.mkv`** intégrés.
@@ -54,9 +61,9 @@
 
 ## Prérequis & Installation
 
-### Option 1 : Version portable (Windows 10 / 11 64-bit)
+### Option 1 : Version portable (Windows 10 / 11 64-bit, Android uniquement)
 1. Téléchargez la dernière archive portable depuis l'onglet **Releases** et extrayez-la intégralement (gardez `tools/` à côté de `DTSync.exe`).
-2. Activez le **Débogage USB** sur votre smartphone ou tablette Android.
+2. Activez le **Débogage USB** sur votre smartphone ou tablette Android *(Android 10+ recommandé ; iPhone / iPad sous iOS non supportés)*.
 3. Lancez `DTSync.exe`, connectez votre appareil en USB ou en Wi-Fi, puis suivez le **[Guide Complet A à Z](docs/GUIDE_COMPLET_A_A_Z.md)**.
 
 ### Option 2 : Compiler depuis les sources (Développeurs)

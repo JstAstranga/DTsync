@@ -14,17 +14,16 @@ Contrairement aux émulateurs Android sur PC (BlueStacks, LDPlayer, Nox, MuMu, e
 
 ---
 
-## 2. Règle d'or respectée par le code : 1 clic = 1 action sur 1 compte
+## 2. Règle d'or : 1 clic = 1 action sur 1 compte
 
-L'architecture de DTSync interdit par conception toute forme de jeu automatisé ou multiplié :
+DTSync sert uniquement à afficher vos écrans Android sur PC et à passer rapidement d'une fenêtre à l'autre :
 
-| Pratique interdite par les CGU | Comportement vérifiable dans DTSync |
+| Principe Fair-Play | Fonctionnement dans DTSync |
 | :--- | :--- |
-| **Bots, macros & scripts** | **Strictement absent.** DTSync n'analyse jamais l'écran (aucun OCR, aucune détection de pixels, aucun bot de combat/récolte/HDV). |
-| **Synchronisation / Broadcasting de clics** | **Strictement absent.** Chaque clic souris ou touche clavier n'est envoyé qu'à la **seule fenêtre scrcpy actuellement active au premier plan**. Il n'existe aucune duplication d'entrées vers d'autres comptes. |
-| **Injection DLL / Lecture mémoire** | **Strictement absent.** DTSync ne lit pas la mémoire du jeu, ne modifie aucune bibliothèque et n'injecte aucun module dans le processus du jeu. |
-| **Interception / Altération réseau** | **Strictement absent.** DTSync ne place aucun proxy devant le trafic vers les serveurs Ankama. Les flux vidéo/input entre le PC et votre tablette passent uniquement par votre câble USB ou votre réseau local via `127.0.0.1` / tunnel ADB. |
-| **Contournement des limites serveur** | **Strictement absent.** Chaque compte se connecte avec ses propres identifiants légitimes depuis votre appareil physique réel. |
+| **Jeu 100 % manuel** | Aucun bot, aucune macro, aucune action automatique : vous jouez chaque personnage vous-même. |
+| **Un seul compte contrôlé à la fois** | Chaque clic souris ou touche clavier n'agit que sur la **seule fenêtre active au premier plan**, jamais sur plusieurs comptes en même temps. |
+| **Aucun émulateur** | Le jeu tourne directement sur votre vrai smartphone ou tablette Android, pas sur un PC virtuel. |
+| **Application & connexion officielles** | Vos comptes restent connectés directement sur votre appareil Android avec vos identifiants légitimes, et le code source est entièrement ouvert. |
 
 ---
 
@@ -42,7 +41,7 @@ DTSync propose uniquement des **raccourcis de changement de fenêtre Windows** (
 
 Pour afficher plusieurs comptes côte à côte sur un même moniteur PC depuis votre tablette ou téléphone :
 
-1. **Profils attachés Android natifs** : DTSync détecte votre compte principal (`User 0`), votre profil professionnel Android (ex. *Island* / *Shelter*) et vos emplacements isolés sur l'appareil physique.
+1. **Clonage local en 1 clic & profils attachés** : DTSync lance votre compte principal officiel (`User 0`) et permet de préparer directement en 1 clic jusqu'à 3 emplacements isolés depuis l'application déjà installée sur votre tablette (sans nécessiter d'outil tiers ni de Second Espace). Il reste également compatible avec un profil professionnel Android déjà configuré (ex. *Island* / *Shelter*).
 2. **Affichages virtuels isolés (`--new-display`)** : Chaque session ouvre un affichage virtuel Android natif via `scrcpy` sur son propre port local (`127.0.0.1`), sans modifier les fichiers de jeu sur les serveurs.
 3. **Écran physique éteint & protection batterie** : L'option d'extinction de dalle (`--turn-screen-off`) et le bridage de charge à 80 % utilisent uniquement les commandes système Android standard pour préserver la batterie et éviter la surchauffe de votre matériel lors des longues sessions.
 

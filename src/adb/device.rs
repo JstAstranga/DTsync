@@ -236,8 +236,10 @@ impl AdbClient {
             hw_prop.to_string()
         } else if !boot_prop.is_empty() && boot_prop != "unknown" {
             boot_prop.to_string()
-        } else {
+        } else if !serial.contains(':') && !serial.contains("_adb-tls-connect") {
             serial.to_string()
+        } else {
+            String::new()
         };
         info.hw_serial = hw_serial;
 

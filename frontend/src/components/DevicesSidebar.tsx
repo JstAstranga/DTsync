@@ -122,6 +122,33 @@ export const DevicesSidebar: React.FC = () => {
     return [];
   }, [multiDevices, deviceInfo, vitals, accountsDetected]);
 
+  const connectedDevicesCount = useMemo(() => {
+    return effectiveDevices.filter((d) => d.is_connected && !d.is_paused).length;
+  }, [effectiveDevices]);
+
+  const disconnectedSavedDevices = useMemo(() => {
+    return savedDevices.filter((sd) => {
+      const sdIp = (sd.ip || '').trim();
+      const sdModel = (sd.model || '').trim().toLowerCase();
+      const sdName = (sd.name || '').trim().toLowerCase();
+      return !effectiveDevices.some((dev) => {
+        if (!dev.is_connected || dev.is_paused) return false;
+        if (dev.serial === sd.id) return true;
+        if (sdIp && (dev.serial === sdIp || dev.serial.startsWith(`${sdIp}:`))) return true;
+        const isDevWifi =
+          dev.serial.includes(':') ||
+          (dev.connection_type || '').toLowerCase().includes('wi-fi');
+        if (isDevWifi) {
+          const dModel = (dev.model || '').trim().toLowerCase();
+          const dCustom = (dev.custom_name || '').trim().toLowerCase();
+          if (sdModel && dModel && sdModel === dModel) return true;
+          if (sdName && (dCustom === sdName || dModel === sdName)) return true;
+        }
+        return false;
+      });
+    });
+  }, [savedDevices, effectiveDevices]);
+
   const readyCount = useMemo(() => {
     const allAccounts = effectiveDevices.flatMap((d) => d.accounts || []);
     return allAccounts.filter((a) => a.state === 'Ready').length;
@@ -213,17 +240,26 @@ export const DevicesSidebar: React.FC = () => {
         className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex flex-col gap-2 shrink-0"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
               {t('devices_label', 'Appareils')}
             </h2>
             <span
-              id="panel-detected-count"
-              className="px-2 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent)] tabular-nums shrink-0"
-              title={t('panel_detected_count', 'Comptes Détectés')}
+              id="panel-devices-count"
+              className="px-1.5 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] tabular-nums shrink-0"
+              title={`${connectedDevicesCount} appareil(s) connecté(s)`}
             >
-              {readyCount}/{totalSlotsCount}
+              {connectedDevicesCount}
             </span>
+            {effectiveDevices.length > 0 && (
+              <span
+                id="panel-detected-count"
+                className="px-2 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent)] tabular-nums shrink-0 whitespace-nowrap"
+                title={t('panel_detected_count', 'Comptes Détectés')}
+              >
+                {readyCount}/{totalSlotsCount} comptes
+              </span>
+            )}
           </div>
 
           <button
@@ -347,12 +383,12 @@ export const DevicesSidebar: React.FC = () => {
               </div>
             </div>
 
-            {savedDevices.length > 0 && (
+            {disconnectedSavedDevices.length > 0 && (
               <div className="shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3 flex flex-col gap-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   Appareils Wi-Fi enregistrés
                 </div>
-                {savedDevices.map((sd) => (
+                {disconnectedSavedDevices.map((sd) => (
                   <div
                     key={sd.id}
                     className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2.5 py-1.5"
@@ -806,13 +842,13 @@ export const DevicesSidebar: React.FC = () => {
           })
         )}
 
-        {effectiveDevices.length > 0 && savedDevices.length > 0 && (
+        {effectiveDevices.length > 0 && disconnectedSavedDevices.length > 0 && (
           <div className="saved-devices-secondary-card shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-1.5">
             <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               <span>Appareils Wi-Fi mémorisés</span>
-              <span>{savedDevices.length}</span>
+              <span>{disconnectedSavedDevices.length}</span>
             </div>
-            {savedDevices.map((sd) => (
+            {disconnectedSavedDevices.map((sd) => (
               <div
                 key={sd.id}
                 className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2 py-1.5 text-[12px]"

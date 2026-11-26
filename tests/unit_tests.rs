@@ -3526,6 +3526,41 @@ fn test_saved_devices_deduplicate_same_model_across_dhcp_ip_change() {
 }
 
 #[test]
+fn test_saved_devices_deduplicate_transient_wifi_port_hw_serial() {
+    use dtsync::adb::wifi::{deduplicate_saved_devices, SavedDevice};
+
+    let older_port = SavedDevice {
+        id: "192.0.2.48:34387".to_string(),
+        name: "SM T220".to_string(),
+        model: "SM T220".to_string(),
+        ip: "192.0.2.48".to_string(),
+        port: 34387,
+        connection_type: "Wi-Fi".to_string(),
+        last_seen: 1795701060,
+        auto_connect: false,
+        hw_serial: "192.0.2.48:34387".to_string(),
+    };
+    let newer_port = SavedDevice {
+        id: "192.0.2.48:44725".to_string(),
+        name: "SM T220".to_string(),
+        model: "SM T220".to_string(),
+        ip: "192.0.2.48".to_string(),
+        port: 44725,
+        connection_type: "Wi-Fi".to_string(),
+        last_seen: 1795701065,
+        auto_connect: false,
+        hw_serial: "192.0.2.48:44725".to_string(),
+    };
+
+    let (deduped, changed) = deduplicate_saved_devices(vec![older_port, newer_port]);
+    assert!(changed, "Same Wi-Fi tablet across Android Wireless Debugging port rotations must merge");
+    assert_eq!(deduped.len(), 1);
+    assert_eq!(deduped[0].id, "192.0.2.48:44725");
+    assert_eq!(deduped[0].port, 44725);
+    assert_eq!(deduped[0].hw_serial, "", "Transient ip:port must not remain stored as hw_serial");
+}
+
+#[test]
 fn test_ui_multi_device_scroll_and_delete_device_controls() {
     let html = include_str!("../src/ui/index.html");
     let sidebar_tsx = include_str!("../frontend/src/components/DevicesSidebar.tsx");

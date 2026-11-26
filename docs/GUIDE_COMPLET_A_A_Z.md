@@ -2,6 +2,8 @@
 
 Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque réglage** de **DTSync** pour jouer à **DOFUS Touch** en multi-comptes sur PC depuis vos vrais appareils Android (USB et Wi-Fi).
 
+> **Compatibilité :** PC **Windows 10 / 11 (64-bit)** + smartphone ou tablette **Android uniquement** *(les iPhone / iPad sous iOS ne sont pas compatibles avec ADB et `scrcpy`)*.
+
 > Conformité Fair-Play : consultez [CGU Ankama & Conformité Technique](CGU_ANKAMA_ET_CONFORMITE.md). DTSync n'exécute aucun émulateur, aucun bot et aucune macro : **1 clic = 1 action humaine sur 1 compte**.
 
 ---
@@ -48,6 +50,8 @@ L'interface se divise en **5 blocs permanents** :
 | **`100% CGU`** | Ouvre la fenêtre **Charte Fair-Play & Conformité Ankama** expliquant le fonctionnement 100 % matériel réel et manuel (`1 clic = 1 action`). |
 | **`Guide USB`** | Ouvre l'assistant USB avec **test automatique en temps réel**. Affiche un badge vert **`USB OK`** dès qu'un câble data avec débogage USB autorisé est détecté, ou ambre **`Autoriser`** si la tablette attend votre confirmation RSA à l'écran. |
 | **`Connecter via Wi-Fi` / `Wi-Fi connecté`** | Ouvre la modale Wi-Fi complète (`QR Code`, `Câble USB 1 clic`, `Code à 6 chiffres`). Passe au vert (**`Wi-Fi connecté`**) dès qu'un appareil sans fil est actif. |
+| **Discord (`jstastranger`)** | Affiche le pseudo Discord de l'auteur avec son icône ; un clic le copie dans le presse-papiers. |
+| **`Donate`** | Ouvre directement la page de soutien PayPal dans votre navigateur par défaut (`seinsi@live.fr`). |
 | **`REC MM:SS`** *(si actif)* | N'apparaît que pendant un enregistrement vidéo `.mkv`. Affiche le chronomètre et stoppe la capture vidéo au clic. |
 | **`Santé`** | Lance le **Diagnostic Santé & Matériel** en 1 clic : teste le câble/port USB, la version Android, le niveau de batterie, la température et l'état du serveur ADB. |
 | **Menu Thèmes** | Bascule instantanément entre 11 thèmes : *Obsidian* (défaut), *Slate*, *Tactical*, *Amakna*, *Bonta*, *Brakmar*, *Pandala*, *Tokyo Night*, *Nord Frost*, *Catppuccin* et *Dracula*. |
@@ -128,11 +132,23 @@ Cliquez sur **`Guide`** (colonne de gauche) ou **`Guide comptes`** (au centre) :
 
 ![Architecture Multi-Comptes et Connexion OAuth](images/04-multi-comptes-oauth.png)
 
-### Fonctionnement Android multi-fenêtres
-Pour afficher plusieurs fenêtres DOFUS Touch côte à côte sans fermer les autres, Android utilise des **profils attachés simultanés** (`User 0` principal + profil professionnel *Island / Shelter* + emplacements isolés), contrairement au *Second Espace* complet qui masque les autres sessions.
+### Clonage natif en 1 clic dans DTSync (sans Island ni Shelter obligatoires)
 
-* **Compte 1 (Application officielle)** : version Play Store installée sur le profil principal (`User 0`).
-* **Compte 2 / 3 / 4 (`Préparer Compte 2 / 3 / 4`)** : permet de préparer en 1 clic jusqu'à 4 sessions indépendantes sur le même appareil (sans inclure aucun fichier de jeu dans le code source de DTSync : le système duplique localement l'application officielle déjà présente sur votre tablette).
+Contrairement aux anciennes méthodes manuelles qui imposaient de configurer **Island**, **Shelter** ou des profils complexes sur votre tablette, **DTSync intègre un clonage natif en 1 clic** directement depuis l'interface (`Préparer (1 clic)` sur `Compte 2`, `Compte 3` ou `Compte 4`) :
+
+* **Compte 1 (Application officielle)** : version officielle du Play Store installée sur votre profil principal (`User 0`).
+* **Compte 2 / 3 / 4 (`Préparer (1 clic)`)** : il vous suffit de cliquer sur **`Préparer (1 clic)`** pour créer un emplacement isolé indépendant sur la même tablette, capable de tourner côte à côte sur un affichage virtuel `scrcpy` dédié.
+* *Compatibilité bonus* : si vous utilisez déjà un Profil Pro, **Island**, **Shelter** ou **Double Application**, DTSync les détecte toujours automatiquement ; mais pour une installation neuve, **vous n'avez rien d'autre à installer ni configurer sur Android**.
+
+#### Que fait exactement DTSync en arrière-plan pendant `Préparer (1 clic)` ?
+1. **Étape 1/4 : Extraction locale depuis votre appareil**
+   DTSync lit uniquement le package officiel `com.ankama.dofustouch` (et ses splits Google Play) déjà installé sur votre tablette via ADB, sans rien télécharger depuis Internet ni inclure de fichier du jeu dans DTSync.
+2. **Étape 2/4 : Isolation d'identité & étiquetage visuel**
+   Il assigne un identifiant d'application distinct localement (`AndroidManifest.xml`, `res/xml/config.xml`) et met à jour le nom/l'icône dans `resources.arsc` (**`DOFUS Touch #1`**, **`#2`**, **`#3`** avec couleur dédiée) pour vous permettre d'ouvrir jusqu'à 4 fenêtres simultanées et de les reconnaître facilement à la connexion. Le moteur du jeu reste intact.
+3. **Étape 3/4 : Alignement mémoire 4K (ZipAlign) & Signature locale**
+   L'APK isolé est réaligné et signé localement (`apksigner`) afin qu'Android accepte son installation en toute sécurité.
+4. **Étape 4/4 : Déploiement ADB automatique**
+   DTSync installe automatiquement l'emplacement sur votre appareil et met à jour la barre de progression en temps réel. Une fois terminé, le compte passe à l'état **`Prêt`** et peut être supprimé à tout moment via l'icône corbeille sans jamais affecter votre `Compte 1` principal.
 
 ### Règle critique lors de la 1re connexion d'un compte additionnel (OAuth)
 Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authentification officielle Ankama, Android affiche le sélecteur **« Ouvrir avec »** :
