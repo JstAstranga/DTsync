@@ -11,6 +11,32 @@ use super::ScrcpyManager;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+pub const MIRROR_MAX_FAST_RETRIES: u32 = 3;
+pub const MIRROR_FAST_UPTIME_SECS: u64 = 10;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MirrorRetryTracker {
+    pub consecutive_fast_failures: u32,
+}
+
+impl MirrorRetryTracker {
+    /// Returns the next backoff delay in milliseconds for an unexpected mirror exit,
+    /// resetting the failure counter once a session has stayed up for at least 10 seconds,
+    /// and returning `None` once `MIRROR_MAX_FAST_RETRIES` consecutive fast failures are exceeded.
+    pub fn next_backoff_ms(&mut self, uptime: std::time::Duration) -> Option<u64> {
+        if uptime.as_secs() >= MIRROR_FAST_UPTIME_SECS {
+            self.consecutive_fast_failures = 0;
+        }
+        self.consecutive_fast_failures += 1;
+        match self.consecutive_fast_failures {
+            1 => Some(1500),
+            2 => Some(3000),
+            3 => Some(6000),
+            _ => None,
+        }
+    }
+}
+
 impl ScrcpyManager {
     pub fn is_mirror_active(&self) -> bool {
         !self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
@@ -41,6 +67,9 @@ impl ScrcpyManager {
             }
             return Ok(());
         }
+        if !target_serial.is_empty() {
+            self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
+        }
 
         // Terminate only this device's background screen-off keeper process to prevent dual scrcpy instances
         {
@@ -69,14 +98,16 @@ impl ScrcpyManager {
         let display_preset = *self.display_preset.lock().unwrap_or_else(|p| p.into_inner());
         let video_codec = self.get_video_codec();
         let physical_keyboard = self.is_physical_keyboard_enabled();
+        let comfort = self.get_comfort_options();
 
-        let args = builder::build_mirror_args(
+        let args = builder::build_mirror_args_with_options(
             &target_serial,
             preset,
             &video_codec,
             display_preset,
             physical_keyboard,
             is_locked,
+            &comfort,
         );
 
         let mut cmd = Command::new(&self.scrcpy_path);
@@ -103,6 +134,7 @@ impl ScrcpyManager {
         cmd.stderr(Stdio::piped());
 
         let mut child: Child = cmd.spawn().context("Failed to spawn scrcpy mirror process")?;
+        let started_at = std::time::Instant::now();
         let pid = match child.id() {
             Some(id) => id,
             None => anyhow::bail!("Failed to get process ID of scrcpy mirror"),
@@ -246,12 +278,69 @@ impl ScrcpyManager {
             if is_empty {
                 *scrcpy_mgr_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
             }
-            let _ = scrcpy_mgr_watcher.turn_tablet_screen_on(&serial_watcher);
             let was_user_stopped = scrcpy_mgr_watcher.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
+            let exit_code = status.as_ref().ok().and_then(|s| s.code());
+            let is_clean_exit = was_user_stopped || exit_code == Some(0);
+
+            let backoff_ms = if !is_clean_exit {
+                scrcpy_mgr_watcher
+                    .mirror_retry_state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .entry(serial_watcher.clone())
+                    .or_default()
+                    .next_backoff_ms(started_at.elapsed())
+            } else {
+                scrcpy_mgr_watcher
+                    .mirror_retry_state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&serial_watcher);
+                None
+            };
+
+            if !is_clean_exit
+                && let Some(delay_ms) = backoff_ms
+            {
+                if let Some(ref tx) = log_tx_watcher {
+                    let _ = tx.send(format!("[WARN] Coupure du flux miroir ({}) (Code: {:?}). Auto-reconnexion dans {} ms...", serial_watcher, exit_code, delay_ms)).await;
+                }
+                tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
+                let stopped_during_wait = scrcpy_mgr_watcher
+                    .user_stopped_mirrors
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&serial_watcher);
+                let still_connected = !serial_watcher.is_empty()
+                    && scrcpy_mgr_watcher
+                        .adb
+                        .list_devices_async()
+                        .await
+                        .map(|devs| devs.iter().any(|d| d.serial == serial_watcher))
+                        .unwrap_or(false);
+                if !stopped_during_wait
+                    && !scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher)
+                    && still_connected
+                {
+                    if let Some(ref tx) = log_tx_watcher {
+                        let _ = tx.send(format!("[INFO] Reconnexion automatique du miroir ({})...", serial_watcher)).await;
+                    }
+                    match scrcpy_mgr_watcher.launch_mirror(&serial_watcher, log_tx_watcher.clone()).await {
+                        Ok(()) => return,
+                        Err(re) => {
+                            if let Some(ref tx) = log_tx_watcher {
+                                let _ = tx.send(format!("[WARN] Échec reconnexion miroir ({}) : {}", serial_watcher, re)).await;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let _ = scrcpy_mgr_watcher.turn_tablet_screen_on(&serial_watcher);
 
             if let Some(ref tx) = log_tx_watcher {
                 let _ = tx.send(format!("[DEVICE_MIRROR_STATE] {}:false", serial_watcher)).await;
-                if is_empty {
+                if !scrcpy_mgr_watcher.is_mirror_active() {
                     let _ = tx.send("[MIRROR_STATE] false".to_string()).await;
                     let _ = tx.send("[SCREEN_STATE] false".to_string()).await;
                     if !scrcpy_mgr_watcher.has_any_active_instance() {
@@ -261,21 +350,8 @@ impl ScrcpyManager {
                 match status {
                     Ok(s) => {
                         let code = s.code();
-                        if !was_user_stopped && code != Some(0) {
-                            let _ = tx.send(format!("[WARN] Coupure du flux miroir ({}) (Code: {:?}). Auto-reconnexion réseau silencieuse...", serial_watcher, code)).await;
-                            tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
-                            let still_connected = scrcpy_mgr_watcher
-                                .adb
-                                .list_devices_async()
-                                .await
-                                .map(|devs| devs.iter().any(|d| d.serial == serial_watcher || d.serial.starts_with(&serial_watcher)))
-                                .unwrap_or(false);
-                            if !scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher) && still_connected {
-                                let _ = tx.send(format!("[INFO] Reconnexion automatique du miroir ({})...", serial_watcher)).await;
-                                if let Err(re) = scrcpy_mgr_watcher.launch_mirror(&serial_watcher, log_tx_watcher.clone()).await {
-                                    let _ = tx.send(format!("[WARN] Échec reconnexion miroir ({}) : {}", serial_watcher, re)).await;
-                                }
-                            }
+                        if !is_clean_exit && backoff_ms.is_none() {
+                            let _ = tx.send(format!("[ERROR] Miroir ({}) arrêté après {} tentatives échouées (Code: {:?}). Écran physique restauré.", serial_watcher, MIRROR_MAX_FAST_RETRIES, code)).await;
                         } else {
                             let _ = tx.send(format!("[DTSync] Miroir ({}) terminé (Code: {:?}). Écran physique restauré.", serial_watcher, code)).await;
                         }
@@ -300,20 +376,49 @@ impl ScrcpyManager {
 
         if !ser.is_empty() {
             self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).insert(ser.clone());
+            self.mirror_retry_state.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
             if let Some(pid) = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser) {
                 kill_process_by_pid(pid);
             }
+            let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
+            if is_empty {
+                *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
+            }
+            self.turn_tablet_screen_on(&ser)?;
         } else {
-            let pids: Vec<u32> = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).drain().map(|(_, p)| p).collect();
-            for pid in pids {
+            let drained: Vec<(String, u32)> = self
+                .mirror_processes
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .drain()
+                .collect();
+            let mut stopped_serials = Vec::new();
+            {
+                let mut stopped_guard = self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner());
+                let mut retry_guard = self.mirror_retry_state.lock().unwrap_or_else(|p| p.into_inner());
+                for (s, _) in &drained {
+                    if !s.is_empty() {
+                        stopped_guard.insert(s.clone());
+                        retry_guard.remove(s);
+                        stopped_serials.push(s.clone());
+                    }
+                }
+            }
+            for (_, pid) in drained {
                 kill_process_by_pid(pid);
             }
+            let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
+            if is_empty {
+                *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
+            }
+            if stopped_serials.is_empty() {
+                self.turn_tablet_screen_on("")?;
+            } else {
+                for s in stopped_serials {
+                    let _ = self.turn_tablet_screen_on(&s);
+                }
+            }
         }
-        let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
-        if is_empty {
-            *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
-        }
-        self.turn_tablet_screen_on(&ser)?;
         Ok(())
     }
 }

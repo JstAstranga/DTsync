@@ -20,6 +20,37 @@ pub struct AlmanaxDay {
     pub item_name: String,     // e.g. "Chair de Mansot"
     pub item_quantity: u32,    // e.g. 1
     pub item_icon_url: String, // e.g. "https://static.ankama.com/dofus-touch/www/game/items/200/63381.w75h75.png"
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// Classifies Almanax bonus title and description into profession / category tags.
+pub fn extract_almanax_tags(bonus_title: &str, bonus_desc: &str) -> Vec<String> {
+    let hay = format!("{} {}", bonus_title, bonus_desc).to_lowercase();
+    let mut tags = Vec::new();
+    let rules: &[(&str, &[&str])] = &[
+        ("Alchimiste", &["alchimist", "potion", "plante", "cueillette"]),
+        ("Bûcheron", &["bûcheron", "bucheron", "bois", "arbre"]),
+        ("Chasseur", &["chasseur", "viande", "gibier"]),
+        ("Mineur", &["mineur", "minerai", "alliage"]),
+        ("Paysan", &["paysan", "céréale", "cereale", "farine", "fauche"]),
+        ("Pêcheur", &["pêcheur", "pecheur", "poisson", "pêche", "peche"]),
+        ("Forgeron", &["forgeron", "forge"]),
+        ("Sculpteur", &["sculpteur", "sculpte"]),
+        ("Tailleur", &["tailleur", "cape", "coiffe", "tissu"]),
+        ("Cordonnier", &["cordonnier", "botte", "ceinture", "cuir"]),
+        ("Bijoutier", &["bijoutier", "anneau", "amulette", "bijou"]),
+        ("Bricoleur", &["bricoleur", "clé", "clef", "idole", "trophée", "trophee"]),
+        ("XP", &["xp", "expérience", "experience", "sagesse"]),
+        ("Drop", &["drop", "butin", "prospection"]),
+        ("Économie", &["économie", "economie", "économiser", "economiser", "ingrédient", "ingredient", "rembours"]),
+    ];
+    for &(label, patterns) in rules {
+        if patterns.iter().any(|p| hay.contains(p)) {
+            tags.push(label.to_string());
+        }
+    }
+    tags
 }
 
 /// Parse a DOFUS Touch Almanax HTML page into structured data
@@ -136,12 +167,14 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
 
     // Format day label in French
     let day_label = format_day_label(offset);
+    let meryde_decoded = decode_html_entities(&meryde_name);
+    let tags = extract_almanax_tags(&bonus_title, &bonus_desc);
 
     Ok(AlmanaxDay {
         date: date_str.to_string(),
         day_offset: offset,
         day_label,
-        meryde_name: decode_html_entities(&meryde_name),
+        meryde_name: meryde_decoded,
         meryde_desc,
         bonus_title,
         bonus_desc,
@@ -149,6 +182,7 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
         item_name,
         item_quantity,
         item_icon_url,
+        tags,
     })
 }
 
@@ -280,29 +314,50 @@ pub fn fetch_day_html(date_str: &str) -> Result<String> {
     Ok(html)
 }
 
-/// Fetch and parse multiple days (e.g. today and the next 7 days)
+/// Fetch and parse multiple days concurrently using a bounded worker pool (up to 6 threads)
 pub fn fetch_almanax_days(dates: &[String]) -> Result<Vec<AlmanaxDay>> {
-    let mut results = Vec::new();
-
-    for (offset, date_str) in dates.iter().enumerate() {
-        match fetch_day_html(date_str) {
-            Ok(html) => {
-                match parse_touch_almanax_html(&html, date_str, offset as i32) {
-                    Ok(day) => results.push(day),
-                    Err(e) => {
-                        eprintln!("[Almanax] Erreur parsing date {}: {}", date_str, e);
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("[Almanax] Erreur téléchargement date {}: {}", date_str, e);
-            }
-        }
-    }
-
-    if results.is_empty() {
+    if dates.is_empty() {
         anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
     }
 
-    Ok(results)
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let collected: std::sync::Mutex<Vec<(usize, AlmanaxDay)>> =
+        std::sync::Mutex::new(Vec::with_capacity(dates.len()));
+    let workers = dates.len().clamp(1, 6);
+
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let offset = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(date_str) = dates.get(offset) else {
+                        break;
+                    };
+                    match fetch_day_html(date_str) {
+                        Ok(html) => match parse_touch_almanax_html(&html, date_str, offset as i32) {
+                            Ok(day) => {
+                                collected
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .push((offset, day));
+                            }
+                            Err(e) => {
+                                eprintln!("[Almanax] Erreur parsing date {}: {}", date_str, e);
+                            }
+                        },
+                        Err(e) => {
+                            eprintln!("[Almanax] Erreur téléchargement date {}: {}", date_str, e);
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let mut pairs = collected.into_inner().unwrap_or_else(|p| p.into_inner());
+    if pairs.is_empty() {
+        anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
+    }
+    pairs.sort_by_key(|(idx, _)| *idx);
+    Ok(pairs.into_iter().map(|(_, day)| day).collect())
 }

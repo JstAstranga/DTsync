@@ -1,0 +1,359 @@
+use std::collections::HashSet;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+
+static AUDIO_FOCUS_MODE: Mutex<String> = Mutex::new(String::new());
+static AUDIO_DUCK_LEVEL_PCT: AtomicU32 = AtomicU32::new(20);
+static HAS_DUCKED_AUDIO: AtomicBool = AtomicBool::new(false);
+
+pub fn set_audio_focus_mode(mode: &str) {
+    let norm = crate::scrcpy::builder::normalize_audio_focus_mode(mode);
+    *AUDIO_FOCUS_MODE.lock().unwrap_or_else(|p| p.into_inner()) = norm.to_string();
+    if norm == "off" {
+        restore_all_game_audio_volumes();
+    } else {
+        #[cfg(windows)]
+        let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize;
+        #[cfg(not(windows))]
+        let fg = 0isize;
+        sync_game_audio_focus(fg);
+    }
+}
+
+pub fn get_audio_focus_mode() -> String {
+    let guard = AUDIO_FOCUS_MODE.lock().unwrap_or_else(|p| p.into_inner());
+    if guard.is_empty() {
+        "off".to_string()
+    } else {
+        guard.clone()
+    }
+}
+
+pub fn set_audio_duck_level(raw: &str) {
+    if let Ok(parsed) = raw.trim().parse::<f32>() {
+        let clamped = parsed.clamp(0.0, 1.0);
+        let pct = (clamped * 100.0).round() as u32;
+        AUDIO_DUCK_LEVEL_PCT.store(pct, Ordering::Relaxed);
+        if get_audio_focus_mode() != "off" {
+            #[cfg(windows)]
+            let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize;
+            #[cfg(not(windows))]
+            let fg = 0isize;
+            sync_game_audio_focus(fg);
+        }
+    }
+}
+
+pub fn get_audio_duck_level() -> f32 {
+    (AUDIO_DUCK_LEVEL_PCT.load(Ordering::Relaxed) as f32 / 100.0).clamp(0.0, 1.0)
+}
+
+#[cfg(windows)]
+struct CoInitGuard {
+    needs_uninit: bool,
+}
+
+#[cfg(windows)]
+impl CoInitGuard {
+    fn enter() -> Self {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        // S_OK (0) or S_FALSE (1) require matching CoUninitialize()
+        Self {
+            needs_uninit: hr == 0 || hr == 1,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for CoInitGuard {
+    fn drop(&mut self) {
+        if self.needs_uninit {
+            unsafe {
+                windows_sys::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+struct ComPtr(*mut c_void);
+
+#[cfg(windows)]
+impl ComPtr {
+    unsafe fn vtable_entry(&self, index: usize) -> *const c_void {
+        let vtbl = unsafe { *(self.0 as *const *const *const c_void) };
+        unsafe { *vtbl.add(index) }
+    }
+
+    fn query_interface(&self, iid: &windows_sys::core::GUID) -> Option<ComPtr> {
+        type QueryInterfaceFn =
+            unsafe extern "system" fn(*mut c_void, *const windows_sys::core::GUID, *mut *mut c_void) -> i32;
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            let func: QueryInterfaceFn = std::mem::transmute(self.vtable_entry(0));
+            func(self.0, iid, &mut out)
+        };
+        if hr >= 0 && !out.is_null() {
+            Some(ComPtr(out))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ComPtr {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+            unsafe {
+                let func: ReleaseFn = std::mem::transmute(self.vtable_entry(2));
+                let _ = func(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn apply_volumes_to_pids(
+    target_pids: &HashSet<u32>,
+    active_pid: Option<u32>,
+    duck_level: f32,
+) -> bool {
+    use windows_sys::core::GUID;
+    use windows_sys::Win32::Media::Audio::{eMultimedia, eRender, MMDeviceEnumerator};
+    use windows_sys::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+    if target_pids.is_empty() {
+        return false;
+    }
+
+    const IID_IMMDEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
+    const IID_IAUDIO_SESSION_MANAGER2: GUID = GUID::from_u128(0x77aa99a0_1bd6_484f_8bc7_2c654c9a9b6f);
+    const IID_IAUDIO_SESSION_CONTROL2: GUID = GUID::from_u128(0xbfb7ff88_7239_4fc9_8fa2_07c950be9c6d);
+    const IID_ISIMPLE_AUDIO_VOLUME: GUID = GUID::from_u128(0x87ce5498_68d6_44e5_9215_6da47ef883d8);
+
+    let _co = CoInitGuard::enter();
+
+    let mut enum_raw: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe {
+        CoCreateInstance(
+            &MMDeviceEnumerator,
+            std::ptr::null_mut(),
+            CLSCTX_ALL,
+            &IID_IMMDEVICE_ENUMERATOR,
+            &mut enum_raw,
+        )
+    };
+    if hr < 0 || enum_raw.is_null() {
+        return false;
+    }
+    let enumerator = ComPtr(enum_raw);
+
+    // IMMDeviceEnumerator::GetDefaultAudioEndpoint (vtable slot 4)
+    type GetDefaultEndpointFn =
+        unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> i32;
+    let mut device_raw: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe {
+        let f: GetDefaultEndpointFn = std::mem::transmute(enumerator.vtable_entry(4));
+        f(enumerator.0, eRender, eMultimedia, &mut device_raw)
+    };
+    if hr < 0 || device_raw.is_null() {
+        return false;
+    }
+    let device = ComPtr(device_raw);
+
+    // IMMDevice::Activate (vtable slot 3)
+    type ActivateFn = unsafe extern "system" fn(
+        *mut c_void,
+        *const GUID,
+        u32,
+        *mut c_void,
+        *mut *mut c_void,
+    ) -> i32;
+    let mut mgr_raw: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe {
+        let f: ActivateFn = std::mem::transmute(device.vtable_entry(3));
+        f(
+            device.0,
+            &IID_IAUDIO_SESSION_MANAGER2,
+            CLSCTX_ALL,
+            std::ptr::null_mut(),
+            &mut mgr_raw,
+        )
+    };
+    if hr < 0 || mgr_raw.is_null() {
+        return false;
+    }
+    let session_mgr = ComPtr(mgr_raw);
+
+    // IAudioSessionManager2::GetSessionEnumerator (vtable slot 5)
+    type GetSessionEnumeratorFn = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+    let mut sess_enum_raw: *mut c_void = std::ptr::null_mut();
+    let hr = unsafe {
+        let f: GetSessionEnumeratorFn = std::mem::transmute(session_mgr.vtable_entry(5));
+        f(session_mgr.0, &mut sess_enum_raw)
+    };
+    if hr < 0 || sess_enum_raw.is_null() {
+        return false;
+    }
+    let session_enum = ComPtr(sess_enum_raw);
+
+    // IAudioSessionEnumerator::GetCount (slot 3) & GetSession (slot 4)
+    type GetCountFn = unsafe extern "system" fn(*mut c_void, *mut i32) -> i32;
+    type GetSessionFn = unsafe extern "system" fn(*mut c_void, i32, *mut *mut c_void) -> i32;
+    type GetProcessIdFn = unsafe extern "system" fn(*mut c_void, *mut u32) -> i32;
+    type SetMasterVolumeFn = unsafe extern "system" fn(*mut c_void, f32, *const GUID) -> i32;
+
+    let mut count: i32 = 0;
+    let hr = unsafe {
+        let f: GetCountFn = std::mem::transmute(session_enum.vtable_entry(3));
+        f(session_enum.0, &mut count)
+    };
+    if hr < 0 || count <= 0 {
+        return false;
+    }
+
+    let mut touched_any = false;
+    for idx in 0..count {
+        let mut ctrl_raw: *mut c_void = std::ptr::null_mut();
+        let hr = unsafe {
+            let f: GetSessionFn = std::mem::transmute(session_enum.vtable_entry(4));
+            f(session_enum.0, idx, &mut ctrl_raw)
+        };
+        if hr < 0 || ctrl_raw.is_null() {
+            continue;
+        }
+        let ctrl = ComPtr(ctrl_raw);
+        let Some(ctrl2) = ctrl.query_interface(&IID_IAUDIO_SESSION_CONTROL2) else {
+            continue;
+        };
+
+        // IAudioSessionControl2::GetProcessId (vtable slot 14)
+        let mut pid: u32 = 0;
+        let hr_pid = unsafe {
+            let f: GetProcessIdFn = std::mem::transmute(ctrl2.vtable_entry(14));
+            f(ctrl2.0, &mut pid)
+        };
+        if hr_pid < 0 || !target_pids.contains(&pid) {
+            continue;
+        }
+
+        let Some(vol) = ctrl.query_interface(&IID_ISIMPLE_AUDIO_VOLUME) else {
+            continue;
+        };
+        let target_vol = match active_pid {
+            None => 1.0,
+            Some(fg) if fg == pid => 1.0,
+            Some(_) => duck_level.clamp(0.0, 1.0),
+        };
+        // ISimpleAudioVolume::SetMasterVolume (vtable slot 3)
+        let hr_vol = unsafe {
+            let f: SetMasterVolumeFn = std::mem::transmute(vol.vtable_entry(3));
+            f(vol.0, target_vol, std::ptr::null())
+        };
+        if hr_vol >= 0 {
+            touched_any = true;
+        }
+    }
+    touched_any
+}
+
+#[cfg(windows)]
+fn collect_all_scrcpy_window_pids(include_mirror: bool) -> HashSet<u32> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    let mut pids = HashSet::new();
+    for (h, _) in super::focus::list_game_windows() {
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(h as HWND, &mut pid);
+        }
+        if pid != 0 {
+            pids.insert(pid);
+        }
+    }
+    if include_mirror {
+        for (h, _) in super::focus::list_mirror_windows() {
+            let mut pid: u32 = 0;
+            unsafe {
+                GetWindowThreadProcessId(h as HWND, &mut pid);
+            }
+            if pid != 0 {
+                pids.insert(pid);
+            }
+        }
+    }
+    pids
+}
+
+pub fn sync_game_audio_focus(fg_hwnd: isize) {
+    let mode = get_audio_focus_mode();
+    if mode == "off" {
+        if HAS_DUCKED_AUDIO.swap(false, Ordering::Relaxed) {
+            restore_all_game_audio_volumes();
+        }
+        return;
+    }
+
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+        let include_mirror = mode == "mirror_pc" || mode == "active_only";
+        let target_pids = collect_all_scrcpy_window_pids(include_mirror);
+        if target_pids.is_empty() {
+            return;
+        }
+
+        let mut fg_pid: u32 = 0;
+        if fg_hwnd != 0 {
+            unsafe {
+                GetWindowThreadProcessId(fg_hwnd as HWND, &mut fg_pid);
+            }
+        }
+        let active_pid = if mode == "mirror_pc" {
+            let mirror_pid = super::focus::list_mirror_windows()
+                .into_iter()
+                .find_map(|(h, _)| {
+                    let mut p = 0u32;
+                    unsafe { GetWindowThreadProcessId(h as HWND, &mut p); }
+                    if p != 0 { Some(p) } else { None }
+                });
+            mirror_pid.or(if fg_pid != 0 && target_pids.contains(&fg_pid) { Some(fg_pid) } else { None })
+        } else if fg_pid != 0 && target_pids.contains(&fg_pid) {
+            Some(fg_pid)
+        } else {
+            None
+        };
+
+        // Wait: if user clicked dashboard or non-game window in active_only mode, duck all games smoothly
+        let duck_level = get_audio_duck_level();
+        let active_arg = if mode == "active_only" && (fg_pid == 0 || !target_pids.contains(&fg_pid)) {
+            Some(u32::MAX)
+        } else {
+            active_pid
+        };
+        if apply_volumes_to_pids(&target_pids, active_arg, duck_level) {
+            HAS_DUCKED_AUDIO.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(not(windows))]
+    let _ = fg_hwnd;
+}
+
+pub fn restore_all_game_audio_volumes() {
+    #[cfg(windows)]
+    {
+        let target_pids = collect_all_scrcpy_window_pids(true);
+        if !target_pids.is_empty() {
+            let _ = apply_volumes_to_pids(&target_pids, None, 1.0);
+        }
+        HAS_DUCKED_AUDIO.store(false, Ordering::Relaxed);
+    }
+}

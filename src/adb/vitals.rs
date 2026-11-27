@@ -5,6 +5,60 @@ use super::{AdbClient, DeviceVitals};
 
 static LAST_CPU_STAT: Mutex<Option<HashMap<String, (u64, u64)>>> = Mutex::new(None);
 static WIFI_BAND_CACHE: Mutex<Option<HashMap<String, (std::time::Instant, String)>>> = Mutex::new(None);
+static WIFI_LATENCY_CACHE: Mutex<Option<HashMap<String, (std::time::Instant, u32)>>> = Mutex::new(None);
+
+#[derive(Clone, Debug)]
+struct CachedStaticVitals {
+    fetched_at: std::time::Instant,
+    sdk: Option<u32>,
+    is_battery_protected_80: bool,
+    usb_speed: Option<String>,
+}
+
+static VITALS_STATIC_CACHE: Mutex<Option<HashMap<String, CachedStaticVitals>>> = Mutex::new(None);
+
+pub fn invalidate_vitals_cache(serial: &str) {
+    if let Ok(mut g) = VITALS_STATIC_CACHE.lock()
+        && let Some(ref mut map) = *g
+    {
+        map.remove(serial);
+    }
+    if let Ok(mut g) = WIFI_LATENCY_CACHE.lock()
+        && let Some(ref mut map) = *g
+    {
+        map.remove(serial);
+    }
+}
+
+pub fn parse_sysfs_battery(raw: &str) -> Option<(Option<u8>, Option<f32>, bool)> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix("SYSFS_BAT:")?;
+    let mut parts = rest.splitn(3, ':');
+    let cap_str = parts.next()?.trim();
+    let temp_str = parts.next()?.trim();
+    let status_str = parts.next().unwrap_or_default().trim();
+
+    let pct = cap_str.parse::<u8>().ok().filter(|&v| v <= 100);
+    let temp_c = temp_str.parse::<f32>().ok().and_then(|raw_temp| {
+        let c = if raw_temp > 1000.0 {
+            raw_temp / 1000.0
+        } else {
+            raw_temp / 10.0
+        };
+        if (10.0..80.0).contains(&c) {
+            Some(c)
+        } else {
+            None
+        }
+    });
+    if pct.is_none() || temp_c.is_none() {
+        return None;
+    }
+
+    let s_lower = status_str.to_ascii_lowercase();
+    let is_charging = s_lower == "charging" || s_lower == "full" || s_lower == "not charging";
+    Some((pct, temp_c, is_charging))
+}
 
 pub fn parse_battery_temperature(battery_output: &str) -> Option<f32> {
     for line in battery_output.lines() {
@@ -129,52 +183,112 @@ impl AdbClient {
         let mut vitals = DeviceVitals::disconnected();
 
         let t0 = std::time::Instant::now();
+        let cached_static = {
+            let guard = VITALS_STATIC_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .as_ref()
+                .and_then(|m| m.get(serial))
+                .filter(|c| c.fetched_at.elapsed().as_secs() < 20)
+                .cloned()
+        };
 
-        // Single batched ADB shell reduces USB/Wi-Fi telemetry overhead by ~5x; "; true" prevents sysfs misses from discarding output.
-        let batch_cmd = "dumpsys battery 2>/dev/null; echo '===DTSYNC_V==='; grep -m1 '^MemAvailable:' /proc/meminfo 2>/dev/null; echo '===DTSYNC_V==='; head -n1 /proc/stat 2>/dev/null; echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; echo '===DTSYNC_V==='; settings get global protect_battery 2>/dev/null; echo '===DTSYNC_V==='; getprop ro.build.version.sdk 2>/dev/null; echo '===DTSYNC_V==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; true";
-        let batch_out = self.shell_async(serial, &[batch_cmd]).await.unwrap_or_default();
+        // Single batched ADB shell: fast sysfs battery with dumpsys battery fallback + 20s TTL for static props
+        let mut batch_cmd = String::from(
+            "BAT_CAP=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null); \
+             BAT_TEMP=$(cat /sys/class/power_supply/battery/temp 2>/dev/null); \
+             BAT_STAT=$(cat /sys/class/power_supply/battery/status 2>/dev/null); \
+             if [ -n \"$BAT_CAP\" ] && [ -n \"$BAT_TEMP\" ]; then \
+               echo \"SYSFS_BAT:$BAT_CAP:$BAT_TEMP:$BAT_STAT\"; \
+             else \
+               dumpsys battery 2>/dev/null; \
+             fi; \
+             echo '===DTSYNC_V==='; grep -m1 '^MemAvailable:' /proc/meminfo 2>/dev/null; \
+             echo '===DTSYNC_V==='; head -n1 /proc/stat 2>/dev/null; \
+             echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null",
+        );
+        if cached_static.is_none() {
+            batch_cmd.push_str(
+                "; echo '===DTSYNC_V==='; settings get global protect_battery 2>/dev/null; \
+                 echo '===DTSYNC_V==='; getprop ro.build.version.sdk 2>/dev/null; \
+                 echo '===DTSYNC_V==='; cat /sys/class/android_usb/android0/speed 2>/dev/null",
+            );
+        }
+        batch_cmd.push_str("; true");
+
+        let batch_out = self.shell_async(serial, &[&batch_cmd]).await.unwrap_or_default();
         let sections: Vec<&str> = batch_out.split("===DTSYNC_V===").collect();
         let bat_res: Result<String> = Ok(sections.first().copied().unwrap_or_default().to_string());
         let mem_res: Result<String> = Ok(sections.get(1).copied().unwrap_or_default().to_string());
         let stat_res: Result<String> = Ok(sections.get(2).copied().unwrap_or_default().to_string());
         let gpu_res: Result<String> = Ok(sections.get(3).copied().unwrap_or_default().to_string());
-        let prot_res: Result<String> = Ok(sections.get(4).copied().unwrap_or_default().to_string());
-        let sdk_opt: Option<u32> = sections
-            .get(5)
-            .and_then(|s| s.trim().parse::<u32>().ok());
-        let usb_speed_raw = sections.get(6).copied().unwrap_or_default();
+        let (sdk_opt, is_protected_80, usb_speed_opt) = if let Some(ref c) = cached_static {
+            (c.sdk, c.is_battery_protected_80, c.usb_speed.clone())
+        } else {
+            let prot_raw = sections.get(4).copied().unwrap_or_default();
+            let sdk = sections.get(5).and_then(|s| s.trim().parse::<u32>().ok());
+            let protected = is_battery_protection_active(prot_raw, sdk);
+            let usb_spd = parse_usb_speed(sections.get(6).copied().unwrap_or_default());
+            if !batch_out.is_empty() {
+                let mut guard = VITALS_STATIC_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+                guard.get_or_insert_with(HashMap::new).insert(
+                    serial.to_string(),
+                    CachedStaticVitals {
+                        fetched_at: std::time::Instant::now(),
+                        sdk,
+                        is_battery_protected_80: protected,
+                        usb_speed: usb_spd.clone(),
+                    },
+                );
+            }
+            (sdk, protected, usb_spd)
+        };
+        let _ = sdk_opt;
 
         let is_wifi = serial.contains('.') || serial.contains(':');
         let mut conn_label = if is_wifi { "Wi-Fi".to_string() } else { "USB".to_string() };
 
         if is_wifi {
-            let host = if let Some(idx) = serial.find(':') {
-                &serial[..idx]
-            } else {
-                serial
+            let cached_lat = {
+                let guard = WIFI_LATENCY_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+                guard
+                    .as_ref()
+                    .and_then(|m| m.get(serial))
+                    .and_then(|(ts, ms)| if ts.elapsed().as_secs() < 10 { Some(*ms) } else { None })
             };
-            let port: u16 = if let Some(idx) = serial.find(':') {
-                serial[idx + 1..].parse().unwrap_or(5555)
+            if let Some(ms) = cached_lat {
+                vitals.latency_ms = Some(ms);
             } else {
-                5555
-            };
-            if crate::adb::wifi::is_valid_ipv4(host) {
-                let addr = format!("{}:{}", host, port);
-                let t_probe = std::time::Instant::now();
-                let probe_res = tokio::time::timeout(
-                    std::time::Duration::from_millis(500),
-                    tokio::net::TcpStream::connect(&addr),
-                ).await;
-                if let Ok(Ok(_)) = probe_res {
-                    let ms = t_probe.elapsed().as_millis() as u32;
-                    vitals.latency_ms = Some(ms.clamp(1, 999));
+                let host = if let Some(idx) = serial.find(':') {
+                    &serial[..idx]
                 } else {
-                    let latency = t0.elapsed().as_millis() as u32;
-                    vitals.latency_ms = Some(latency.clamp(1, 999));
-                }
-            } else {
-                let latency = t0.elapsed().as_millis() as u32;
-                vitals.latency_ms = Some(latency.clamp(1, 999));
+                    serial
+                };
+                let port: u16 = if let Some(idx) = serial.find(':') {
+                    serial[idx + 1..].parse().unwrap_or(5555)
+                } else {
+                    5555
+                };
+                let measured_ms = if crate::adb::wifi::is_valid_ipv4(host) {
+                    let addr = format!("{}:{}", host, port);
+                    let t_probe = std::time::Instant::now();
+                    let probe_res = tokio::time::timeout(
+                        std::time::Duration::from_millis(500),
+                        tokio::net::TcpStream::connect(&addr),
+                    )
+                    .await;
+                    if let Ok(Ok(_)) = probe_res {
+                        (t_probe.elapsed().as_millis() as u32).clamp(1, 999)
+                    } else {
+                        (t0.elapsed().as_millis() as u32).clamp(1, 999)
+                    }
+                } else {
+                    (t0.elapsed().as_millis() as u32).clamp(1, 999)
+                };
+                vitals.latency_ms = Some(measured_ms);
+                let mut guard = WIFI_LATENCY_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+                guard
+                    .get_or_insert_with(HashMap::new)
+                    .insert(serial.to_string(), (std::time::Instant::now(), measured_ms));
             }
 
             let cached_band = {
@@ -213,31 +327,40 @@ impl AdbClient {
         } else {
             // Over physical USB cable: ultra-low round-trip latency & real negotiated USB speed
             vitals.latency_ms = Some(3);
-            vitals.usb_speed = parse_usb_speed(usb_speed_raw).or_else(|| Some("USB".to_string()));
+            vitals.usb_speed = usb_speed_opt.or_else(|| Some("USB".to_string()));
         }
         vitals.connection_type = Some(conn_label);
 
-        // 1. Battery section (Level, charging state, and true physical hardware temperature ~28.5°C)
+        // 1. Battery section (sysfs fast-path with dumpsys battery fallback)
         if let Ok(battery_out) = bat_res {
-            for line in battery_out.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with('[') {
-                    break;
+            if let Some((pct, temp_opt, charging)) = parse_sysfs_battery(&battery_out) {
+                vitals.battery_percent = pct;
+                vitals.is_charging = charging;
+                if let Some(temp) = temp_opt {
+                    vitals.temperature_c = Some(temp);
+                    vitals.thermal_status = format!("{:.1}°C", temp);
                 }
-                if let Some(val) = trimmed.strip_prefix("level:") {
-                    if let Ok(pct) = val.trim().parse::<u8>() {
-                        vitals.battery_percent = Some(pct);
+            } else {
+                for line in battery_out.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with('[') {
+                        break;
                     }
-                } else if let Some(val) = trimmed.strip_prefix("status:") {
-                    let s = val.trim();
-                    // 2 = Charging, 4 = Not charging (Bypass 80%), 5 = Full
-                    vitals.is_charging = s == "2" || s == "4" || s == "5";
+                    if let Some(val) = trimmed.strip_prefix("level:") {
+                        if let Ok(pct) = val.trim().parse::<u8>() {
+                            vitals.battery_percent = Some(pct);
+                        }
+                    } else if let Some(val) = trimmed.strip_prefix("status:") {
+                        let s = val.trim();
+                        // 2 = Charging, 4 = Not charging (Bypass 80%), 5 = Full
+                        vitals.is_charging = s == "2" || s == "4" || s == "5";
+                    }
                 }
-            }
 
-            if let Some(temp) = parse_battery_temperature(&battery_out) {
-                vitals.temperature_c = Some(temp);
-                vitals.thermal_status = format!("{:.1}°C", temp);
+                if let Some(temp) = parse_battery_temperature(&battery_out) {
+                    vitals.temperature_c = Some(temp);
+                    vitals.thermal_status = format!("{:.1}°C", temp);
+                }
             }
         }
 
@@ -285,17 +408,15 @@ impl AdbClient {
             vitals.gpu_load_percent = parse_gpu_busy(&raw);
         }
 
-        // 5. Samsung Battery Protection 80% (Bypass — One UI 6.1+ uses "3", legacy uses "1")
-        if let Ok(prot_out) = prot_res {
-            vitals.is_battery_protected_80 = is_battery_protection_active(&prot_out, sdk_opt);
-        }
+        // 5. Samsung Battery Protection 80% (cached 20s TTL)
+        vitals.is_battery_protected_80 = is_protected_80;
 
         vitals.is_layout_persistence_enabled = Some(crate::window::placement::is_layout_persistence_enabled());
 
         vitals
     }
 
-    pub async fn toggle_battery_protection_80(&self, serial: &str) -> Result<bool> {
+    pub async fn set_battery_protection_80(&self, serial: &str, enabled: bool) -> Result<bool> {
         let mfg = self
             .shell_async(serial, &["getprop", "ro.product.manufacturer"])
             .await
@@ -303,7 +424,7 @@ impl AdbClient {
         let mfg_trim = mfg.trim();
         if !mfg_trim.is_empty() && !mfg_trim.to_lowercase().contains("samsung") {
             anyhow::bail!(
-                "Le Bypass USB 80% est réservé aux appareils Samsung One UI ({} détecté). Utilisez la limite de charge dans les paramètres batterie de votre tablette.",
+                "La Limite Charge 80% est réservée aux appareils Samsung One UI ({} détecté). Utilisez la limite de charge dans les paramètres batterie de votre tablette.",
                 mfg_trim
             );
         }
@@ -312,15 +433,20 @@ impl AdbClient {
             .await
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok());
-        let current = self.get_battery_protection(serial).await;
-        let new_val = if current {
-            "0"
-        } else {
+        let new_val = if enabled {
             battery_protection_target_value(sdk)
+        } else {
+            "0"
         };
         self.shell_async(serial, &["settings", "put", "global", "protect_battery", new_val]).await?;
         let _ = self.shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"]).await;
-        Ok(!current)
+        invalidate_vitals_cache(serial);
+        Ok(self.get_battery_protection(serial).await)
+    }
+
+    pub async fn toggle_battery_protection_80(&self, serial: &str) -> Result<bool> {
+        let current = self.get_battery_protection(serial).await;
+        self.set_battery_protection_80(serial, !current).await
     }
 
     pub async fn get_battery_protection(&self, serial: &str) -> bool {

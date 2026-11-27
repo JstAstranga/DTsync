@@ -38,9 +38,9 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
         HashMap::new()
     };
 
-    // Sensible persistent defaults
-    map.entry("dtsync_display_mode".to_string()).or_insert_with(|| "tablet2k".to_string());
-    map.entry("dtsync_quality_preset".to_string()).or_insert_with(|| "ultra".to_string());
+    // Sensible persistent defaults (1080p / 60 FPS avoids default thermal overload on multi-account sessions)
+    map.entry("dtsync_display_mode".to_string()).or_insert_with(|| "tablet1080p".to_string());
+    map.entry("dtsync_quality_preset".to_string()).or_insert_with(|| "performance".to_string());
     map.entry("dtsync_video_codec".to_string()).or_insert_with(|| "h264".to_string());
     map.entry("dtsync_theme".to_string()).or_insert_with(|| "obsidian".to_string());
     map.entry("dtsync_lang".to_string()).or_insert_with(|| "fr".to_string());
@@ -51,6 +51,16 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
     map.entry("dtsync_battery_protect".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_fps_throttling".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_auto_oauth_routing".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_audio_focus_mode".to_string()).or_insert_with(|| "off".to_string());
+    map.entry("dtsync_mirror_audio_dup".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_audio_duck_level".to_string()).or_insert_with(|| "0.20".to_string());
+    map.entry("dtsync_low_latency_idr".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_render_driver_d3d11".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_mirror_crop".to_string()).or_default();
+    map.entry("dtsync_mirror_orientation".to_string()).or_default();
+    map.entry("dtsync_gamepad_uhid".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_keep_game_on_close".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_win11_colored_borders".to_string()).or_insert_with(|| "true".to_string());
 
     map
 }

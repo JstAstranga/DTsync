@@ -381,9 +381,11 @@ impl AdbClient {
     pub async fn launch_package(&self, serial: &str, user_id: u32, display_id: Option<u32>, package: &str) -> Result<()> {
         let user_str = user_id.to_string();
 
-        // Ensure device is awake and keyguard is dismissed so surfaceflinger renders the virtual display
-        let _ = self.shell_async(serial, &["input", "keyevent", "224"]).await;
-        let _ = self.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
+        // Ensure device is awake and keyguard is dismissed when launching without an already-prepared virtual display
+        if display_id.is_none() {
+            let _ = self.shell_async(serial, &["input", "keyevent", "224"]).await;
+            let _ = self.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
+        }
 
         // 1. Ensure target user profile is active in background if not User 0
         if user_id != 0 {

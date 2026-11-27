@@ -1,5 +1,6 @@
 ﻿param(
-    [switch]$Rebuild
+    [switch]$Rebuild,
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,11 +21,21 @@ $version = $versionMatch.Groups[1].Value
 if ($Rebuild) {
     Write-Host "Building frontend + Rust release binary..."
     Push-Location (Join-Path $root "frontend")
+    if (-not $SkipTests) {
+        npm test
+        if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Frontend tests failed" }
+    }
     npm run build
     if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Frontend build failed" }
     Pop-Location
 
     Push-Location $root
+    if (-not $SkipTests) {
+        cargo clippy --all-targets -- -D warnings
+        if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Cargo clippy failed" }
+        cargo test
+        if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Cargo tests failed" }
+    }
     cargo build --release
     if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Cargo release build failed" }
     Pop-Location
@@ -87,7 +98,8 @@ $stalePaths = @(
     (Join-Path $dist "KrosmoSync.exe"),
     (Join-Path $dist "DTSync-V1.0 Portable.zip"),
     (Join-Path $dist "DTSync-Portable-v1.0.zip"),
-    (Join-Path $dist "DTSync-Portable-v1.0.1.zip")
+    (Join-Path $dist "DTSync-Portable-v1.0.1.zip"),
+    (Join-Path $dist "DTSync-Portable-v0.1.0.zip")
 )
 foreach ($stale in $stalePaths) {
     if (Test-Path $stale) {
@@ -120,7 +132,7 @@ Compatibilite : PC Windows 10 / 11 (64-bit) + Android uniquement
 
 3. RACCOURCIS CLAVIER & SOURIS :
    - Touche carre (²) / boutons lateraux souris : compte suivant / precedent
-   - F1 - F4 : focus direct sur chaque compte pret (personnalisable)
+   - F1 - F8 : focus direct sur chaque compte pret (personnalisable)
    - Alt + O : eteindre / rallumer l'ecran physique de la tablette
 
 4. CHARTE FAIR-PLAY :
@@ -175,6 +187,12 @@ Get-Process -Name "adb" -ErrorAction SilentlyContinue | Where-Object {
     & $_.Path kill-server 2>$null | Out-Null
     Start-Sleep -Milliseconds 400
     if (-not $_.HasExited) { $_ | Stop-Process -Force -ErrorAction SilentlyContinue }
+}
+Get-Process -Name "scrcpy" -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -eq (Join-Path $portableTools "scrcpy.exe")
+} | ForEach-Object {
+    Write-Host "Stopping lingering portable scrcpy.exe (PID $($_.Id))..."
+    $_ | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 foreach ($junk in @("cache", "DTSync.exe.WebView2", "dtsync_emerald.ico", "LANCER_DTSYNC.bat")) {
     $jp = Join-Path $portable $junk

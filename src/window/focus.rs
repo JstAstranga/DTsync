@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, SetPriorityClass,
     BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_SET_INFORMATION,
@@ -10,10 +11,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetAncestor, GetForegroundWindow,
+    BringWindowToTop, EnumWindows, GetAncestor, GetForegroundWindow, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
     IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GA_ROOT,
-    HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
 };
 
 #[allow(clippy::upper_case_acronyms)]
@@ -128,6 +130,35 @@ pub fn get_mirror_window_hwnd_for(serial: &str) -> Option<isize> {
         EnumWindows(Some(enum_find_mirror), &mut state as *mut _ as LPARAM);
     }
     state.1.map(|h| h as isize)
+}
+
+pub fn list_mirror_windows() -> Vec<(isize, String)> {
+    unsafe extern "system" fn enum_all_mirrors(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return 1;
+            }
+            let mut buf = vec![0u16; (len + 1) as usize];
+            let read = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+            if read > 0 {
+                let title = OsString::from_wide(&buf[..read as usize]).to_string_lossy().to_string();
+                if is_mirror_title(&title) && lparam != 0 {
+                    let list = &mut *(lparam as *mut Vec<(isize, String)>);
+                    list.push((hwnd as isize, title));
+                }
+            }
+            1
+        }
+    }
+    let mut out: Vec<(isize, String)> = Vec::new();
+    unsafe {
+        EnumWindows(Some(enum_all_mirrors), &mut out as *mut _ as LPARAM);
+    }
+    out
 }
 
 pub fn get_mirror_window_hwnd() -> Option<isize> {
@@ -331,7 +362,220 @@ fn focus_window_internal(hwnd: isize, keep_shift: bool) {
         if is_background_throttling_enabled() {
             apply_background_throttling(h);
         }
+        sync_foreground_effects(h as isize);
     }
+}
+
+static WIN11_COLORED_BORDERS_ENABLED: AtomicBool = AtomicBool::new(true);
+static LAST_SYNCED_FG_HWND: AtomicIsize = AtomicIsize::new(0);
+type PipSavedRectMap =
+    std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<isize, (i32, i32, i32, i32)>>>;
+static PIP_SAVED_RECTS: PipSavedRectMap = std::sync::OnceLock::new();
+
+pub fn set_win11_colored_borders(enabled: bool) {
+    WIN11_COLORED_BORDERS_ENABLED.store(enabled, Ordering::Relaxed);
+    LAST_SYNCED_FG_HWND.store(0, Ordering::Relaxed);
+    if !enabled {
+        let mut all = list_game_windows();
+        all.extend(list_mirror_windows());
+        for (h, _) in all {
+            unsafe {
+                let def_color = DWMWA_COLOR_DEFAULT;
+                let _ = DwmSetWindowAttribute(
+                    h as HWND,
+                    DWMWA_BORDER_COLOR as u32,
+                    &def_color as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    } else {
+        let fg = unsafe { GetForegroundWindow() } as isize;
+        sync_active_window_borders(fg);
+    }
+}
+
+fn border_colorref_for_window(title: &str, is_mirror: bool) -> u32 {
+    if is_mirror {
+        // Cyan (#22D3EE -> COLORREF 0x00BBGGRR)
+        return 0x00EE_D322;
+    }
+    let (slot, _) = get_window_sort_key(title);
+    match slot {
+        1 => 0x0024_BFFF, // Gold (#FFBF24)
+        2 => 0x0081_B910, // Emerald (#10B981)
+        3 => 0x00F6_823B, // Blue (#3B82F6)
+        4 => 0x00F6_5C8B, // Violet (#8B5CF6)
+        5 => 0x005E_3FF4, // Rose (#F43F5E)
+        _ => 0x0024_BFFF,
+    }
+}
+
+pub fn sync_active_window_borders(fg_hwnd: isize) {
+    if !WIN11_COLORED_BORDERS_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let root_fg = if fg_hwnd != 0 {
+        unsafe {
+            let r = GetAncestor(fg_hwnd as HWND, GA_ROOT);
+            if !r.is_null() { r as isize } else { fg_hwnd }
+        }
+    } else {
+        0
+    };
+    for (h, title) in list_game_windows() {
+        let color = if h == root_fg {
+            border_colorref_for_window(&title, false)
+        } else {
+            DWMWA_COLOR_DEFAULT
+        };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                h as HWND,
+                DWMWA_BORDER_COLOR as u32,
+                &color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+    for (h, title) in list_mirror_windows() {
+        let color = if h == root_fg {
+            border_colorref_for_window(&title, true)
+        } else {
+            DWMWA_COLOR_DEFAULT
+        };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                h as HWND,
+                DWMWA_BORDER_COLOR as u32,
+                &color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+pub fn sync_foreground_effects(fg_hwnd: isize) {
+    let root_fg = if fg_hwnd != 0 {
+        unsafe {
+            let r = GetAncestor(fg_hwnd as HWND, GA_ROOT);
+            if !r.is_null() { r as isize } else { fg_hwnd }
+        }
+    } else {
+        0
+    };
+    let prev = LAST_SYNCED_FG_HWND.swap(root_fg, Ordering::Relaxed);
+    if prev == root_fg && root_fg != 0 {
+        return;
+    }
+    sync_active_window_borders(root_fg);
+    super::audio::sync_game_audio_focus(root_fg);
+}
+
+pub fn poll_foreground_window_sync() {
+    let fg = unsafe { GetForegroundWindow() } as isize;
+    sync_foreground_effects(fg);
+}
+
+pub fn toggle_active_or_account_pip(user_id: Option<u32>, enabled: Option<bool>) -> anyhow::Result<bool> {
+    let games = list_game_windows();
+    let mirrors = list_mirror_windows();
+    let fg = unsafe { GetForegroundWindow() } as isize;
+    let target_hwnd = if let Some(uid) = user_id {
+        let slot = match uid {
+            0 | 1 => 1,
+            2 | 10 => 2,
+            3 | 13 | 999 => 3,
+            4 | 150 => 4,
+            other => other,
+        };
+        let tag = format!("(F{})", slot);
+        games
+            .iter()
+            .find(|(_, t)| t.contains(&tag))
+            .map(|(h, _)| *h)
+            .ok_or_else(|| anyhow::anyhow!("Aucune fenêtre active trouvée pour ce compte."))?
+    } else {
+        games
+            .iter()
+            .chain(mirrors.iter())
+            .find(|(h, _)| *h == fg)
+            .or_else(|| games.first())
+            .or_else(|| mirrors.first())
+            .map(|(h, _)| *h)
+            .ok_or_else(|| anyhow::anyhow!("Aucune fenêtre Miroir ou jeu ouverte : lancez d'abord le Miroir ou un compte."))?
+    };
+
+    let map = PIP_SAVED_RECTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
+    let currently_pip = guard.contains_key(&target_hwnd);
+    let target_enable = enabled.unwrap_or(!currently_pip);
+    let h = target_hwnd as HWND;
+
+    if target_enable {
+        if !currently_pip {
+            let mut rect = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>() };
+            if unsafe { GetWindowRect(h, &mut rect) } != 0 {
+                let w = (rect.right - rect.left).max(320);
+                let ht = (rect.bottom - rect.top).max(200);
+                guard.insert(target_hwnd, (rect.left, rect.top, w, ht));
+            }
+        }
+        let (wx, wy, ww, wh) = super::placement::get_work_area_for_hwnd(h);
+        let pip_w = 480.min(ww as i32 - 32).max(320);
+        let pip_h = 270.min(wh as i32 - 32).max(180);
+        let pip_x = wx + ww as i32 - pip_w - 16;
+        let pip_y = wy + wh as i32 - pip_h - 16;
+        unsafe {
+            SetWindowPos(h, HWND_TOPMOST, pip_x, pip_y, pip_w, pip_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        }
+        Ok(true)
+    } else {
+        let saved = guard.remove(&target_hwnd);
+        unsafe {
+            if let Some((sx, sy, sw, sh)) = saved {
+                SetWindowPos(h, HWND_NOTOPMOST, sx, sy, sw, sh, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+            } else {
+                SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        Ok(false)
+    }
+}
+
+pub fn list_active_game_windows_json() -> String {
+    let fg = unsafe { GetForegroundWindow() } as isize;
+    let pip_map = PIP_SAVED_RECTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let pip_guard = pip_map.lock().unwrap_or_else(|p| p.into_inner());
+    let mut items = Vec::new();
+    for (h, title) in list_game_windows() {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h as HWND, &mut pid); }
+        let (slot, _) = get_window_sort_key(&title);
+        items.push(serde_json::json!({
+            "hwnd": h,
+            "title": title,
+            "slot": slot,
+            "is_mirror": false,
+            "pid": pid,
+            "is_foreground": h == fg,
+            "is_pip": pip_guard.contains_key(&h),
+        }));
+    }
+    for (h, title) in list_mirror_windows() {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h as HWND, &mut pid); }
+        items.push(serde_json::json!({
+            "hwnd": h,
+            "title": title,
+            "slot": 0,
+            "is_mirror": true,
+            "pid": pid,
+            "is_foreground": h == fg,
+            "is_pip": pip_guard.contains_key(&h),
+        }));
+    }
+    serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
 }
 
 fn cycle_window(forward: bool, keep_shift: bool) {

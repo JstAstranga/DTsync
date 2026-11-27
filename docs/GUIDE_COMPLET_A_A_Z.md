@@ -19,10 +19,10 @@ Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque rég
 7. [Colonne de gauche : gestion complète des appareils et comptes](#7-colonne-de-gauche--gestion-des-appareils-et-comptes)
 8. [Colonne centrale : Équipes (Teams), agencement et barre Média](#8-colonne-centrale--équipes-teams-lancement-et-barre-média)
 9. [Colonne de droite : ciblage d'appareil et profils personnalisés](#9-colonne-de-droite--ciblage-et-profils-personnalisés)
-10. [Onglet 1 : Qualité (Codec H.264/H.265 & Fluidité FPS)](#10-onglet-qualité--codec-vidéo-et-profils-de-fluidité)
+10. [Onglet 1 : Qualité (Codec H.264/H.265/AV1 & Fluidité FPS)](#10-onglet-qualité--codec-vidéo-et-profils-de-fluidité)
 11. [Onglet 2 : Format (Résolution, Angle caméra, Mémorisation & Disposition)](#11-onglet-format--résolution-angle-de-caméra-et-fenêtres)
-12. [Onglet 3 : Système (Capture, Orientation, Énergie, Diagnostic & Raccourcis)](#12-onglet-système--capture-orientation-énergie-diagnostic-et-raccourcis)
-13. [Onglet 4 : Almanax (Jour J, Prévisions 7 jours & Team x4)](#13-onglet-almanax--offrandes-et-prévisions-7-jours)
+12. [Onglet 3 : Système (Capture, Orientation, Énergie, Audio, Diagnostic & Raccourcis)](#12-onglet-système--capture-orientation-énergie-audio-diagnostic-et-raccourcis)
+13. [Onglet 4 : Almanax (Jour J, Prévisions 30 jours & Team xN)](#13-onglet-almanax--offrandes-et-prévisions-7-jours)
 14. [Onglet 5 : Tâches (Planificateur journalier d'équipe)](#14-onglet-tâches--planificateur-journalier-déquipe)
 15. [Pied de page : Journal d'activité interactif](#15-pied-de-page--journal-dactivité-interactif)
 16. [Raccourcis clavier, souris gamer & FAQ dépannage](#16-raccourcis-clavier-souris-et-dépannage)
@@ -35,7 +35,7 @@ Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque rég
 
 L'interface se divise en **5 blocs permanents** :
 1. **En-tête + bandeau télémétrie (en haut)** : boutons système rapides (`100% CGU`, `Guide USB`, `Connecter via Wi-Fi`, `Santé`, thèmes, langue) et capteurs matériels live.
-2. **Colonne Appareils (à gauche)** : gestion individuelle de chaque téléphone/tablette branché, de ses comptes (`F1` à `F4`), des appareils Wi-Fi mémorisés et navigation `← Précédente` / `Suivante →`.
+2. **Colonne Appareils (à gauche)** : gestion individuelle de chaque téléphone/tablette branché, de ses comptes (`F1` à `F8`), des appareils Wi-Fi mémorisés et navigation `← Précédente` / `Suivante →`.
 3. **Zone Équipe active (au centre)** : sélection et composition des groupes de jeu, filtres USB/Wi-Fi, boutons d'agencement, bouton principal **Lancer Tous les Comptes** et barre de capture d'écran/vidéo.
 4. **Panneau Réglages & Compagnon (à droite)** : 5 onglets (`Qualité`, `Format`, `Système`, `Almanax`, `Tâches`).
 5. **Journal d'activité (en bas)** : bandeau de suivi en direct, dépliable à la souris pour filtrer ou exporter les logs.
@@ -70,7 +70,7 @@ Situé juste sous la barre de titre, il surveille en continu l'appareil sélecti
 * **`TMP`** : température de la batterie en °C (vert/cyan en dessous de `40,5°C`, ambre au-delà pour prévenir toute surchauffe).
 * **`CPU` / `GPU` / `RAM`** : charge processeur, charge graphique et mémoire libre disponible sur l'appareil Android.
 * **`FPS`** : fréquence d'images **réelle et en direct** mesurée directement depuis la sortie `--print-fps` de `scrcpy` lorsqu'une session de jeu ou le Miroir tourne (`--` au repos). Cette lecture exploite uniquement la sortie console déjà générée localement par `scrcpy` et **n'ajoute aucune charge ni latence**.
-* **`NET`** : débit vidéo actuel (ou état `Prêt`), type de liaison (`USB` ou `Wi-Fi`) et codec actif (`H.264` ou `H.265`).
+* **`NET`** : débit vidéo actuel (ou état `Prêt`), type de liaison (`USB` ou `Wi-Fi`) et codec actif (`H.264`, `H.265` ou `AV1`).
 * **`LAT`** : latence de réponse ADB en millisecondes (`ms`).
 
 ---
@@ -273,27 +273,32 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 * **`Grille auto au lancement`** : range automatiquement les fenêtres en grille dès qu'un lancement multi-comptes ou d'équipe est terminé.
 * **`Grille`** / **`Focus`** : réorganise immédiatement toutes les fenêtres ouvertes selon le mode choisi.
 * **`Réinit.`** : remet à zéro toutes les positions et tailles mémorisées.
+* **`Bordures actives Win11`** : sous Windows 11, entoure d'une bordure colorée la fenêtre active selon sa classe (sans effet sur Windows 10).
+* **`Miroir Pro & Contrôles`** : verrouille l'orientation du mode Miroir (`@90°`, `@180°`, `@270°`), recadre une zone (`W:H:X:Y`) et active la manette **UHID**.
 
 ---
 
-## 12. Onglet Système : Capture, Orientation, Énergie, Diagnostic et Raccourcis
+## 12. Onglet Système : Capture, Orientation, Énergie, Audio, Diagnostic et Raccourcis
 
 ![Onglet Système, Capture Vidéo et Réglages](images/06-onglet-systeme-capture.png)
 
 ### Capture & Vidéo
-* Raccourcis directs **`Choisir dossier`**, **`Ouvrir`**, **`Capture PNG`** et **`Enregistrer`** (`.mkv`).
+* Raccourcis directs **`Choisir dossier`**, **`Ouvrir`**, **`Capture PNG`**, **`Copier PNG`** (`Ctrl+Shift+S`), **`PiP`** (`Ctrl+Shift+P`) et **`Enregistrer`** (`.mkv`).
 
 ### Écran & Orientation
 * **`Rotation automatique`** *(interrupteur)* : active ou verrouille la rotation automatique Android.
 * **`Paysage (16:9)`** / **`Portrait (9:16)`** : force immédiatement l'orientation souhaitée.
 
-### Énergie & Matériel
-* **`Confort Session`** *(1 clic)* : active simultanément l'extinction d'écran (`Alt+O`), le **Bypass USB 80%** et l'**Éco arrière-plan** pour optimiser une longue session.
+### Énergie, Protection & Audio
+* **`Confort Session`** *(1 clic)* : active simultanément l'extinction d'écran (`Alt+O`), la **Limite Charge 80%** et l'**Éco arrière-plan** pour optimiser une longue session.
 * **`Éteindre dalle tablette (Alt+O)`** : coupe l'écran physique de la tablette tout en continuant d'afficher et contrôler vos comptes sur PC. Évite le burn-in AMOLED/LCD et divise la chauffe et la consommation batterie.
-* **`Bypass USB 80%`** : active la protection de charge batterie (quand supportée par l'appareil) lors des sessions prolongées sur câble USB.
+* **`Limite Charge 80%`** *(Samsung)* : plafonne la charge à 80 % lorsque l'appareil est branché sur câble USB ou chargeur secteur *(sans effet en Wi-Fi sur batterie ; le vrai bypass matériel CPU « Pause USB PD » Samsung requiert en plus un chargeur rapide USB-PD PPS)*.
 * **`Clavier physique UHID`** : transmet vos touches PC nativement en tant que clavier matériel Android (`--keyboard=uhid`), évitant que le clavier tactile virtuel n'apparaisse à l'écran en jeu.
 * **`Éco arrière-plan`** : réduit l'effort graphique/CPU sur les fenêtres inactives.
+* **`Réduire dans le Systray`** : lorsque cette option est active, fermer la fenêtre (`X`) réduit DTSync près de l'horloge Windows (clic droit sur l'icône pour restaurer, basculer le Mini-HUD ou quitter).
+* **`Protéger le jeu si scrcpy ferme`** : en multi-comptes, empêche Android de fermer la session virtuelle si une fenêtre `scrcpy` est fermée par erreur (`--no-vd-destroy-content`).
 * **`Couper le son tablette`** : coupe le volume local sur la tablette.
+* **`Focus Audio Intelligent`** : transfère l'audio Android vers le PC et baisse automatiquement le volume Windows des fenêtres inactives (`12 %` ou `Muet`) pour n'entendre que le compte actif (option **Dupliquer son sur tablette** disponible en mode Miroir).
 * **`Miroir Appareil`** : ouvre/ferme le miroir complet de l'appareil principal.
 * **`Bouton Power`** : simule un appui court sur le bouton d'alimentation Android (`Allumer / Veille`).
 
@@ -354,7 +359,7 @@ Visible tout en bas sur [08-onglet-taches-et-journal.png](images/08-onglet-tache
 ### Raccourcis principaux
 | Touche / Action | Effet |
 | :--- | :--- |
-| **`F1` à `F4`** *(personnalisable)* | Met le focus instantanément sur le Compte 1 à 4 |
+| **`F1` à `F8`** *(personnalisable)* | Met le focus instantanément sur le Compte 1 à 8 |
 | **`²` / `Shift+²`** *(personnalisable)* | Passe à la fenêtre de jeu suivante / précédente |
 | **Boutons latéraux Souris (4 / 5)** | Passe au compte précédent / suivant lorsque les fenêtres sont actives |
 | **`Alt+O`** | Coupe/gère la dalle écran physique de la tablette (selon mode `scrcpy`) |

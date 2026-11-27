@@ -95,8 +95,8 @@ export const FooterJournal: React.FC = () => {
           aria-orientation="horizontal"
           aria-label="Redimensionner le journal"
           aria-valuenow={logsHeight}
-          aria-valuemin={96}
-          aria-valuemax={420}
+          aria-valuemin={120}
+          aria-valuemax={520}
           tabIndex={0}
           className="footer-resizer"
           onMouseDown={(e) => {
@@ -107,10 +107,10 @@ export const FooterJournal: React.FC = () => {
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp') {
               e.preventDefault();
-              setLogsHeight(Math.min(420, logsHeight + 24));
+              setLogsHeight(Math.min(520, logsHeight + 24));
             } else if (e.key === 'ArrowDown') {
               e.preventDefault();
-              setLogsHeight(Math.max(96, logsHeight - 24));
+              setLogsHeight(Math.max(120, logsHeight - 24));
             }
           }}
         >
@@ -231,10 +231,11 @@ export const FooterJournal: React.FC = () => {
       </div>
 
       {/* Collapsed 1-Line Status Strip */}
-      <div className="h-[34px] px-3.5 flex items-center justify-between gap-3 text-[12px]">
+      <div className="h-[36px] px-3.5 flex items-center justify-between gap-3 text-[12px]">
         <button
           type="button"
           onClick={() => setIsLogsOpen(!isLogsOpen)}
+          aria-expanded={isLogsOpen}
           className="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
         >
           <span
@@ -244,7 +245,7 @@ export const FooterJournal: React.FC = () => {
           <span className="text-[var(--text-muted)] font-semibold shrink-0">
             {t('log_title', 'Journal :')}
           </span>
-          <span className="text-[var(--text-secondary)] truncate font-mono text-[11px]">
+          <span className="selectable-text text-[var(--text-secondary)] truncate font-mono text-[11px]">
             {lastLog
               ? `[${lastLog.time}] ${technicalMode ? lastLog.text : formatLogForBeginner(lastLog.text)}`
               : t('log_ready_msg', 'Prêt : en attente d’événements')}
@@ -255,13 +256,9 @@ export const FooterJournal: React.FC = () => {
           <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">
             {logs.length}
           </span>
-          <button
-            type="button"
-            onClick={() => setIsLogsOpen(!isLogsOpen)}
-            className="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
+          <span aria-hidden="true" className="text-[11px] text-[var(--text-muted)] px-1">
             {isLogsOpen ? '▾' : '▴'}
-          </button>
+          </span>
         </div>
       </div>
     </footer>

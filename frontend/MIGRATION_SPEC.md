@@ -1,6 +1,6 @@
 # DTSync React Migration Specification (`frontend/MIGRATION_SPEC.md`)
 
-Authoritative contract audited from `C:\Users\A stranger\Desktop\krosmosync-rust`:
+Authoritative contract audited from the DTSync Rust codebase:
 - Legacy UI: `src/ui/index.html`
 - Backend & IPC: `src/main.rs`, `src/ipc/mod.rs`, `src/adb/*.rs`, `src/window/*.rs`, `src/almanax/mod.rs`, `src/scrcpy/*.rs`
 - HTML Regression Suite: `tests/unit_tests.rs` (49 tests against `krosmosync_rust::ui::HTML_CONTENT`)
@@ -39,7 +39,7 @@ Rule reminder for `@react-architect` and `@verifier`: **Do NOT modify `tests/uni
    - After `vite build` writes `dist/index.html` (and before/after copying to `src/ui/index.html`), run a script that verifies:
      - All **forbidden substrings** in Section 5.1 return `0` matches (especially `"Tab S10"` from prototype mock data, `"AMOLED"`, `"virtualapp"`, and all legacy third-party cloner branding). Note: Vite comments or third-party library banners could accidentally contain banned tokens if unguarded, so verify the final singlefile output.
      - All **required substrings** in Sections 5.2, 5.3, and 5.4 are present.
-   - Copy output to `C:\Users\A stranger\Desktop\krosmosync-rust\src\ui\index.html` in UTF-8 (no BOM).
+   - Copy output to `src/ui/index.html` in UTF-8 (no BOM).
 
 ---
 
@@ -638,7 +638,7 @@ Must appear unmangled inside `<script>` in `src/ui/index.html` (`build.minify: f
 ## 6. Verification Acceptance Criteria (`@react-architect` -> `@verifier`)
 
 1. `npm run build` in `frontend/` emits a single self-contained `dist/index.html` cleanly copied to `src/ui/index.html` with zero missing `MIGRATION_SPEC.md` items and zero forbidden strings (`postbuild` check passes).
-2. `cargo test` in `C:\Users\A stranger\Desktop\krosmosync-rust` passes 100% of unit and integration tests without modifying `tests/unit_tests.rs`.
+2. `cargo test` in the repository root passes 100% of unit and integration tests without modifying `tests/unit_tests.rs`.
 3. `cargo build --release` and `package_dtsync.ps1` succeed.
 4. Runtime checks on `DTSync.exe` confirm:
    - V1 (`obsidian`) renders `#07090E` / `#0D111A` / `#131824` / `#1C2333` / `#00E5C0` faithfully vs `prototype_unslop_interactive.html` & `media_1795548745879_4113ce5e.png`.

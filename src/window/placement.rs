@@ -44,6 +44,7 @@ static LAYOUT_PERSISTENCE_ENABLED: AtomicBool = AtomicBool::new(true);
 static AUTO_MAXIMIZE_ENABLED: AtomicBool = AtomicBool::new(false);
 static RESET_COOLDOWN: AtomicBool = AtomicBool::new(false);
 static CACHED_PLACEMENTS: Mutex<Option<WindowPlacements>> = Mutex::new(None);
+static PLACEMENT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static PID_TO_DEVICE_USER: std::sync::OnceLock<Mutex<HashMap<u32, (String, u32)>>> =
     std::sync::OnceLock::new();
 
@@ -110,6 +111,7 @@ pub fn is_auto_maximize_enabled() -> bool {
 
 pub fn set_auto_maximize_enabled(enabled: bool) {
     AUTO_MAXIMIZE_ENABLED.store(enabled, Ordering::Relaxed);
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut data = load_placements();
     data.auto_maximize = enabled;
     let _ = save_placements(&data);
@@ -123,6 +125,7 @@ pub fn toggle_auto_maximize() -> bool {
 
 pub fn set_layout_persistence_enabled(enabled: bool) {
     LAYOUT_PERSISTENCE_ENABLED.store(enabled, Ordering::Relaxed);
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut data = load_placements();
     data.enabled = enabled;
     let _ = save_placements(&data);
@@ -136,9 +139,12 @@ pub fn toggle_layout_persistence() -> bool {
 
 pub fn reset_window_placements() -> Result<()> {
     RESET_COOLDOWN.store(true, Ordering::Relaxed);
-    let mut data = load_placements();
-    data.placements.clear();
-    let res = save_placements(&data);
+    let res = {
+        let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut data = load_placements();
+        data.placements.clear();
+        save_placements(&data)
+    };
 
     // Reposition any currently open game windows to clean standard 1600x900 defaults!
     #[cfg(windows)]
@@ -235,27 +241,90 @@ pub fn get_work_area_for_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> (i3
     get_work_area()
 }
 
+pub fn rect_intersection_size(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32) {
+    let iw = (a.2.min(b.2) - a.0.max(b.0)).max(0);
+    let ih = (a.3.min(b.3) - a.1.max(b.1)).max(0);
+    (iw, ih)
+}
+
+#[cfg(windows)]
+pub fn is_rect_on_any_monitor(x: i32, y: i32, w: u32, h: u32) -> bool {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+
+    struct CheckCtx {
+        target: RECT,
+        reachable: bool,
+    }
+
+    unsafe extern "system" fn enum_mon(
+        _hmon: HMONITOR,
+        _hdc: HDC,
+        lprc: *mut RECT,
+        lparam: LPARAM,
+    ) -> i32 {
+        if lprc.is_null() || lparam == 0 {
+            return 1;
+        }
+        unsafe {
+            let ctx = &mut *(lparam as *mut CheckCtx);
+            let m = &*lprc;
+            let (iw, ih) = rect_intersection_size(
+                (ctx.target.left, ctx.target.top, ctx.target.right, ctx.target.bottom),
+                (m.left, m.top, m.right, m.bottom),
+            );
+            // Require at least 48x48 pixels visible so a barely touching off-screen edge doesn't count
+            if iw >= 48 && ih >= 48 {
+                ctx.reachable = true;
+                return 0;
+            }
+        }
+        1
+    }
+
+    let mut ctx = CheckCtx {
+        target: RECT {
+            left: x,
+            top: y,
+            right: x.saturating_add(w as i32),
+            bottom: y.saturating_add(h as i32),
+        },
+        reachable: false,
+    };
+    unsafe {
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(enum_mon), &mut ctx as *mut _ as LPARAM);
+    }
+    ctx.reachable
+}
+
+#[cfg(not(windows))]
+pub fn is_rect_on_any_monitor(_x: i32, _y: i32, _w: u32, _h: u32) -> bool {
+    true
+}
+
 #[cfg(windows)]
 pub fn get_work_area_for_rect(x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONULL,
     };
-    unsafe {
-        let rect = RECT {
-            left: x,
-            top: y,
-            right: x + w as i32,
-            bottom: y + h as i32,
-        };
-        let hmon = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
-        if !hmon.is_null() {
-            let mut mi: MONITORINFO = std::mem::zeroed();
-            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(hmon, &mut mi) != 0 {
-                let mw = (mi.rcWork.right - mi.rcWork.left).max(800) as u32;
-                let mh = (mi.rcWork.bottom - mi.rcWork.top).max(600) as u32;
-                return (mi.rcWork.left, mi.rcWork.top, mw, mh);
+    if is_rect_on_any_monitor(x, y, w, h) {
+        unsafe {
+            let rect = RECT {
+                left: x,
+                top: y,
+                right: x.saturating_add(w as i32),
+                bottom: y.saturating_add(h as i32),
+            };
+            let hmon = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
+            if !hmon.is_null() {
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                    let mw = (mi.rcWork.right - mi.rcWork.left).max(800) as u32;
+                    let mh = (mi.rcWork.bottom - mi.rcWork.top).max(600) as u32;
+                    return (mi.rcWork.left, mi.rcWork.top, mw, mh);
+                }
             }
         }
     }
@@ -317,6 +386,7 @@ pub fn sanitize_placement(rect: WindowPlacement, work_area: (i32, i32, u32, u32)
 }
 
 pub fn purge_corrupted_placements() -> usize {
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_placements_path();
     if !path.exists() {
         return 0;
@@ -438,7 +508,11 @@ pub fn save_placement_for_account(account_key: &str, placement: WindowPlacement)
     #[cfg(not(windows))]
     let work_area = get_work_area();
     let sanitized = sanitize_placement(placement, work_area);
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut placements = load_placements();
+    if placements.placements.get(account_key) == Some(&sanitized) {
+        return Ok(());
+    }
     placements.placements.insert(account_key.to_string(), sanitized);
     save_placements(&placements)
 }
@@ -531,6 +605,7 @@ pub fn record_all_open_game_windows() {
     let windows = super::focus::list_game_windows();
     if windows.is_empty() { return; }
 
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut placements = load_placements();
     let mut changed = false;
 

@@ -18,6 +18,7 @@ import {
 } from './Icons';
 import {
   DOFUS_CLASSES,
+  resolveAccountAlias,
   resolveAccountClass,
   type DetectedAccountStatus,
   type MultiDeviceItem,
@@ -35,17 +36,6 @@ function getProfileClass(slot: number, kindDesc: string): string {
     return 'tile-island';
   }
   return 'tile-clone';
-}
-
-function getCleanAccountName(acc: DetectedAccountStatus): string {
-  return `Compte ${acc.slot}`;
-}
-
-function getShortStatusLabel(acc: DetectedAccountStatus): string {
-  if (acc.status_badge) return acc.status_badge;
-  if (acc.state === 'Ready' || acc.action_type === 'launch') return 'Prêt';
-  if (acc.state === 'NeedInstall') return 'À configurer';
-  return 'Non installé';
 }
 
 export const DevicesSidebar: React.FC = () => {
@@ -260,11 +250,11 @@ export const DevicesSidebar: React.FC = () => {
     setEditingAccountText(currentTitle);
   };
 
-  const commitAccountEdit = (uid: number) => {
+  const commitAccountEdit = (uid: number, serial: string) => {
     const next = editingAccountText.trim();
     setEditingAccountUid(null);
     if (next) {
-      saveAccountAlias(uid, next);
+      saveAccountAlias(uid, next, serial);
     }
   };
 
@@ -336,7 +326,7 @@ export const DevicesSidebar: React.FC = () => {
             className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
           >
             <IconBook size={12} />
-            <span>Guide</span>
+            <span>{t('btn_guide_short', 'Guide')}</span>
           </button>
         </div>
 
@@ -351,7 +341,7 @@ export const DevicesSidebar: React.FC = () => {
             title="Activer l'auto-connexion sur les appareils enregistrés"
           >
             <IconZap size={12} />
-            <span>Auto : {autoAllEnabled ? 'ON' : 'OFF'}</span>
+            <span>{autoAllEnabled ? t('auto_on_label', 'Auto : ON') : t('auto_off_label', 'Auto : OFF')}</span>
           </button>
 
           <button
@@ -398,14 +388,13 @@ export const DevicesSidebar: React.FC = () => {
             {deviceInfo.connection_type?.includes('Autorisation') && (
               <div className="rounded-xl bg-amber-500/12 border border-amber-500/45 p-3.5 flex flex-col gap-1.5 text-[12px]">
                 <div className="font-semibold text-amber-300">
-                  Autorisation USB requise sur votre appareil
+                  {t('usb_auth_title', 'Autorisation USB requise sur votre appareil')}
                 </div>
                 <p className="text-[var(--text-secondary)] leading-snug">
-                  Déverrouillez votre tablette ou téléphone et appuyez sur{' '}
-                  <strong className="text-[var(--text-primary)]">
-                    « Toujours autoriser depuis cet ordinateur »
-                  </strong>
-                  .
+                  {t(
+                    'usb_auth_desc',
+                    'Déverrouillez votre tablette ou téléphone et appuyez sur « Toujours autoriser depuis cet ordinateur ».',
+                  )}
                 </p>
               </div>
             )}
@@ -453,8 +442,8 @@ export const DevicesSidebar: React.FC = () => {
 
             {disconnectedSavedDevices.length > 0 && (
               <div className="shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3 flex flex-col gap-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Appareils Wi-Fi enregistrés
+                <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+                  {t('saved_wifi_devices', 'Appareils Wi-Fi mémorisés')}
                 </div>
                 {disconnectedSavedDevices.map((sd) => (
                   <div
@@ -465,7 +454,7 @@ export const DevicesSidebar: React.FC = () => {
                       <div className="text-[12px] font-medium text-[var(--text-primary)] truncate">
                         {sd.name || sd.model || sd.ip}
                       </div>
-                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
+                      <div className="selectable-text text-[11px] text-[var(--text-muted)] tabular-nums truncate">
                         {sd.ip}:{sd.port || 5555}
                       </div>
                     </div>
@@ -481,8 +470,8 @@ export const DevicesSidebar: React.FC = () => {
                         type="button"
                         onClick={() => deleteSavedDevice(sd.id)}
                         className="p-1.5 rounded bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
-                        title="Supprimer cet appareil mémorisé"
-                        aria-label={`Supprimer ${sd.name || sd.ip}`}
+                        title={t('delete_saved_title', 'Supprimer cet appareil mémorisé')}
+                        aria-label={`${t('btn_del_team', 'Supprimer')} ${sd.name || sd.ip}`}
                       >
                         <IconTrash size={12} />
                       </button>
@@ -540,7 +529,8 @@ export const DevicesSidebar: React.FC = () => {
                         type="button"
                         onClick={() => beginDeviceEdit(dev)}
                         className="device-name-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
-                        title="Cliquer pour renommer cet appareil"
+                        aria-label={`${t('btn_edit_team', 'Modifier')} ${displayName}`}
+                        title={displayName}
                       >
                         <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
                           {displayName}
@@ -573,7 +563,9 @@ export const DevicesSidebar: React.FC = () => {
                       type="button"
                       onClick={() => toggleDeviceCollapse(dev.serial)}
                       className="btn-device-collapse px-1.5 py-0.5 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0"
-                      title={isCollapsed ? 'Déplier' : 'Réduire'}
+                      aria-expanded={!isCollapsed}
+                      aria-label={isCollapsed ? t('btn_expand', 'Déplier') : t('btn_collapse', 'Réduire')}
+                      title={isCollapsed ? t('btn_expand', 'Déplier') : t('btn_collapse', 'Réduire')}
                     >
                       {isCollapsed ? '▸' : '▾'}
                     </button>
@@ -588,7 +580,7 @@ export const DevicesSidebar: React.FC = () => {
                     }`}
                   >
                     {dev.is_paused
-                      ? 'En pause'
+                      ? t('paused_short', 'En pause')
                       : isWifi
                         ? 'Wi-Fi ADB'
                         : isUsb3
@@ -672,7 +664,7 @@ export const DevicesSidebar: React.FC = () => {
                         onClick={() => resumeDevice(dev.serial)}
                         className="py-1 px-2 rounded-md text-[11px] font-medium bg-[var(--accent-muted)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer whitespace-nowrap truncate"
                       >
-                        Réactiver
+                        {t('btn_reactivate', 'Réactiver')}
                       </button>
                     ) : (
                       <button
@@ -680,7 +672,7 @@ export const DevicesSidebar: React.FC = () => {
                         onClick={() => disconnectDevice(dev.serial)}
                         className="btn-device-disconnect py-1 px-2 rounded-md text-[11px] font-medium bg-[var(--bg-inset)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer whitespace-nowrap truncate"
                       >
-                        Déco
+                        {t('btn_deco_short', 'Déco')}
                       </button>
                     )}
                   </div>
@@ -699,8 +691,8 @@ export const DevicesSidebar: React.FC = () => {
                             runningAccounts[scopedKey] === undefined &&
                             runningAccounts[String(uid)]),
                       );
-                      const cleanDefault = getCleanAccountName(acc);
-                      const aliasName = accountAliases[String(uid)] || cleanDefault;
+                      const cleanDefault = `${t('account_prefix', 'Compte')} ${acc.slot}`;
+                      const aliasName = resolveAccountAlias(accountAliases, dev.serial, uid, cleanDefault);
                       const classMeta = resolveAccountClass(accountClasses, dev.serial, uid);
                       const siblingReadyUids = sortedAccounts
                         .filter((a) => a.state === 'Ready' || a.action_type === 'launch')
@@ -716,7 +708,13 @@ export const DevicesSidebar: React.FC = () => {
                             cloneProgress.percent < 100),
                       );
                       const profileClass = getProfileClass(acc.slot, acc.kind_desc || '');
-                      const shortStatus = getShortStatusLabel(acc);
+                      const shortStatus =
+                        acc.status_badge ||
+                        (acc.state === 'Ready' || acc.action_type === 'launch'
+                          ? t('acc_ready', 'Prêt')
+                          : acc.state === 'NeedInstall'
+                            ? t('acc_need_activate', 'À configurer').replace(/^⚠️\s*/, '')
+                            : t('acc_uninstalled', 'Non installé'));
                       const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
                       const isCloneMissing =
                         acc.state === 'MissingClone' || acc.action_type === 'clone';
@@ -798,11 +796,13 @@ export const DevicesSidebar: React.FC = () => {
                                           <button
                                             key={cls.id}
                                             type="button"
+                                            role="option"
+                                            aria-selected={selected}
                                             onClick={() => {
                                               setAccountClass(uid, cls.id, dev.serial);
                                               setOpenClassPickerKey(null);
                                             }}
-                                            className={`px-1.5 py-1 rounded text-[10.5px] font-medium flex items-center gap-1 truncate cursor-pointer border ${
+                                            className={`px-1.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 truncate cursor-pointer border ${
                                               selected
                                                 ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
                                                 : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
@@ -823,9 +823,9 @@ export const DevicesSidebar: React.FC = () => {
                                             setAccountClass(uid, '', dev.serial);
                                             setOpenClassPickerKey(null);
                                           }}
-                                          className="col-span-3 mt-0.5 py-1 rounded text-[10.5px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-300 cursor-pointer"
+                                          className="col-span-3 mt-0.5 py-1 rounded text-[11px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-300 cursor-pointer"
                                         >
-                                          Effacer la classe
+                                          {t('clear_class_btn', 'Effacer la classe')}
                                         </button>
                                       )}
                                     </div>
@@ -841,9 +841,9 @@ export const DevicesSidebar: React.FC = () => {
                                     value={editingAccountText}
                                     autoFocus
                                     onChange={(e) => setEditingAccountText(e.target.value)}
-                                    onBlur={() => commitAccountEdit(uid)}
+                                    onBlur={() => commitAccountEdit(uid, dev.serial)}
                                     onKeyDown={(e) => {
-                                      if (e.key === 'Enter') commitAccountEdit(uid);
+                                      if (e.key === 'Enter') commitAccountEdit(uid, dev.serial);
                                       if (e.key === 'Escape') setEditingAccountUid(null);
                                     }}
                                     className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)]"
@@ -853,6 +853,7 @@ export const DevicesSidebar: React.FC = () => {
                                     id={`acc-title-${uid}`}
                                     type="button"
                                     onClick={() => beginAccountEdit(uid, aliasName)}
+                                    aria-label={`${t('btn_edit_team', 'Modifier')} ${aliasName}`}
                                     className="acc-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
                                   >
                                     <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
@@ -1009,7 +1010,7 @@ export const DevicesSidebar: React.FC = () => {
                                   onClick={() => openModal('account-guide')}
                                   className="py-1.5 px-2 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                                 >
-                                  Guide
+                                  {t('btn_guide_short', 'Guide')}
                                 </button>
                               </>
                             ) : isNeedInstall ? (
@@ -1059,7 +1060,7 @@ export const DevicesSidebar: React.FC = () => {
 
         {effectiveDevices.length > 0 && disconnectedSavedDevices.length > 0 && (
           <div className="saved-devices-secondary-card shrink-0 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]">
               <span>{t('saved_wifi_devices', 'Appareils Wi-Fi mémorisés')}</span>
               <span>{disconnectedSavedDevices.length}</span>
             </div>
@@ -1072,7 +1073,7 @@ export const DevicesSidebar: React.FC = () => {
                   <div className="text-[var(--text-primary)] font-medium truncate">
                     {sd.name || sd.model || sd.ip}
                   </div>
-                  <div className="text-[10.5px] text-[var(--text-muted)] tabular-nums truncate">
+                  <div className="selectable-text text-[11px] text-[var(--text-muted)] tabular-nums truncate">
                     {sd.ip}:{sd.port || 5555}
                   </div>
                 </div>
@@ -1088,8 +1089,8 @@ export const DevicesSidebar: React.FC = () => {
                     type="button"
                     onClick={() => deleteSavedDevice(sd.id)}
                     className="p-1 rounded bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
-                    title="Supprimer cet appareil mémorisé"
-                    aria-label={`Supprimer ${sd.name || sd.ip}`}
+                    title={t('delete_saved_title', 'Supprimer cet appareil mémorisé')}
+                    aria-label={`${t('btn_del_team', 'Supprimer')} ${sd.name || sd.ip}`}
                   >
                     <IconTrash size={12} />
                   </button>

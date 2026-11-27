@@ -460,7 +460,8 @@ pub fn update_existing_saved_device_model(ip: &str, real_name: &str, real_model:
     let mut devices = load_saved_devices();
     let mut changed = false;
     for d in devices.iter_mut() {
-        if d.ip == ip || d.id == ip || d.id.starts_with(ip) {
+        let id_host = d.id.split(':').next().unwrap_or(&d.id).trim();
+        if d.ip == ip || d.id == ip || id_host == ip {
             if !real_name.is_empty() && real_name != "Tablette Wi-Fi" && real_name != "Android" && d.name != real_name {
                 d.name = real_name.to_string();
                 changed = true;
@@ -536,6 +537,7 @@ pub fn delete_saved_device(id_or_ip: &str) -> bool {
                 if changed
                     && let Ok(new_json) = serde_json::to_string_pretty(&map) {
                         let _ = std::fs::write(&dev_names_path, new_json);
+                        crate::window::aliases::invalidate_device_names_cache();
                     }
             }
 
@@ -606,15 +608,26 @@ impl AdbClient {
         conn_cmd.stdin(std::process::Stdio::null());
         conn_cmd.kill_on_drop(true);
         conn_cmd.arg("connect").arg(&target);
-        let conn_out = match tokio::time::timeout(std::time::Duration::from_secs(4), conn_cmd.output()).await {
-            Ok(Ok(out)) => out,
+        let initial_err: String;
+        let conn_out_opt = match tokio::time::timeout(std::time::Duration::from_secs(4), conn_cmd.output()).await {
+            Ok(Ok(out)) => {
+                initial_err = String::new();
+                Some(out)
+            }
             Ok(Err(e)) => anyhow::bail!("Erreur ADB connect : {}", e),
-            Err(_) => anyhow::bail!("Délai dépassé (4s) : l'appareil {} ne répond pas sur ce port Wi-Fi.", target),
+            Err(_) => {
+                initial_err = format!("Délai dépassé (4s) : l'appareil {} ne répond pas sur ce port Wi-Fi.", target);
+                None
+            }
         };
 
-        let stdout_str = String::from_utf8_lossy(&conn_out.stdout);
-        let stderr_str = String::from_utf8_lossy(&conn_out.stderr);
-        let combined = format!("{} {}", stdout_str.trim(), stderr_str.trim());
+        let combined = if let Some(conn_out) = conn_out_opt {
+            let stdout_str = String::from_utf8_lossy(&conn_out.stdout);
+            let stderr_str = String::from_utf8_lossy(&conn_out.stderr);
+            format!("{} {}", stdout_str.trim(), stderr_str.trim())
+        } else {
+            initial_err
+        };
         let lower = combined.to_lowercase();
 
         if (lower.contains("connected to") || lower.contains("already connected"))
@@ -624,7 +637,7 @@ impl AdbClient {
             save_last_wifi_ip(&target);
             Ok(target)
         } else {
-            // Tenter une résolution automatique via mDNS si le port dynamique a changé (Android 11+ Débogage sans fil)
+            // Tenter une résolution automatique via mDNS ou :5555 si le port dynamique a changé ou expiré (Android 11+)
             let target_ip = target.split(':').next().unwrap_or(&target).trim();
             let failed_port = target.split(':').nth(1).and_then(|p| p.parse::<u16>().ok());
 

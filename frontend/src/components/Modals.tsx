@@ -117,7 +117,7 @@ const AndroidOAuthChooserPreview: React.FC<AndroidOAuthChooserPreviewProps> = ({
                 </div>
                 <span className="text-[11.5px] text-slate-300 whitespace-nowrap">DOFUS Touch</span>
               </div>
-              <span className="text-[10px] text-slate-500 whitespace-nowrap">Compte 1</span>
+              <span className="text-[11px] text-slate-300 whitespace-nowrap">Compte 1</span>
             </div>
 
             {/* Highlighted DTSync Isolated Account */}
@@ -188,7 +188,8 @@ const UsbDebugTestBanner: React.FC<{
   onTest: () => void;
   tutorialOpen: boolean;
   onToggleTutorial: () => void;
-}> = ({ status, isTesting, onTest, tutorialOpen, onToggleTutorial }) => {
+  t: (k: string, fallback?: string) => string;
+}> = ({ status, isTesting, onTest, tutorialOpen, onToggleTutorial, t }) => {
   const isReady = status.state === 'usb_ready';
   const isWifi = status.state === 'wifi_only';
   const isWarn = status.state === 'unauthorized' || status.state === 'offline';
@@ -202,12 +203,12 @@ const UsbDebugTestBanner: React.FC<{
         : 'bg-rose-500/10 border-rose-500/35';
 
   const titleText = isReady
-    ? 'Débogage USB activé et prêt'
+    ? t('usb_banner_ready', 'Débogage USB activé et prêt')
     : isWifi
-      ? 'Connecté en Wi-Fi (câble USB non branché)'
+      ? t('usb_banner_wifi', 'Connecté en Wi-Fi (câble USB non branché)')
       : isWarn
-        ? 'Autorisation USB en attente sur la tablette'
-        : 'Débogage USB non activé (ou câble uniquement charge)';
+        ? t('usb_banner_warn', 'Autorisation USB en attente sur la tablette')
+        : t('usb_banner_none', 'Débogage USB non activé (ou câble uniquement charge)');
 
   return (
     <div
@@ -226,7 +227,7 @@ const UsbDebugTestBanner: React.FC<{
         </div>
         <div className="min-w-0">
           <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">{titleText}</div>
-          <div className="text-[11.5px] text-[var(--text-secondary)] leading-snug mt-0.5">
+          <div className="selectable-text text-[11.5px] text-[var(--text-secondary)] leading-snug mt-0.5">
             {status.detail}
           </div>
         </div>
@@ -238,7 +239,9 @@ const UsbDebugTestBanner: React.FC<{
           onClick={onToggleTutorial}
           className="px-2.5 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
         >
-          {tutorialOpen ? 'Masquer tuto' : 'Voir tuto USB'}
+          {tutorialOpen
+            ? t('usb_hide_tuto', 'Masquer tuto')
+            : t('usb_show_tuto', 'Voir tuto USB')}
         </button>
         <button
           id="btn-test-usb-debug"
@@ -248,7 +251,7 @@ const UsbDebugTestBanner: React.FC<{
           className="px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
         >
           <IconRefresh size={12} className={isTesting ? 'animate-spin' : ''} />
-          <span>{isTesting ? 'Test...' : 'Tester USB'}</span>
+          <span>{isTesting ? t('usb_testing', 'Test...') : t('usb_test_btn', 'Tester USB')}</span>
         </button>
       </div>
     </div>
@@ -540,6 +543,7 @@ export const Modals: React.FC = () => {
             id="usb-guide-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="usb-guide-modal-title"
             className="modal-panel max-w-2xl"
             onClick={(e) => e.stopPropagation()}
           >
@@ -547,7 +551,7 @@ export const Modals: React.FC = () => {
               <div className="flex items-center gap-2.5 min-w-0">
                 <IconBook size={17} className="text-[var(--accent)]" />
                 <div>
-                  <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  <h3 id="usb-guide-modal-title" className="text-[15px] font-semibold text-[var(--text-primary)]">
                     {t('usb_guide_title', "Test & Guide d'activation du Débogage USB")}
                   </h3>
                   <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
@@ -561,7 +565,7 @@ export const Modals: React.FC = () => {
               <button
                 type="button"
                 onClick={closeModal}
-                aria-label="Fermer"
+                aria-label={t('close_label', 'Fermer')}
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
               >
                 <IconX size={13} />
@@ -575,6 +579,7 @@ export const Modals: React.FC = () => {
                 onTest={checkUsbDebugging}
                 tutorialOpen={showUsbTutoInModal}
                 onToggleTutorial={() => setShowUsbTutoInModal((v) => !v)}
+                t={t}
               />
 
               {showUsbTutoInModal ? (
@@ -586,7 +591,10 @@ export const Modals: React.FC = () => {
               ) : (
                 <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3 text-[12px]">
                   <span>
-                    Cet appareil est déjà prêt. Tu peux lancer le jeu ou passer en Wi-Fi sans fil.
+                    {t(
+                      'usb_ready_switch_wifi',
+                      'Cet appareil est déjà prêt. Vous pouvez lancer le jeu ou passer en Wi-Fi sans fil.',
+                    )}
                   </span>
                   <button
                     type="button"
@@ -594,7 +602,7 @@ export const Modals: React.FC = () => {
                     className="px-3 py-1.5 rounded-md text-[11.5px] font-semibold bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <IconWifi size={13} />
-                    <span>Passer en Wi-Fi</span>
+                    <span>{t('usb_switch_wifi_btn', 'Passer en Wi-Fi')}</span>
                   </button>
                 </div>
               )}
@@ -607,8 +615,8 @@ export const Modals: React.FC = () => {
                 className="px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {showUsbTutoInModal
-                  ? 'Masquer le tutoriel'
-                  : 'Configurer un autre appareil (Tutoriel)'}
+                  ? t('usb_hide_tuto', 'Masquer le tutoriel')
+                  : t('usb_other_tuto_btn', 'Configurer un autre appareil (Tutoriel)')}
               </button>
               <button
                 type="button"
@@ -782,20 +790,21 @@ export const Modals: React.FC = () => {
             id="wifi-connect-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="wifi-connect-modal-title"
             className="modal-panel max-w-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <IconWifi size={16} className="text-[var(--accent)]" />
-                <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                <h3 id="wifi-connect-modal-title" className="text-[14.5px] font-semibold text-[var(--text-primary)]">
                   {t('wifi_modal_title', 'Connexion Wi-Fi sans fil')}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={closeModal}
-                aria-label="Fermer"
+                aria-label={t('close_label', 'Fermer')}
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
               >
                 <IconX size={13} />
@@ -811,13 +820,14 @@ export const Modals: React.FC = () => {
                   onTest={checkUsbDebugging}
                   tutorialOpen={showUsbTutoInModal}
                   onToggleTutorial={() => setShowUsbTutoInModal((v) => !v)}
+                  t={t}
                 />
               )}
 
               {showUsbTutoInModal && (
                 <div className="rounded-xl bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-3 flex flex-col gap-2">
                   <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Tutoriel : activer le Débogage USB sur ta tablette
+                    Tutoriel : activer le Débogage USB sur votre tablette
                   </div>
                   <UsbBrandTutorialBlock
                     guideBrand={guideBrand}
@@ -922,24 +932,24 @@ export const Modals: React.FC = () => {
                     </div>
                     <div className="text-[12px] text-[var(--text-secondary)] flex flex-col gap-1.5 leading-relaxed">
                       <div>
-                        <strong className="text-[var(--text-primary)]">1.</strong> Sur ta tablette,
-                        va dans{' '}
+                        <strong className="text-[var(--text-primary)]">1.</strong> Sur votre tablette,
+                        allez dans{' '}
                         <strong className="text-[var(--text-primary)]">
                           Paramètres &gt; Options pour les développeurs
                         </strong>
                         .
                       </div>
                       <div>
-                        <strong className="text-[var(--text-primary)]">2.</strong> Active{' '}
+                        <strong className="text-[var(--text-primary)]">2.</strong> Activez{' '}
                         <strong className="text-[var(--text-primary)]">Débogage sans fil</strong>{' '}
-                        puis touche le texte pour entrer dans son menu.
+                        puis touchez le texte pour entrer dans son menu.
                       </div>
                       <div>
-                        <strong className="text-[var(--text-primary)]">3.</strong> Appuie sur{' '}
+                        <strong className="text-[var(--text-primary)]">3.</strong> Appuyez sur{' '}
                         <strong className="text-[var(--accent)]">
                           « Associer l&apos;appareil avec un code QR »
                         </strong>{' '}
-                        et vise ce carré : c&apos;est automatique !
+                        et visez ce carré pour appairer automatiquement.
                       </div>
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)] pt-1">
@@ -954,30 +964,30 @@ export const Modals: React.FC = () => {
                 <div className="flex flex-col gap-3">
                   <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3">
                     <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                      Passer en Wi-Fi avec ton câble USB en 3 clics, puis débrancher
+                      Passer en Wi-Fi avec votre câble USB en 3 clics, puis débrancher
                     </div>
 
                     <div className="flex flex-col gap-1.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
                       <div>
-                        <strong className="text-[var(--text-primary)]">1.</strong> Branche le câble
-                        USB entre ton PC et ta tablette (le bandeau en haut doit afficher{' '}
+                        <strong className="text-[var(--text-primary)]">1.</strong> Branchez le câble
+                        USB entre votre PC et votre tablette (le bandeau en haut doit afficher{' '}
                         <strong className="text-emerald-300">Débogage USB activé</strong>).
                       </div>
                       <div>
-                        <strong className="text-[var(--text-primary)]">2.</strong> Clique sur le
+                        <strong className="text-[var(--text-primary)]">2.</strong> Cliquez sur le
                         bouton{' '}
                         <strong className="text-[var(--accent)]">
                           Activer le Wi-Fi maintenant
                         </strong>{' '}
-                        juste ci-dessous.
+                        ci-dessous.
                       </div>
                       <div>
                         <strong className="text-[var(--text-primary)]">3.</strong> Dès que la
                         confirmation verte apparaît,{' '}
                         <strong className="text-[var(--text-primary)]">
-                          tu peux débrancher le câble USB
+                          vous pouvez débrancher le câble USB
                         </strong>{' '}
-                        et jouer sans fil !
+                        et jouer sans fil.
                       </div>
                     </div>
 
@@ -985,8 +995,8 @@ export const Modals: React.FC = () => {
                       {hasWifiConnected && (
                         <div className="w-full rounded-lg bg-emerald-500/12 border border-emerald-500/40 px-3 py-2 flex items-center justify-between gap-2">
                           <span className="text-[12px] font-medium text-emerald-200">
-                            Wi-Fi actif ({activeWifiSerial || 'connecté'}) : tu peux débrancher le
-                            câble USB !
+                            Wi-Fi actif ({activeWifiSerial || 'connecté'}) : vous pouvez débrancher le
+                            câble USB.
                           </span>
                           <button
                             type="button"
@@ -1115,17 +1125,17 @@ export const Modals: React.FC = () => {
                 <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3">
                   <div className="rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-3 flex flex-col gap-1.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
                     <div className="font-semibold text-[var(--text-primary)]">
-                      Comment obtenir le code à 6 chiffres sur ta tablette ?
+                      Comment obtenir le code à 6 chiffres sur votre tablette ?
                     </div>
                     <div>
-                      <strong className="text-[var(--text-primary)]">1.</strong> Ouvre{' '}
+                      <strong className="text-[var(--text-primary)]">1.</strong> Ouvrez{' '}
                       <strong className="text-[var(--text-primary)]">
                         Paramètres &gt; Options développeur &gt; Débogage sans fil
                       </strong>{' '}
-                      (touche le texte du menu, pas uniquement l&apos;interrupteur).
+                      (touchez le texte du menu, pas uniquement l&apos;interrupteur).
                     </div>
                     <div>
-                      <strong className="text-[var(--text-primary)]">2.</strong> Touche{' '}
+                      <strong className="text-[var(--text-primary)]">2.</strong> Touchez{' '}
                       <strong className="text-[var(--accent)]">
                         « Associer l&apos;appareil avec un code d&apos;association »
                       </strong>
@@ -1136,13 +1146,13 @@ export const Modals: React.FC = () => {
                       <strong className="text-[var(--text-primary)]">IP:Port</strong> (ex.{' '}
                       <code>192.168.1.45:37451</code>) et un{' '}
                       <strong className="text-[var(--text-primary)]">Code à 6 chiffres</strong> :
-                      recopie-les ci-dessous sans fermer la fenêtre Android.
+                      recopiez-les ci-dessous sans fermer la fenêtre Android.
                     </div>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                      <label htmlFor="wifi-pair-ip" className="block text-[11px] text-[var(--text-muted)] mb-1">
                         Adresse IP
                       </label>
                       <input
@@ -1151,11 +1161,11 @@ export const Modals: React.FC = () => {
                         value={wifiPairIp}
                         onChange={(e) => setWifiPairIp(e.target.value)}
                         placeholder="192.168.1.45"
-                        className="w-full h-8 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11.5px]"
+                        className="w-full h-8 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[12px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                      <label htmlFor="wifi-pair-port" className="block text-[11px] text-[var(--text-muted)] mb-1">
                         Port d&apos;appairage
                       </label>
                       <input
@@ -1164,11 +1174,11 @@ export const Modals: React.FC = () => {
                         value={wifiPairPort}
                         onChange={(e) => setWifiPairPort(e.target.value)}
                         placeholder="37451"
-                        className="w-full h-8 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11.5px]"
+                        className="w-full h-8 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[12px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                      <label htmlFor="wifi-pair-code" className="block text-[11px] text-[var(--text-muted)] mb-1">
                         Code à 6 chiffres
                       </label>
                       <input
@@ -1177,19 +1187,20 @@ export const Modals: React.FC = () => {
                         value={wifiPairCode}
                         onChange={(e) => setWifiPairCode(e.target.value)}
                         placeholder="482910"
-                        className="w-full h-8 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11.5px]"
+                        className="w-full h-8 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[12px]"
                       />
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 pt-0.5">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-[var(--text-muted)]">Port ADB :</span>
+                      <label htmlFor="wifi-adb-port" className="text-[11px] text-[var(--text-muted)]">Port ADB :</label>
                       <input
+                        id="wifi-adb-port"
                         type="text"
                         value={wifiPort}
                         onChange={(e) => setWifiPort(e.target.value)}
-                        className="w-20 h-8 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11.5px]"
+                        className="w-20 h-8 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[12px]"
                       />
                     </div>
 
@@ -1301,7 +1312,7 @@ export const Modals: React.FC = () => {
             <div className="modal-body-content p-4 flex flex-col gap-3">
               <div className="grid grid-cols-[1fr_100px] gap-2">
                 <div>
-                  <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">
+                  <label htmlFor="team-input-name" className="block text-[11px] text-[var(--text-muted)] mb-1">
                     {lang === 'en' ? 'Team Name' : lang === 'es' ? 'Nombre del Equipo' : 'Nom de la Team'}
                   </label>
                   <input
@@ -1314,7 +1325,7 @@ export const Modals: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] text-[var(--text-muted)] mb-1">
+                  <label htmlFor="team-input-icon" className="block text-[11px] text-[var(--text-muted)] mb-1">
                     {lang === 'en' ? 'Icon' : lang === 'es' ? 'Icono' : 'Icône'}
                   </label>
                   <select
@@ -1497,12 +1508,12 @@ export const Modals: React.FC = () => {
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-[14px] font-semibold text-red-400">
-                Supprimer le profil cloné ?
+                {t('delete_clone_title', 'Supprimer le profil cloné ?')}
               </h3>
               <button
                 type="button"
                 onClick={closeModal}
-                aria-label="Fermer"
+                aria-label={t('close_label', 'Fermer')}
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1518,14 +1529,14 @@ export const Modals: React.FC = () => {
                 onClick={closeModal}
                 className="px-3 py-1.5 rounded-md text-[11.5px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
-                Annuler
+                {t('cancel_label', 'Annuler')}
               </button>
               <button
                 type="button"
                 onClick={confirmDeleteClone}
                 className="px-3.5 py-1.5 rounded-md text-[11.5px] font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer"
               >
-                Supprimer
+                {t('btn_del_team', 'Supprimer')}
               </button>
             </div>
           </div>
@@ -1539,17 +1550,18 @@ export const Modals: React.FC = () => {
             id="remove-device-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="remove-device-modal-title"
             className="modal-panel max-w-md"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-[14px] font-semibold text-red-400">
-                Supprimer entièrement l&apos;appareil ?
+              <h3 id="remove-device-modal-title" className="text-[14px] font-semibold text-red-400">
+                {t('remove_device_title', "Supprimer entièrement l'appareil ?")}
               </h3>
               <button
                 type="button"
                 onClick={closeModal}
-                aria-label="Fermer"
+                aria-label={t('close_label', 'Fermer')}
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1557,7 +1569,7 @@ export const Modals: React.FC = () => {
             </div>
             <div className="modal-body-content p-4 flex flex-col gap-2 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
               <p>
-                Voulez-vous supprimer <strong className="text-[var(--text-primary)]">{removingDevice.name}</strong> ({removingDevice.serial}) de DTSync ?
+                Voulez-vous supprimer <strong className="text-[var(--text-primary)]">{removingDevice.name}</strong> (<span className="selectable-text font-mono">{removingDevice.serial}</span>) de DTSync ?
               </p>
               <p className="text-[11.5px] text-[var(--text-muted)]">
                 Cela ferme ses fenêtres ouvertes, coupe sa liaison Wi-Fi si active, efface son entrée mémorisée et retire son nom personnalisé (vos comptes sur la tablette restent intacts).
@@ -1570,7 +1582,7 @@ export const Modals: React.FC = () => {
                 onClick={closeModal}
                 className="px-3 py-1.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
-                Annuler
+                {t('cancel_label', 'Annuler')}
               </button>
               <button
                 id="btn-confirm-remove-device"
@@ -1578,7 +1590,7 @@ export const Modals: React.FC = () => {
                 onClick={confirmRemoveDevice}
                 className="px-3.5 py-1.5 rounded-md text-[12px] font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer"
               >
-                Supprimer l&apos;appareil
+                {t('remove_device_btn', "Supprimer l'appareil")}
               </button>
             </div>
           </div>
@@ -1592,6 +1604,7 @@ export const Modals: React.FC = () => {
             id="save-preset-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="save-preset-modal-title"
             onSubmit={(e) => {
               e.preventDefault();
               saveCustomPreset(presetNameInput);
@@ -1600,11 +1613,13 @@ export const Modals: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-[14px] font-semibold">💾 Enregistrer le Profil Vidéo</h3>
+              <h3 id="save-preset-modal-title" className="text-[14px] font-semibold">
+                {t('save_preset_title', 'Enregistrer le profil vidéo')}
+              </h3>
               <button
                 type="button"
                 onClick={closeModal}
-                aria-label="Fermer"
+                aria-label={t('close_label', 'Fermer')}
                 className="w-7 h-7 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
                 ✕
@@ -1612,7 +1627,7 @@ export const Modals: React.FC = () => {
             </div>
             <div className="modal-body-content p-4 flex flex-col gap-3 text-[12px]">
               <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 text-[11px] text-[var(--text-muted)]">
-                Réglages actuels :{' '}
+                {t('save_preset_current', 'Réglages actuels :')}{' '}
                 <strong className="text-[var(--text-primary)]">{qualityPreset}</strong> ·{' '}
                 {videoCodec.toUpperCase()} · {displayMode}
               </div>
@@ -1632,13 +1647,13 @@ export const Modals: React.FC = () => {
                 onClick={closeModal}
                 className="px-3 py-1.5 rounded-md text-[11.5px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
               >
-                Annuler
+                {t('cancel_label', 'Annuler')}
               </button>
               <button
                 type="submit"
                 className="px-3.5 py-1.5 rounded-md text-[11.5px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
               >
-                {t('btn_save_preset', '💾 Sauver')}
+                {t('btn_save_clean', 'Sauver')}
               </button>
             </div>
           </form>
@@ -1652,13 +1667,14 @@ export const Modals: React.FC = () => {
             id="fairplay-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="fairplay-modal-title"
             className="modal-panel max-w-lg"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
-                <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)]">
-                  🛡️ {t('fairplay_title', 'Charte Fair-Play & Conformité Ankama')}
+                <h3 id="fairplay-modal-title" className="text-[15.5px] font-semibold text-[var(--text-primary)]">
+                  {t('fairplay_title', 'Charte Fair-Play & Conformité Ankama')}
                 </h3>
                 <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">{t('fairplay_sub')}</p>
               </div>
@@ -1717,12 +1733,13 @@ export const Modals: React.FC = () => {
             id="almanax-detail-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="almanax-detail-modal-title"
             className="modal-panel max-w-md"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)]">
-                📜 {selectedAlmanaxDay.day_label || selectedAlmanaxDay.date}
+              <h3 id="almanax-detail-modal-title" className="text-[15.5px] font-semibold text-[var(--text-primary)]">
+                {selectedAlmanaxDay.day_label || selectedAlmanaxDay.date}
               </h3>
               <button
                 type="button"
@@ -1959,7 +1976,7 @@ export const Modals: React.FC = () => {
                           <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                             {chk.label}
                           </div>
-                          <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                          <div className="selectable-text text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
                             {chk.detail}
                           </div>
                         </div>
@@ -2012,12 +2029,13 @@ export const Modals: React.FC = () => {
             id="shortcuts-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="shortcuts-modal-title"
             className="modal-panel max-w-md"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
-                ⌨️ {t('shortcuts_title', 'Raccourcis Clavier & Souris')}
+              <h3 id="shortcuts-modal-title" className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                {t('shortcuts_title', 'Raccourcis Clavier & Souris')}
               </h3>
               <button
                 type="button"
@@ -2042,6 +2060,14 @@ export const Modals: React.FC = () => {
                 {
                   key: 'Alt + O',
                   desc: t('shortcuts_screen_desc', 'Allumer / Éteindre la dalle physique tablette'),
+                },
+                {
+                  key: 'Ctrl + Shift + P',
+                  desc: t('shortcuts_pip_desc', 'Épingler / réduire la fenêtre active en PiP'),
+                },
+                {
+                  key: 'Ctrl + Shift + S',
+                  desc: t('shortcuts_clip_png_desc', 'Copier une capture PNG dans le presse-papier'),
                 },
                 { key: '?', desc: t('shortcuts_help_desc', 'Ouvrir / fermer cet aide-mémoire') },
                 {

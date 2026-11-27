@@ -262,12 +262,12 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|d| crate::almanax::is_valid_almanax_date(d))
-                .take(14)
+                .take(30)
                 .collect();
             let force = msg.force.unwrap_or(false);
             ctx.rt_handle.spawn(async move {
                 let target_dates = if dates.is_empty() {
-                    next_eight_almanax_dates()
+                    next_almanax_dates(30)
                 } else {
                     dates
                 };
@@ -699,6 +699,20 @@ fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
         }
         "dtsync_layout_persistence" => window::placement::set_layout_persistence_enabled(value != "false"),
         "dtsync_auto_maximize" => window::placement::set_auto_maximize_enabled(value == "true"),
+        "dtsync_audio_focus_mode" => {
+            ctx.scrcpy.apply_comfort_setting(key, value);
+            window::audio::set_audio_focus_mode(value);
+        }
+        "dtsync_audio_duck_level" => window::audio::set_audio_duck_level(value),
+        "dtsync_win11_colored_borders" => window::focus::set_win11_colored_borders(value != "false"),
+        "dtsync_minimize_to_tray" => window::tray::set_minimize_to_tray_enabled(value == "true"),
+        "dtsync_mirror_audio_dup"
+        | "dtsync_low_latency_idr"
+        | "dtsync_render_driver_d3d11"
+        | "dtsync_mirror_crop"
+        | "dtsync_mirror_orientation"
+        | "dtsync_gamepad_uhid"
+        | "dtsync_keep_game_on_close" => ctx.scrcpy.apply_comfort_setting(key, value),
         _ => {}
     }
 }
@@ -733,15 +747,15 @@ fn load_offline_almanax_fallback(
     None
 }
 
-fn next_eight_almanax_dates() -> Vec<String> {
-    let mut d_list = Vec::with_capacity(8);
+pub fn next_almanax_dates(count: usize) -> Vec<String> {
+    let mut d_list = Vec::with_capacity(count);
     // Align to Paris time (CET UTC+1; avoids 00:00-01:00 UTC day drift for DOFUS Touch reset)
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
         + 3_600;
-    for i in 0..8 {
+    for i in 0..count as u64 {
         let day_secs = secs + i * 86_400;
         let z = (day_secs / 86_400) as i64 + 719_468;
         let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

@@ -151,6 +151,21 @@ fn main() -> anyhow::Result<()> {
     if let Some(oauth) = initial_settings.get("dtsync_auto_oauth_routing") {
         *scrcpy.auto_oauth_routing.lock().unwrap_or_else(|p| p.into_inner()) = oauth != "false";
     }
+    for (k, v) in &initial_settings {
+        scrcpy.apply_comfort_setting(k, v);
+    }
+    if let Some(afm) = initial_settings.get("dtsync_audio_focus_mode") {
+        window::audio::set_audio_focus_mode(afm);
+    }
+    if let Some(duck) = initial_settings.get("dtsync_audio_duck_level") {
+        window::audio::set_audio_duck_level(duck);
+    }
+    if let Some(wb) = initial_settings.get("dtsync_win11_colored_borders") {
+        window::focus::set_win11_colored_borders(wb != "false");
+    }
+    if let Some(mt) = initial_settings.get("dtsync_minimize_to_tray") {
+        window::tray::set_minimize_to_tray_enabled(mt == "true");
+    }
     if let Some(cycle_raw) = initial_settings
         .get("dtsync_cycle_hotkey")
         .or_else(|| initial_settings.get("krosmosync_cycle_hotkey"))
@@ -173,6 +188,38 @@ fn main() -> anyhow::Result<()> {
             window::set_slot_hotkey_vk(slot_num, vk as u32);
         }
     }
+
+    let hook_proxy = proxy.clone();
+    window::set_quick_action_handler(move |qa| match qa {
+        window::QuickAction::TogglePip => {
+            match window::toggle_active_or_account_pip(None, None) {
+                Ok(enabled) => {
+                    let _ = hook_proxy.send_event(UserEvent::ActiveWindows(
+                        window::list_active_game_windows_json(),
+                    ));
+                    let msg = if enabled {
+                        "[INFO] Mode PiP activé (Ctrl+Shift+P)."
+                    } else {
+                        "[INFO] Mode PiP désactivé (Ctrl+Shift+P)."
+                    };
+                    let _ = hook_proxy.send_event(UserEvent::Log(msg.to_string()));
+                }
+                Err(e) => {
+                    let _ = hook_proxy.send_event(UserEvent::Log(format!(
+                        "[WARN] Mode PiP indisponible : {}",
+                        e
+                    )));
+                }
+            }
+        }
+        window::QuickAction::ScreenshotClipboard => {
+            let _ = hook_proxy.send_event(UserEvent::QuickScreenshotClipboard);
+        }
+    });
+    let tray_proxy = proxy.clone();
+    window::start_tray_icon(move |cmd| {
+        let _ = tray_proxy.send_event(UserEvent::TrayCommand(cmd));
+    });
 
     let ipc_ctx = IpcContext {
         adb: adb.clone(),
@@ -351,6 +398,9 @@ fn main() -> anyhow::Result<()> {
 
         let mut cached_dev_infos: std::collections::HashMap<String, DeviceInfo> = std::collections::HashMap::new();
         let mut cached_accounts: std::collections::HashMap<String, (tokio::time::Instant, Vec<dtsync::adb::DetectedAccountStatus>)> = std::collections::HashMap::new();
+        let mut cached_u0_packages: std::collections::HashMap<String, (tokio::time::Instant, Vec<String>)> = std::collections::HashMap::new();
+        let mut synced_saved_models: std::collections::HashMap<String, (String, String, String)> = std::collections::HashMap::new();
+        let mut last_thermal_warn: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
         let mut last_seen_epoch: u64 = 0;
 
         // Initial Teams List and Active Team ID broadcast
@@ -368,12 +418,15 @@ fn main() -> anyhow::Result<()> {
         let mut last_mouse_json = String::new();
         let mut last_vitals_json = String::new();
         let mut last_multi_json = String::new();
-        let mut last_saved_json = String::new();
         let mut last_dev_info_json = String::new();
         let mut last_usb_status_json = String::new();
         let mut last_mirror_state: Option<bool> = None;
         let mut last_screen_state: Option<bool> = None;
         let mut last_mute_state: Option<bool> = None;
+        let mut last_offline_reconnect: Option<std::time::Instant> = None;
+        let mut last_auto_connect_attempt: Option<std::time::Instant> = None;
+        let mut last_usb_server_recovery: Option<std::time::Instant> = None;
+        let mut usb_missing_ticks: u32 = 0;
 
         // Continuous hardware detection and vitals loop
         loop {
@@ -381,6 +434,7 @@ fn main() -> anyhow::Result<()> {
             let cur_epoch = poll_cache_epoch.load(std::sync::atomic::Ordering::Relaxed);
             if cur_epoch != last_seen_epoch {
                 cached_accounts.clear();
+                cached_u0_packages.clear();
                 last_seen_epoch = cur_epoch;
             }
 
@@ -395,8 +449,34 @@ fn main() -> anyhow::Result<()> {
                 }
             }
 
-            // Check ADB devices asynchronously (non-blocking)
-            let raw_devices = poll_adb.list_devices_async().await.unwrap_or_default();
+            // Single `adb devices -l` call parses both connected devices and offline/unauthorized statuses
+            let (mut raw_devices, mut all_statuses) = poll_adb.list_devices_and_statuses_async().await.unwrap_or_default();
+            let has_usb_in_adb = all_statuses
+                .iter()
+                .any(|(s, _)| dtsync::adb::AdbClient::is_usb_serial(s));
+            if has_usb_in_adb {
+                usb_missing_ticks = 0;
+            } else if dtsync::adb::AdbClient::has_present_windows_usb_adb_device() {
+                usb_missing_ticks = usb_missing_ticks.saturating_add(1);
+                if usb_missing_ticks >= 2
+                    && last_usb_server_recovery.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+                {
+                    last_usb_server_recovery = Some(std::time::Instant::now());
+                    usb_missing_ticks = 0;
+                    let wifi_sers: Vec<String> = raw_devices
+                        .iter()
+                        .filter(|d| !dtsync::adb::AdbClient::is_usb_serial(&d.serial))
+                        .map(|d| d.serial.clone())
+                        .collect();
+                    let _ = poll_proxy.send_event(UserEvent::Log(
+                        "[INFO] Interface USB ADB détectée sous Windows : relance automatique du serveur ADB...".into(),
+                    ));
+                    let _ = poll_adb.recover_usb_and_preserve_wifi_async(&wifi_sers).await;
+                    (raw_devices, all_statuses) = poll_adb.list_devices_and_statuses_async().await.unwrap_or_default();
+                }
+            } else {
+                usb_missing_ticks = 0;
+            }
             {
                 let mut hidden = poll_scrcpy.hidden_devices.lock().unwrap_or_else(|p| p.into_inner());
                 hidden.retain(|h| raw_devices.iter().any(|d| d.serial == *h));
@@ -405,6 +485,17 @@ fn main() -> anyhow::Result<()> {
                 .into_iter()
                 .filter(|d| !poll_scrcpy.is_device_hidden(&d.serial))
                 .collect();
+            if !devices.is_empty() && poll_tick.is_multiple_of(3)
+                && let Some(off_ser) = dtsync::adb::AdbClient::find_offline_serial(&all_statuses)
+                && last_offline_reconnect.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+            {
+                last_offline_reconnect = Some(std::time::Instant::now());
+                let _ = poll_adb.reconnect_offline_async().await;
+                let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                    "[INFO] Appareil {} en état 'offline' : reconnexion ADB automatique...",
+                    off_ser
+                )));
+            }
             if let Some(first) = devices.first() {
                 disconnect_debounce_count = 0;
                 // Check for genuinely new devices
@@ -560,12 +651,32 @@ fn main() -> anyhow::Result<()> {
                         if !dev.model.is_empty() { dev.model.clone() } else { info.model.clone() }
                     });
 
-                    // Si l'appareil est déjà mémorisé, mettre à jour son vrai nom de modèle (ex: modèle Wi-Fi)
-                    // mais ne JAMAIS réinsérer un appareil que l'utilisateur a supprimé !
+                    // Si l'appareil est déjà mémorisé, mettre à jour son vrai nom de modèle (uniquement si modifié)
                     if !ip.is_empty() && dtsync::adb::wifi::is_valid_ipv4(&ip) {
                         let real_name = if !custom_name.is_empty() { custom_name.clone() } else if !dev.model.is_empty() { dev.model.clone() } else { info.model.clone() };
                         let real_model = if !dev.model.is_empty() { dev.model.clone() } else { info.model.clone() };
-                        dtsync::adb::wifi::update_existing_saved_device_model(&ip, &real_name, &real_model);
+                        let model_tuple = (ip.clone(), real_name.clone(), real_model.clone());
+                        if synced_saved_models.get(&dev.serial) != Some(&model_tuple) {
+                            synced_saved_models.insert(dev.serial.clone(), model_tuple);
+                            if dtsync::adb::wifi::update_existing_saved_device_model(&ip, &real_name, &real_model)
+                                && let Ok(s_json) = serde_json::to_string(&dtsync::adb::wifi::load_saved_devices())
+                            {
+                                let _ = poll_proxy.send_event(UserEvent::SavedDevicesList(s_json));
+                            }
+                        }
+                    }
+
+                    if let Some(temp) = vitals.temperature_c
+                        && temp >= 41.5
+                        && last_thermal_warn
+                            .get(&dev.serial)
+                            .is_none_or(|ts| ts.elapsed() >= Duration::from_secs(120))
+                    {
+                        last_thermal_warn.insert(dev.serial.clone(), std::time::Instant::now());
+                        let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                            "[WARN] Température élevée sur {} ({:.1}°C) : activez le mode Éco / Confort Session ou éteignez la dalle.",
+                            dev.serial, temp
+                        )));
                     }
 
                     let is_paused = poll_paused.lock().unwrap_or_else(|p| p.into_inner()).contains(&dev.serial);
@@ -586,15 +697,22 @@ fn main() -> anyhow::Result<()> {
                     });
                 }
 
-                // Evict disconnected devices from cache
+                // Evict disconnected devices from caches
                 cached_dev_infos.retain(|k, _| devices.iter().any(|d| d.serial == *k));
                 cached_accounts.retain(|k, _| devices.iter().any(|d| d.serial == *k));
+                cached_u0_packages.retain(|k, _| devices.iter().any(|d| d.serial == *k));
+                synced_saved_models.retain(|k, _| devices.iter().any(|d| d.serial == *k));
+                last_thermal_warn.retain(|k, _| devices.iter().any(|d| d.serial == *k));
 
                 // Process first device vitals & screen state without repeating ADB shell queries
                 let mut vitals = first_vitals.unwrap_or_else(DeviceVitals::disconnected);
                 let bw = poll_scrcpy.get_live_bandwidth_mbps();
                 let active_codec = poll_scrcpy.get_video_codec();
-                let codec_label = if active_codec == "h265" { "H.265" } else { "H.264" };
+                let codec_label = match active_codec.as_str() {
+                    "h265" => "H.265",
+                    "av1" => "AV1",
+                    _ => "H.264",
+                };
                 let target_mbps = scrcpy::builder::bitrate_mbps_for(
                     *poll_scrcpy.preset.lock().unwrap_or_else(|p| p.into_inner()),
                     *poll_scrcpy.display_preset.lock().unwrap_or_else(|p| p.into_inner()),
@@ -638,9 +756,18 @@ fn main() -> anyhow::Result<()> {
                         .get(ser)
                         .is_some_and(|st| st.isolated.is_some());
 
-                    if (auto_oauth && has_active_clone) || has_isolated_session {
+                    if ((auto_oauth && has_active_clone) || has_isolated_session)
+                        && (has_isolated_session || poll_tick.is_multiple_of(2))
+                    {
                         let resumed = poll_adb.get_resumed_entries(ser).await;
-                        let mut installed_u0 = poll_adb.get_installed_dtsync_packages(ser).await;
+                        let mut installed_u0 = match cached_u0_packages.get(ser) {
+                            Some((ts, pkgs)) if ts.elapsed() < Duration::from_secs(30) => pkgs.clone(),
+                            _ => {
+                                let pkgs = poll_adb.get_installed_dtsync_packages(ser).await;
+                                cached_u0_packages.insert(ser.clone(), (tokio::time::Instant::now(), pkgs.clone()));
+                                pkgs
+                            }
+                        };
                         if !installed_u0.iter().any(|p| p == "com.ankama.dofustouch") {
                             installed_u0.push("com.ankama.dofustouch".to_string());
                         }
@@ -723,19 +850,37 @@ fn main() -> anyhow::Result<()> {
                     last_multi_json = json.clone();
                     let _ = poll_proxy.send_event(UserEvent::MultiDevicesList(json));
                 }
-                let saved = dtsync::adb::wifi::load_saved_devices();
-                if let Ok(json) = serde_json::to_string(&saved)
-                    && json != last_saved_json
-                {
-                    last_saved_json = json.clone();
-                    let _ = poll_proxy.send_event(UserEvent::SavedDevicesList(json));
-                }
             } else {
                 if last_multi_json != "[]" {
                     last_multi_json = "[]".to_string();
                     let _ = poll_proxy.send_event(UserEvent::MultiDevicesList("[]".to_string()));
                 }
-                let maybe_statuses = poll_adb.list_device_statuses_async().await.unwrap_or_default();
+                let maybe_statuses = all_statuses;
+                if let Some(off_serial) = dtsync::adb::AdbClient::find_offline_serial(&maybe_statuses) {
+                    if last_offline_reconnect.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
+                        last_offline_reconnect = Some(std::time::Instant::now());
+                        let _ = poll_adb.reconnect_offline_async().await;
+                        let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                            "[INFO] Appareil {} détecté hors ligne (offline) : tentative de reconnexion ADB...",
+                            off_serial
+                        )));
+                    }
+                    let off_usb = dtsync::ipc::UsbDebugStatus {
+                        state: "offline".to_string(),
+                        model: String::new(),
+                        usb_serial: if !off_serial.contains(':') { off_serial.clone() } else { String::new() },
+                        wifi_serial: if off_serial.contains(':') { off_serial.clone() } else { String::new() },
+                        detail: "Appareil détecté en état offline : déverrouillez l'écran, reconnexion ADB en cours...".to_string(),
+                    };
+                    if let Ok(u_json) = serde_json::to_string(&off_usb)
+                        && u_json != last_usb_status_json
+                    {
+                        last_usb_status_json = u_json.clone();
+                        let _ = poll_proxy.send_event(UserEvent::UsbDebugStatus(u_json));
+                    }
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    continue;
+                }
                 if let Some((unauth_serial, status)) = maybe_statuses.first()
                     && status == "unauthorized" {
                         let dev_info = DeviceInfo {
@@ -797,10 +942,66 @@ fn main() -> anyhow::Result<()> {
                 if was_connected {
                     cached_dev_infos.clear();
                     cached_accounts.clear();
+                    cached_u0_packages.clear();
+                    synced_saved_models.clear();
+                    last_thermal_warn.clear();
+                    last_vitals_json.clear();
                     last_mute_state = None;
                     let _ = poll_proxy.send_event(UserEvent::Log(
                         "[WARN] Appareil déconnecté. En attente de reconnexion USB / Wi-Fi...".into()
                     ));
+                }
+                if !poll_scrcpy.is_auto_connect_suppressed()
+                    && (poll_tick == 1
+                        || last_auto_connect_attempt
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(20)))
+                {
+                    last_auto_connect_attempt = Some(std::time::Instant::now());
+                    let paused_set = poll_paused.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    let saved_auto = dtsync::adb::wifi::load_saved_devices();
+                    for dev in saved_auto {
+                        if !dev.auto_connect || !dtsync::adb::wifi::is_valid_ipv4(&dev.ip) {
+                            continue;
+                        }
+                        let ep = if dev.port != 0 {
+                            format!("{}:{}", dev.ip, dev.port)
+                        } else {
+                            format!("{}:5555", dev.ip)
+                        };
+                        if poll_scrcpy.is_device_hidden(&ep)
+                            || poll_scrcpy.is_device_hidden(&dev.ip)
+                            || paused_set.contains(&ep)
+                            || paused_set.contains(&dev.id)
+                            || paused_set.contains(&dev.ip)
+                        {
+                            continue;
+                        }
+                        if let Ok(connected_ep) = poll_adb.connect_wifi_endpoint(&ep).await {
+                            if connected_ep != ep {
+                                let (new_ip, new_port) = match connected_ep.split_once(':') {
+                                    Some((ip_s, p_s)) => (ip_s.to_string(), p_s.parse::<u16>().unwrap_or(5555)),
+                                    None => (dev.ip.clone(), 5555),
+                                };
+                                let mut updated = dev.clone();
+                                updated.id = connected_ep.clone();
+                                updated.ip = new_ip;
+                                updated.port = new_port;
+                                updated.last_seen = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(dev.last_seen);
+                                dtsync::adb::wifi::save_or_update_device(updated);
+                                if let Ok(s_json) = serde_json::to_string(&dtsync::adb::wifi::load_saved_devices()) {
+                                    let _ = poll_proxy.send_event(UserEvent::SavedDevicesList(s_json));
+                                }
+                            }
+                            let _ = poll_proxy.send_event(UserEvent::Log(format!(
+                                "[SUCCESS] Reconnexion Wi-Fi automatique : {}",
+                                connected_ep
+                            )));
+                            break;
+                        }
+                    }
                 }
                 let _ = poll_proxy.send_event(UserEvent::AccountsDetected(vec![]));
                 let _ = poll_proxy.send_event(UserEvent::DeviceInfo(DeviceInfo::default()));
@@ -823,6 +1024,18 @@ fn main() -> anyhow::Result<()> {
             }
 
             tokio::time::sleep(Duration::from_millis(2000)).await;
+        }
+    });
+
+    // Lightweight foreground watcher (250ms) for Win11 colored border + COM Audio Focus sync
+    let fg_scrcpy = scrcpy.clone();
+    rt_handle.spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            ticker.tick().await;
+            if fg_scrcpy.has_any_active_instance() || fg_scrcpy.is_mirror_active() {
+                window::focus::poll_foreground_window_sync();
+            }
         }
     });
 
@@ -863,6 +1076,62 @@ fn main() -> anyhow::Result<()> {
     let capture_loop = capture_mgr.clone();
     let serial_loop = active_serial.clone();
     let loop_log_path = log_path.clone();
+    let shutdown_and_exit = |window: &tao::window::Window,
+                             capture_loop: &CaptureManager,
+                             serial_loop: &Arc<Mutex<String>>,
+                             adb_loop: &AdbClient,
+                             scrcpy_loop: &ScrcpyManager,
+                             rt_handle: &tokio::runtime::Handle,
+                             loop_log_path: &std::path::PathBuf,
+                             control_flow: &mut ControlFlow| {
+        window::stop_global_input_hook();
+        window::shutdown_tray_icon();
+        window::audio::restore_all_game_audio_volumes();
+        window.set_visible(false);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(loop_log_path) {
+            let _ = writeln!(f, "[LOG] CloseRequested received! Exiting loop.");
+        }
+        let _ = capture_loop.stop_recording();
+        let s = serial_loop.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let adb_exit = adb_loop.clone();
+        let scrcpy_exit = scrcpy_loop.clone();
+        rt_handle.block_on(async move {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(1500),
+                async move {
+                    let stopped_serials = scrcpy_exit.stop_all_on_exit_async().await;
+                    let mut serials: Vec<String> = adb_exit
+                        .list_devices_async()
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|d| d.serial)
+                        .collect();
+                    if !s.is_empty() && !serials.iter().any(|x| x == &s) {
+                        serials.push(s);
+                    }
+                    for ser in stopped_serials {
+                        if !ser.is_empty() && !serials.iter().any(|x| x == &ser) {
+                            serials.push(ser);
+                        }
+                    }
+                    let mut join_set = tokio::task::JoinSet::new();
+                    for ser in serials {
+                        let adb_c = adb_exit.clone();
+                        let scrcpy_c = scrcpy_exit.clone();
+                        join_set.spawn(async move {
+                            let _ = adb_c.ensure_all_dofus_packages_enabled(&ser).await;
+                            let _ = scrcpy_c.power_off_tablet_async(&ser).await;
+                        });
+                    }
+                    while join_set.join_next().await.is_some() {}
+                },
+            )
+            .await;
+        });
+        *control_flow = ControlFlow::Exit;
+    };
 
     event_loop.run(move |event, _, control_flow| {
         let _ = &window;
@@ -870,48 +1139,27 @@ fn main() -> anyhow::Result<()> {
 
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                // Unhook global WH_MOUSE_LL / WH_KEYBOARD_LL first so mouse never lags on exit
-                window::stop_global_input_hook();
-                window.set_visible(false);
-                use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&loop_log_path) {
-                    let _ = writeln!(f, "[LOG] CloseRequested received! Exiting loop.");
+                if window::is_minimize_to_tray_enabled() {
+                    window.set_visible(false);
+                    let _ = webview.evaluate_script(
+                        "window.appendLog('[INFO] DTSync réduit dans la zone de notification (Systray).');",
+                    );
+                    return;
                 }
-                let _ = capture_loop.stop_recording();
-                let s = serial_loop.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                let adb_exit = adb_loop.clone();
-                let scrcpy_exit = scrcpy_loop.clone();
-                let _ = rt_handle.block_on(tokio::time::timeout(
-                    std::time::Duration::from_millis(800),
-                    async move {
-                        // Inside Tokio context so stop_all spawns non-blocking async ADB force-stops
-                        scrcpy_exit.stop_all_on_exit();
-                        let mut serials: Vec<String> = adb_exit
-                            .list_devices_async()
-                            .await
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|d| d.serial)
-                            .collect();
-                        if !s.is_empty() && !serials.iter().any(|x| x == &s) {
-                            serials.push(s);
-                        }
-                        let mut join_set = tokio::task::JoinSet::new();
-                        for ser in serials {
-                            let adb_c = adb_exit.clone();
-                            let scrcpy_c = scrcpy_exit.clone();
-                            join_set.spawn(async move {
-                                let _ = adb_c.ensure_all_dofus_packages_enabled(&ser).await;
-                                let _ = scrcpy_c.power_off_tablet(&ser);
-                            });
-                        }
-                        while join_set.join_next().await.is_some() {}
-                    },
-                ));
-                *control_flow = ControlFlow::Exit;
+                shutdown_and_exit(
+                    &window,
+                    &capture_loop,
+                    &serial_loop,
+                    &adb_loop,
+                    &scrcpy_loop,
+                    &rt_handle,
+                    &loop_log_path,
+                    control_flow,
+                );
             }
             Event::LoopDestroyed => {
                 window::stop_global_input_hook();
+                window::shutdown_tray_icon();
                 use std::io::Write;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&loop_log_path) {
                     let _ = writeln!(f, "[LOG] LoopDestroyed event received!");
@@ -1090,6 +1338,68 @@ fn main() -> anyhow::Result<()> {
                     let js = format!("if (window.updateAppUpdateAvailable) window.updateAppUpdateAvailable({});", json);
                     let _ = webview.evaluate_script(&js);
                 }
+                UserEvent::ActiveWindows(json) => {
+                    let js = format!("if (window.updateActiveWindows) window.updateActiveWindows({});", json);
+                    let _ = webview.evaluate_script(&js);
+                }
+                UserEvent::QuickScreenshotClipboard => {
+                    let ser = serial_loop.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    let adb_c = adb_loop.clone();
+                    let cap_c = capture_loop.clone();
+                    let proxy_c = proxy.clone();
+                    rt_handle.spawn(async move {
+                        let target = if !ser.is_empty() {
+                            ser
+                        } else {
+                            adb_c
+                                .list_devices_async()
+                                .await
+                                .ok()
+                                .and_then(|d| d.into_iter().next().map(|x| x.serial))
+                                .unwrap_or_default()
+                        };
+                        match cap_c.take_screenshot_to_clipboard(&adb_c, &target, None).await {
+                            Ok(_) => {
+                                let _ = proxy_c.send_event(UserEvent::Log(
+                                    "[SUCCESS] Capture PNG copiée dans le presse-papier (Ctrl+Shift+S) !".into(),
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = proxy_c.send_event(UserEvent::Log(format!(
+                                    "[ERROR] Capture presse-papier impossible : {}",
+                                    e
+                                )));
+                            }
+                        }
+                    });
+                }
+                UserEvent::TrayCommand(cmd) => match cmd {
+                    window::TrayCommand::RestoreMain => {
+                        window.set_visible(true);
+                        window.set_minimized(false);
+                        window.set_focus();
+                    }
+                    window::TrayCommand::ToggleMiniHud => {
+                        window.set_visible(true);
+                        window.set_minimized(false);
+                        window.set_focus();
+                        let _ = webview.evaluate_script(
+                            "if (window.toggleMiniHudFromTray) window.toggleMiniHudFromTray();",
+                        );
+                    }
+                    window::TrayCommand::Quit => {
+                        shutdown_and_exit(
+                            &window,
+                            &capture_loop,
+                            &serial_loop,
+                            &adb_loop,
+                            &scrcpy_loop,
+                            &rt_handle,
+                            &loop_log_path,
+                            control_flow,
+                        );
+                    }
+                },
             },
             _ => {}
         }

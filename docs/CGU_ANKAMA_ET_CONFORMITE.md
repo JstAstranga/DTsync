@@ -27,11 +27,11 @@ DTSync sert uniquement à afficher vos écrans Android sur PC et à passer rapid
 
 ---
 
-## 3. Fonctionnement de la bascule clavier / souris (F1-F4 & Cycle)
+## 3. Fonctionnement de la bascule clavier / souris (`F1`-`F8` & Cycle)
 
-DTSync propose uniquement des **raccourcis de changement de fenêtre Windows** (par défaut `F1` à `F4` ou la touche `²` pour passer à la fenêtre suivante, ainsi que les boutons latéraux de souris lorsque les fenêtres de jeu sont actives) :
+DTSync propose uniquement des **raccourcis de changement de fenêtre Windows** (par défaut `F1` à `F8` ou la touche `²` pour passer à la fenêtre suivante, ainsi que les boutons latéraux de souris lorsque les fenêtres de jeu sont actives) :
 
-* L'écoute d'entrée (`SetWindowsHookExW` en mode léger) surveille exclusivement les raccourcis configurés (`F1`-`F4`, `²`, boutons latéraux souris) lorsque le tableau de bord DTSync ou une fenêtre de jeu ouverte est active au premier plan, afin de basculer le focus Windows entre vos comptes. Aucune frappe n'est enregistrée, modifiée ou dupliquée sur plusieurs comptes, et tous les autres événements sont immédiatement relayés intacts via `CallNextHookEx`.
+* L'écoute d'entrée (`SetWindowsHookExW` en mode léger) surveille exclusivement les raccourcis configurés (`F1`-`F8`, `²`, boutons latéraux souris) lorsque le tableau de bord DTSync ou une fenêtre de jeu ouverte est active au premier plan, afin de basculer le focus Windows entre vos comptes. Aucune frappe n'est enregistrée, modifiée ou dupliquée sur plusieurs comptes, et tous les autres événements sont immédiatement relayés intacts via `CallNextHookEx`.
 * Lorsque la fenêtre de Miroir complet de la tablette (`Miroir Appareil`) est au premier plan ou sous le curseur, les touches et boutons latéraux traversent directement vers Android sans interception.
 * Une fois le focus posé sur le Compte 2, vous jouez manuellement ce personnage exactement comme lorsque vous faites `Alt+Tab` entre deux fenêtres Windows.
 * La protection `Anti-Modifier Lock` libère simplement d'éventuelles touches `Ctrl`/`Alt`/`Shift` restées bloquées lors d'un changement rapide de fenêtre, sans jamais générer d'actions de jeu.

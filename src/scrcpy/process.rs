@@ -51,6 +51,60 @@ pub fn kill_process_by_pid(pid: u32) {
 pub fn kill_process_by_pid(_pid: u32) {}
 
 #[cfg(windows)]
+pub fn terminate_process_gracefully(pid: u32, max_wait_ms: u64) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
+
+    if pid == 0 || !is_pid_alive(pid) {
+        return;
+    }
+
+    struct CloseCtx {
+        target_pid: u32,
+        posted: bool,
+    }
+
+    unsafe extern "system" fn post_close_for_pid(hwnd: HWND, lparam: LPARAM) -> i32 {
+        unsafe {
+            let ctx = &mut *(lparam as *mut CloseCtx);
+            let mut proc_id = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut proc_id);
+            if proc_id == ctx.target_pid && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
+                ctx.posted = true;
+            }
+            1
+        }
+    }
+
+    let mut ctx = CloseCtx {
+        target_pid: pid,
+        posted: false,
+    };
+    unsafe {
+        EnumWindows(Some(post_close_for_pid), &mut ctx as *mut _ as LPARAM);
+    }
+
+    if ctx.posted {
+        let steps = (max_wait_ms / 25).max(1);
+        for _ in 0..steps {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            if !is_pid_alive(pid) {
+                return;
+            }
+        }
+    }
+
+    if is_pid_alive(pid) {
+        kill_process_by_pid(pid);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn terminate_process_gracefully(_pid: u32, _max_wait_ms: u64) {}
+
+#[cfg(windows)]
 pub fn trim_process_working_set() {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     unsafe {
@@ -137,7 +191,7 @@ impl ScrcpyManager {
         account_name: &str,
         log_tx: Option<mpsc::Sender<String>>,
     ) -> Result<()> {
-        let slot = self.get_account_slot(user_id);
+        let slot = self.get_account_slot_for_device(serial, user_id);
         self.launch_instance_with_slot(serial, user_id, account_name, slot, log_tx).await
     }
 
@@ -222,10 +276,15 @@ impl ScrcpyManager {
 
         let preset = *self.preset.lock().unwrap_or_else(|p| p.into_inner());
         let video_codec = self.get_video_codec();
-        let codec_display = if video_codec == "h265" { "H.265" } else { "H.264" };
+        let codec_display = match video_codec.as_str() {
+            "h265" => "H.265",
+            "av1" => "AV1",
+            _ => "H.264",
+        };
         let display_preset = *self.display_preset.lock().unwrap_or_else(|p| p.into_inner());
         let camera_zoom = *self.camera_zoom.lock().unwrap_or_else(|p| p.into_inner());
         let physical_keyboard = self.is_physical_keyboard_enabled();
+        let comfort = self.get_comfort_options();
 
         // Terminate only this device's background screen-off keeper process to prevent resource contention
         {
@@ -256,9 +315,10 @@ impl ScrcpyManager {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
 
+        self.set_account_slot_for_device(serial, user_id, slot);
         let port = self.allocate_port_for_device(serial, user_id);
-        let args = builder::build_instance_args_with_slot_and_port(
-            serial, user_id, account_name, preset, &video_codec, display_preset, camera_zoom, physical_keyboard, Some(slot), Some(port)
+        let args = builder::build_instance_args_with_options(
+            serial, user_id, account_name, preset, &video_codec, display_preset, camera_zoom, physical_keyboard, Some(slot), Some(port), &comfort
         );
 
         let mut cmd = Command::new(&self.scrcpy_path);

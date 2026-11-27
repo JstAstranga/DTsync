@@ -8,7 +8,9 @@ import React, {
   useState,
 } from 'react';
 import type {
+  ActiveGameWindow,
   AlmanaxDay,
+  AudioFocusMode,
   CaptureStatusPayload,
   CloneProgressState,
   CustomPresetData,
@@ -183,13 +185,45 @@ export interface DtsyncContextValue {
   teamNotes: Record<string, string>;
   setTeamNote: (teamId: string, note: string) => void;
   activateComfortMode: () => void;
+  isZenMirrorMode: boolean;
+  setZenMirrorMode: (enabled: boolean) => void;
+  audioFocusMode: AudioFocusMode;
+  setAudioFocusMode: (mode: AudioFocusMode) => void;
+  audioDuckLevel: string;
+  setAudioDuckLevel: (level: string) => void;
+  mirrorAudioDup: boolean;
+  toggleMirrorAudioDup: () => void;
+  lowLatencyIdr: boolean;
+  toggleLowLatencyIdr: () => void;
+  autoUsbWifiCodec: boolean;
+  toggleAutoUsbWifiCodec: () => void;
+  minimizeToTray: boolean;
+  toggleMinimizeToTray: () => void;
+  renderDriverD3d11: boolean;
+  toggleRenderDriverD3d11: () => void;
+  win11ColoredBorders: boolean;
+  toggleWin11ColoredBorders: () => void;
+  keepGameOnClose: boolean;
+  toggleKeepGameOnClose: () => void;
+  mirrorCrop: string;
+  setMirrorCrop: (crop: string) => void;
+  mirrorOrientation: string;
+  setMirrorOrientation: (orient: string) => void;
+  gamepadUhid: boolean;
+  toggleGamepadUhid: () => void;
+  isMiniHudMode: boolean;
+  setMiniHudMode: (enabled: boolean) => void;
+  activeGameWindows: ActiveGameWindow[];
+  refreshActiveWindows: () => void;
+  takeScreenshotClipboard: (explicitSerial?: string) => void;
+  togglePip: (userId?: number, enabled?: boolean) => void;
 
   sendAction: (action: string, payload?: Record<string, unknown>) => void;
   launchAccount: (userId: number, name: string, slot?: number, deviceSerial?: string) => void;
   restartAccount: (userId: number, name: string, slot?: number, deviceSerial?: string) => void;
   stopAccount: (userId: number, deviceSerial?: string) => void;
   focusAccount: (userId: number, slot?: number, deviceSerial?: string) => void;
-  saveAccountAlias: (userId: number, alias: string) => void;
+  saveAccountAlias: (userId: number, alias: string, deviceSerial?: string) => void;
   reorderAccounts: (newOrder: number[]) => void;
   launchAll: () => void;
   launchDeviceAll: (serial: string) => void;
@@ -220,7 +254,7 @@ export interface DtsyncContextValue {
   resetPlacements: () => void;
   captureStatus: CaptureStatusPayload;
   takeScreenshot: (slot?: number, askFolder?: boolean, explicitSerial?: string) => void;
-  toggleRecording: (askFolder?: boolean) => void;
+  toggleRecording: (askFolder?: boolean, explicitSerial?: string) => void;
   chooseCaptureDir: () => void;
   openCaptureDir: () => void;
   diagnosticReport: DiagnosticReport | null;
@@ -346,6 +380,14 @@ function isValidPortClient(port: number): boolean {
 function normalizeZoom(raw: string | null | undefined): CameraZoomId {
   if (raw === 'normal' || raw === 'close' || raw === 'wide_black_bars') return raw;
   return 'wide_black_bars';
+}
+
+function normalizeQualityPreset(raw: string | null | undefined): string {
+  if (!raw) return 'perf';
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'performance' || lower === 'perf') return 'perf';
+  if (lower === 'ultra' || lower === 'balanced' || lower === 'eco') return lower;
+  return raw;
 }
 
 function parseLogEntry(id: number, raw: string): LogEntry {
@@ -499,6 +541,15 @@ const DtsyncLogsContext = createContext<DtsyncLogsContextValue | null>(null);
 const DtsyncTelemetryContext = createContext<DtsyncTelemetryContextValue | null>(null);
 const DtsyncContext = createContext<DtsyncContextValue | null>(null);
 
+function readInitialScopedAliases(): Record<string, string> {
+  try {
+    const raw = safeGetStorage('dtsync_scoped_account_aliases');
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeRightTab, setActiveRightTabState] = useState<RightTabId>('quality');
   const [isAlmanaxDrawerOpen, setAlmanaxDrawerOpen] = useState(false);
@@ -527,7 +578,53 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [mouseInfo, setMouseInfo] = useState<MouseInfo>(DEFAULT_MOUSE_INFO);
   const [accountsDetected, setAccountsDetected] = useState<DetectedAccountStatus[]>([]);
   const [runningAccounts, setRunningAccounts] = useState<Record<string, boolean>>({});
-  const [accountAliases, setAccountAliases] = useState<Record<string, string>>({});
+  const scopedAliasesRef = useRef<Record<string, string>>(readInitialScopedAliases());
+  const [accountAliases, setAccountAliases] = useState<Record<string, string>>(() =>
+    readInitialScopedAliases(),
+  );
+  const [isZenMirrorMode, setIsZenMirrorModeState] = useState<boolean>(
+    () => safeGetStorage('dtsync_zen_mirror') === 'true',
+  );
+  const [audioFocusMode, setAudioFocusModeState] = useState<AudioFocusMode>(
+    () => (safeGetStorage('dtsync_audio_focus_mode') as AudioFocusMode) || 'off',
+  );
+  const [audioDuckLevel, setAudioDuckLevelState] = useState<string>(
+    () => safeGetStorage('dtsync_audio_duck_level') || '0.12',
+  );
+  const [mirrorAudioDup, setMirrorAudioDup] = useState<boolean>(
+    () => safeGetStorage('dtsync_mirror_audio_dup') === 'true',
+  );
+  const [lowLatencyIdr, setLowLatencyIdr] = useState<boolean>(
+    () => safeGetStorage('dtsync_low_latency_idr') !== 'false',
+  );
+  const [autoUsbWifiCodec, setAutoUsbWifiCodec] = useState<boolean>(
+    () => safeGetStorage('dtsync_auto_usb_wifi_codec') === 'true',
+  );
+  const [minimizeToTray, setMinimizeToTray] = useState<boolean>(
+    () => safeGetStorage('dtsync_minimize_to_tray') === 'true',
+  );
+  const [renderDriverD3d11, setRenderDriverD3d11] = useState<boolean>(
+    () => safeGetStorage('dtsync_render_driver_d3d11') === 'true',
+  );
+  const [win11ColoredBorders, setWin11ColoredBorders] = useState<boolean>(
+    () => safeGetStorage('dtsync_win11_colored_borders') !== 'false',
+  );
+  const [keepGameOnClose, setKeepGameOnClose] = useState<boolean>(
+    () => safeGetStorage('dtsync_keep_game_on_close') === 'true',
+  );
+  const [mirrorCrop, setMirrorCropState] = useState<string>(
+    () => safeGetStorage('dtsync_mirror_crop') || '',
+  );
+  const [mirrorOrientation, setMirrorOrientationState] = useState<string>(
+    () => safeGetStorage('dtsync_mirror_orientation') || '',
+  );
+  const [gamepadUhid, setGamepadUhid] = useState<boolean>(
+    () => safeGetStorage('dtsync_gamepad_uhid') === 'true',
+  );
+  const [isMiniHudMode, setIsMiniHudModeState] = useState<boolean>(
+    () => safeGetStorage('dtsync_mini_hud_mode') === 'true',
+  );
+  const [activeGameWindows, setActiveGameWindows] = useState<ActiveGameWindow[]>([]);
   const [accountClasses, setAccountClasses] = useState<Record<string, string>>(() => {
     try {
       const raw = safeGetStorage('dtsync_account_classes');
@@ -552,7 +649,13 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [collapsedDevices, setCollapsedDevices] = useState<Record<string, boolean>>({});
   const [targetDeviceSerial, setTargetDeviceSerial] = useState<string>('');
   const [applyAllDevices, setApplyAllDevices] = useState<boolean>(true);
-  const [deviceSourceFilter, setDeviceSourceFilter] = useState<string>('all');
+  const [deviceSourceFilter, setDeviceSourceFilterState] = useState<string>('all');
+  const setDeviceSourceFilter = useCallback((serial: string) => {
+    setDeviceSourceFilterState(serial);
+    if (serial && serial !== 'all') {
+      postIpcAction('set_active_device', { device_serial: serial, serial });
+    }
+  }, []);
 
   const [isMirrorActive, setIsMirrorActive] = useState(false);
   const [deviceMirrorStates, setDeviceMirrorStates] = useState<Record<string, boolean>>({});
@@ -587,10 +690,10 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       'h264',
   );
   const [qualityPreset, setQualityPreset] = useState<string>(
-    () => safeGetStorage('dtsync_quality_preset') || safeGetStorage('dtsync_preset') || 'ultra',
+    () => normalizeQualityPreset(safeGetStorage('dtsync_quality_preset') || safeGetStorage('dtsync_preset')),
   );
   const [displayMode, setDisplayMode] = useState<DisplayModeId>(
-    () => (safeGetStorage('dtsync_display_mode') as DisplayModeId) || 'tablet2k',
+    () => (safeGetStorage('dtsync_display_mode') as DisplayModeId) || 'tablet1080p',
   );
   const [cameraZoom, setCameraZoomState] = useState<CameraZoomId>(() =>
     normalizeZoom(safeGetStorage('dtsync_camera_zoom')),
@@ -684,6 +787,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const liveRef = useRef({
     targetDeviceSerial,
     applyAllDevices,
+    deviceSourceFilter,
     savedDevices,
     wifiDetectedIp,
     wifiPairIp,
@@ -717,6 +821,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   liveRef.current = {
     targetDeviceSerial,
     applyAllDevices,
+    deviceSourceFilter,
     savedDevices,
     wifiDetectedIp,
     wifiPairIp,
@@ -857,7 +962,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (liveRef.current.targetDeviceSerial === serial) {
       setTargetDeviceSerial('');
     }
-    setDeviceSourceFilter((prev) => (prev === serial ? 'all' : prev));
+    setDeviceSourceFilterState((prev) => (prev === serial ? 'all' : prev));
     setRemovingDevice(null);
     setActiveModal(null);
     showToast(`Appareil « ${name} » supprimé de DTSync`, 'info');
@@ -1004,10 +1109,130 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, []);
 
-  const saveAccountAlias = useCallback((userId: number, alias: string) => {
+  const saveAccountAlias = useCallback((userId: number, alias: string, deviceSerial?: string) => {
     const clean = alias.trim();
-    setAccountAliases((prev) => ({ ...prev, [String(userId)]: clean }));
-    postIpcAction('save_account_alias', { user_id: userId, alias: clean, name: clean });
+    if (deviceSerial) {
+      const nextScoped = { ...scopedAliasesRef.current };
+      const scopedKey = `${deviceSerial}:${userId}`;
+      if (!clean) {
+        delete nextScoped[scopedKey];
+      } else {
+        nextScoped[scopedKey] = clean;
+      }
+      scopedAliasesRef.current = nextScoped;
+      safeSetStorage('dtsync_scoped_account_aliases', JSON.stringify(nextScoped));
+      setAccountAliases((prev) => ({ ...prev, ...nextScoped }));
+    } else {
+      setAccountAliases((prev) => ({ ...prev, [String(userId)]: clean }));
+    }
+    postIpcAction('save_account_alias', {
+      user_id: userId,
+      alias: clean,
+      name: clean,
+      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
+    });
+  }, []);
+
+  const setZenMirrorMode = useCallback((enabled: boolean) => {
+    setIsZenMirrorModeState(enabled);
+    safeSetStorage('dtsync_zen_mirror', String(enabled));
+  }, []);
+
+  const setAudioFocusMode = useCallback((mode: AudioFocusMode) => {
+    setAudioFocusModeState(mode);
+    safeSetStorage('dtsync_audio_focus_mode', mode);
+  }, []);
+
+  const setAudioDuckLevel = useCallback((level: string) => {
+    setAudioDuckLevelState(level);
+    safeSetStorage('dtsync_audio_duck_level', level);
+  }, []);
+
+  const toggleMirrorAudioDup = useCallback(() => {
+    setMirrorAudioDup((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_mirror_audio_dup', String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleLowLatencyIdr = useCallback(() => {
+    setLowLatencyIdr((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_low_latency_idr', String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleAutoUsbWifiCodec = useCallback(() => {
+    setAutoUsbWifiCodec((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_auto_usb_wifi_codec', String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleMinimizeToTray = useCallback(() => {
+    setMinimizeToTray((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_minimize_to_tray', String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleRenderDriverD3d11 = useCallback(() => {
+    setRenderDriverD3d11((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_render_driver_d3d11', String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleWin11ColoredBorders = useCallback(() => {
+    setWin11ColoredBorders((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_win11_colored_borders', String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleKeepGameOnClose = useCallback(() => {
+    setKeepGameOnClose((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_keep_game_on_close', String(next));
+      return next;
+    });
+  }, []);
+
+  const setMirrorCrop = useCallback((crop: string) => {
+    const clean = crop.trim();
+    setMirrorCropState(clean);
+    safeSetStorage('dtsync_mirror_crop', clean);
+  }, []);
+
+  const setMirrorOrientation = useCallback((orient: string) => {
+    setMirrorOrientationState(orient);
+    safeSetStorage('dtsync_mirror_orientation', orient);
+  }, []);
+
+  const toggleGamepadUhid = useCallback(() => {
+    setGamepadUhid((prev) => {
+      const next = !prev;
+      safeSetStorage('dtsync_gamepad_uhid', String(next));
+      return next;
+    });
+  }, []);
+
+  const setMiniHudMode = useCallback((enabled: boolean) => {
+    setIsMiniHudModeState(enabled);
+    safeSetStorage('dtsync_mini_hud_mode', String(enabled));
+    if (enabled) {
+      postIpcAction('get_active_windows');
+    }
+  }, []);
+
+  const refreshActiveWindows = useCallback(() => {
+    postIpcAction('get_active_windows');
   }, []);
 
   const reorderAccounts = useCallback((newOrder: number[]) => {
@@ -1029,6 +1254,24 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { device_serial: tSerial, serial: tSerial };
   }, []);
 
+  const takeScreenshotClipboard = useCallback(
+    (explicitSerial?: string) => {
+      const payload = explicitSerial
+        ? { device_serial: explicitSerial, serial: explicitSerial }
+        : getTargetPayload();
+      postIpcAction('screenshot_clipboard', payload);
+      showToast('Capture PNG copiée dans le presse-papier', 'success');
+    },
+    [getTargetPayload, showToast],
+  );
+
+  const togglePip = useCallback((userId?: number, enabled?: boolean) => {
+    postIpcAction('toggle_pip', {
+      ...(typeof userId === 'number' ? { user_id: userId } : {}),
+      ...(typeof enabled === 'boolean' ? { enabled } : {}),
+    });
+  }, []);
+
   const launchQuickSession = useCallback((serial?: string) => {
     postIpcAction('launch_all', {
       ...(serial ? { device_serial: serial, serial } : {}),
@@ -1040,8 +1283,14 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const restartAll = useCallback(() => postIpcAction('restart_all'), []);
 
   const toggleMirror = useCallback(() => {
-    const { targetDeviceSerial: tSerial, applyAllDevices: allDevs } = liveRef.current;
-    postIpcAction('toggle_mirror', tSerial && !allDevs ? { device_serial: tSerial } : {});
+    const { deviceSourceFilter: srcFilter, targetDeviceSerial: tSerial, applyAllDevices: allDevs } =
+      liveRef.current;
+    const effectiveSerial =
+      srcFilter && srcFilter !== 'all' ? srcFilter : tSerial && !allDevs ? tSerial : '';
+    postIpcAction(
+      'toggle_mirror',
+      effectiveSerial ? { device_serial: effectiveSerial, serial: effectiveSerial } : {},
+    );
   }, []);
 
   const toggleDeviceMirror = useCallback((serial: string) => {
@@ -1237,8 +1486,11 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const toggleRecording = useCallback(
-    (askFolder = false) => {
-      postIpcAction('toggle_recording', { ask_folder: askFolder, ...getTargetPayload() });
+    (askFolder = false, explicitSerial?: string) => {
+      const payload = explicitSerial
+        ? { device_serial: explicitSerial, serial: explicitSerial }
+        : getTargetPayload();
+      postIpcAction('toggle_recording', { ask_folder: askFolder, ...payload });
     },
     [getTargetPayload],
   );
@@ -1333,14 +1585,53 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [sendAction, multiDevices.length],
   );
 
+  const lastAutoCodecConnRef = useRef<'usb' | 'wifi' | null>(null);
+  useEffect(() => {
+    const activeDev =
+      (deviceSourceFilter !== 'all'
+        ? multiDevices.find((d) => d.serial === deviceSourceFilter)
+        : undefined) ?? multiDevices[0];
+    const connRaw = activeDev
+      ? activeDev.connection_type || ''
+      : deviceInfo.is_connected
+        ? deviceInfo.connection_type || ''
+        : '';
+    const connKind: 'usb' | 'wifi' | null = connRaw.toLowerCase().includes('wi-fi')
+      ? 'wifi'
+      : connRaw.trim()
+        ? 'usb'
+        : null;
+    if (!autoUsbWifiCodec || !connKind) {
+      lastAutoCodecConnRef.current = connKind;
+      return;
+    }
+    if (lastAutoCodecConnRef.current !== connKind) {
+      lastAutoCodecConnRef.current = connKind;
+      if (connKind === 'usb') {
+        if (liveRef.current.videoCodec !== 'h264') {
+          selectCodec('h264');
+        }
+      } else {
+        if (liveRef.current.videoCodec === 'h264') {
+          selectCodec('h265');
+        }
+        setLowLatencyIdr(true);
+        safeSetStorage('dtsync_low_latency_idr', 'true');
+      }
+    }
+  }, [autoUsbWifiCodec, deviceSourceFilter, multiDevices, deviceInfo, selectCodec]);
+
   const applyCustomPreset = useCallback(
     (name: string) => {
       // Built-in quick presets OR saved custom presets
-      const builtInMap: Record<string, { preset: QualityPresetId; codec?: VideoCodecId; mode?: DisplayModeId }> = {
-        ultra_120: { preset: 'ultra', codec: 'h264' },
-        perf_60: { preset: 'perf', codec: 'h264' },
-        balanced_45: { preset: 'balanced', codec: 'h264' },
-        eco_30: { preset: 'eco', codec: 'h264' },
+      const builtInMap: Record<
+        string,
+        { preset: QualityPresetId; codec?: VideoCodecId; mode?: DisplayModeId; label: string }
+      > = {
+        ultra_120: { preset: 'ultra', codec: 'h264', label: 'Ultra 120 FPS' },
+        perf_60: { preset: 'perf', codec: 'h264', label: 'Performance 60 FPS' },
+        balanced_45: { preset: 'balanced', codec: 'h264', label: 'Équilibré 45 FPS' },
+        eco_30: { preset: 'eco', codec: 'h264', label: 'Éco Batterie 30 FPS' },
       };
       const builtIn = builtInMap[name];
       if (builtIn) {
@@ -1351,14 +1642,16 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setVideoCodec(builtIn.codec);
           sendAction('set_video_codec', { codec: builtIn.codec });
         }
-        showToast(`Preset "${name}" appliqué`, 'success');
+        showToast(`Profil « ${builtIn.label} » appliqué`, 'success');
         return;
       }
 
       const data = customPresets[name];
       if (!data) return;
       setQualityPreset(data.preset || name);
-      if (data.codec === 'h264' || data.codec === 'h265') setVideoCodec(data.codec);
+      if (data.codec === 'h264' || data.codec === 'h265' || data.codec === 'av1') {
+        setVideoCodec(data.codec);
+      }
       if (data.mode) setDisplayMode(data.mode as DisplayModeId);
       if (data.zoom) setCameraZoomState(normalizeZoom(data.zoom));
       sendAction('set_preset', { preset: data.preset });
@@ -1692,10 +1985,67 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (win.setLanguage as (l: LangCode) => void)(langVal as LangCode);
       }
       const codecVal = settings.dtsync_video_codec || settings.dtsync_codec;
-      if (codecVal === 'h264' || codecVal === 'h265') setVideoCodec(codecVal);
+      if (codecVal === 'h264' || codecVal === 'h265' || codecVal === 'av1') setVideoCodec(codecVal);
       const presetVal = settings.dtsync_quality_preset || settings.dtsync_preset;
-      if (presetVal) setQualityPreset(presetVal);
+      if (presetVal) setQualityPreset(normalizeQualityPreset(presetVal));
       if (settings.dtsync_display_mode) setDisplayMode(settings.dtsync_display_mode as DisplayModeId);
+      if (settings.dtsync_zen_mirror !== undefined) {
+        setIsZenMirrorModeState(settings.dtsync_zen_mirror === 'true');
+      }
+      if (settings.dtsync_mini_hud_mode !== undefined) {
+        setIsMiniHudModeState(settings.dtsync_mini_hud_mode === 'true');
+      }
+      if (
+        settings.dtsync_audio_focus_mode === 'off' ||
+        settings.dtsync_audio_focus_mode === 'active_only' ||
+        settings.dtsync_audio_focus_mode === 'mirror_pc'
+      ) {
+        setAudioFocusModeState(settings.dtsync_audio_focus_mode);
+      }
+      if (settings.dtsync_audio_duck_level !== undefined) {
+        setAudioDuckLevelState(settings.dtsync_audio_duck_level || '0.12');
+      }
+      if (settings.dtsync_mirror_audio_dup !== undefined) {
+        setMirrorAudioDup(settings.dtsync_mirror_audio_dup === 'true');
+      }
+      if (settings.dtsync_low_latency_idr !== undefined) {
+        setLowLatencyIdr(settings.dtsync_low_latency_idr !== 'false');
+      }
+      if (settings.dtsync_auto_usb_wifi_codec !== undefined) {
+        setAutoUsbWifiCodec(settings.dtsync_auto_usb_wifi_codec === 'true');
+      }
+      if (settings.dtsync_minimize_to_tray !== undefined) {
+        setMinimizeToTray(settings.dtsync_minimize_to_tray === 'true');
+      }
+      if (settings.dtsync_render_driver_d3d11 !== undefined) {
+        setRenderDriverD3d11(settings.dtsync_render_driver_d3d11 === 'true');
+      }
+      if (settings.dtsync_win11_colored_borders !== undefined) {
+        setWin11ColoredBorders(settings.dtsync_win11_colored_borders !== 'false');
+      }
+      if (settings.dtsync_keep_game_on_close !== undefined) {
+        setKeepGameOnClose(settings.dtsync_keep_game_on_close === 'true');
+      }
+      if (settings.dtsync_mirror_crop !== undefined) {
+        setMirrorCropState(settings.dtsync_mirror_crop);
+      }
+      if (settings.dtsync_mirror_orientation !== undefined) {
+        setMirrorOrientationState(settings.dtsync_mirror_orientation);
+      }
+      if (settings.dtsync_gamepad_uhid !== undefined) {
+        setGamepadUhid(settings.dtsync_gamepad_uhid === 'true');
+      }
+      if (settings.dtsync_scoped_account_aliases) {
+        try {
+          const parsedAliases = JSON.parse(settings.dtsync_scoped_account_aliases) as Record<string, string>;
+          if (parsedAliases && typeof parsedAliases === 'object') {
+            scopedAliasesRef.current = parsedAliases;
+            setAccountAliases((prev) => ({ ...prev, ...parsedAliases }));
+          }
+        } catch {
+          // Ignore invalid JSON scoped aliases
+        }
+      }
       if (settings.dtsync_camera_zoom) setCameraZoomState(normalizeZoom(settings.dtsync_camera_zoom));
       if (settings.dtsync_layout_persistence !== undefined) {
         setIsLayoutPersistent(settings.dtsync_layout_persistence !== 'false');
@@ -1843,6 +2193,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     };
     win.updateLiveFps = (fpsText: string) => setLiveFps(fpsText || '--');
+    win.updateActiveWindows = (list: ActiveGameWindow[]) => {
+      setActiveGameWindows(Array.isArray(list) ? list : []);
+    };
     win.updateTabletScreenState = (off: boolean) => setIsScreenOff(Boolean(off));
     win.updateDeviceInfo = (info: DeviceInfo) => {
       const safe = info || DEFAULT_DEVICE_INFO;
@@ -1943,7 +2296,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     win.updateLayoutPersistence = (enabled: boolean) => setIsLayoutPersistent(Boolean(enabled));
     win.updateAutoMaximize = (enabled: boolean) => setIsAutoMaximize(Boolean(enabled));
-    win.updateAccountAliases = (aliases: Record<string, string>) => setAccountAliases(aliases || {});
+    win.updateAccountAliases = (aliases: Record<string, string>) => {
+      setAccountAliases({ ...(aliases || {}), ...scopedAliasesRef.current });
+    };
     win.updateAccountOrder = (order: number[]) => {
       if (Array.isArray(order) && order.length > 0) setAccountOrder(order);
     };
@@ -2022,6 +2377,14 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     };
     win.openUsbGuideModal = () => setActiveModal('usb-guide');
+    win.toggleMiniHudFromTray = () => {
+      setIsMiniHudModeState((prev) => {
+        const next = !prev;
+        safeSetStorage('dtsync_mini_hud_mode', String(next));
+        if (next) postIpcAction('get_active_windows');
+        return next;
+      });
+    };
     win.closeUsbGuideModal = () => setActiveModal((p) => (p === 'usb-guide' ? null : p));
     win.openWifiConnectModal = openWifiConnectModal;
     win.closeWifiConnectModal = () => setActiveModal((p) => (p === 'wifi' ? null : p));
@@ -2241,6 +2604,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('get_teams');
     postIpcAction('get_capture_status');
     postIpcAction('fetch_almanax', { force: false });
+    postIpcAction('get_active_windows');
   }, []);
 
   const logsValue = useMemo<DtsyncLogsContextValue>(
@@ -2408,6 +2772,38 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       teamNotes,
       setTeamNote,
       activateComfortMode,
+      isZenMirrorMode,
+      setZenMirrorMode,
+      audioFocusMode,
+      setAudioFocusMode,
+      audioDuckLevel,
+      setAudioDuckLevel,
+      mirrorAudioDup,
+      toggleMirrorAudioDup,
+      lowLatencyIdr,
+      toggleLowLatencyIdr,
+      autoUsbWifiCodec,
+      toggleAutoUsbWifiCodec,
+      minimizeToTray,
+      toggleMinimizeToTray,
+      renderDriverD3d11,
+      toggleRenderDriverD3d11,
+      win11ColoredBorders,
+      toggleWin11ColoredBorders,
+      keepGameOnClose,
+      toggleKeepGameOnClose,
+      mirrorCrop,
+      setMirrorCrop,
+      mirrorOrientation,
+      setMirrorOrientation,
+      gamepadUhid,
+      toggleGamepadUhid,
+      isMiniHudMode,
+      setMiniHudMode,
+      activeGameWindows,
+      refreshActiveWindows,
+      takeScreenshotClipboard,
+      togglePip,
       sendAction,
       launchAccount,
       restartAccount,
@@ -2574,6 +2970,38 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       teamNotes,
       setTeamNote,
       activateComfortMode,
+      isZenMirrorMode,
+      setZenMirrorMode,
+      audioFocusMode,
+      setAudioFocusMode,
+      audioDuckLevel,
+      setAudioDuckLevel,
+      mirrorAudioDup,
+      toggleMirrorAudioDup,
+      lowLatencyIdr,
+      toggleLowLatencyIdr,
+      autoUsbWifiCodec,
+      toggleAutoUsbWifiCodec,
+      minimizeToTray,
+      toggleMinimizeToTray,
+      renderDriverD3d11,
+      toggleRenderDriverD3d11,
+      win11ColoredBorders,
+      toggleWin11ColoredBorders,
+      keepGameOnClose,
+      toggleKeepGameOnClose,
+      mirrorCrop,
+      setMirrorCrop,
+      mirrorOrientation,
+      setMirrorOrientation,
+      gamepadUhid,
+      toggleGamepadUhid,
+      isMiniHudMode,
+      setMiniHudMode,
+      activeGameWindows,
+      refreshActiveWindows,
+      takeScreenshotClipboard,
+      togglePip,
       sendAction,
       launchAccount,
       restartAccount,

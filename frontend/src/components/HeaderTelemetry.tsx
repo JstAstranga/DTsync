@@ -3,7 +3,7 @@ import { useTheme } from './ThemeProvider';
 import { useI18n } from './I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
 import { LEGACY_THEME_OPTIONS } from '../theme/themes';
-import { IconActivity, IconBook, IconDiscord, IconHeart, IconShieldCheck, IconStop, IconWifi } from './Icons';
+import { IconActivity, IconBook, IconChevronDown, IconDiscord, IconHeart, IconShieldCheck, IconStop, IconWifi } from './Icons';
 import { postIpcAction } from '../utils/storage';
 import brandIconUrl from '../assets/brand_icon.png';
 import type { LangCode, ThemeId } from '../types/dtsync';
@@ -34,9 +34,30 @@ export const HeaderTelemetry: React.FC = () => {
     openWifiConnectModal,
     runHardwareDiagnostic,
     toggleRecording,
+    activateComfortMode,
+    setMiniHudMode,
     showToast,
     updateAvailable,
   } = useDtsync();
+  const [supportMenuOpen, setSupportMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!supportMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-support-menu]')) return;
+      setSupportMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSupportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [supportMenuOpen]);
 
   const handleOpenDonate = () => {
     if (window.ipc || window.chrome?.webview) {
@@ -140,14 +161,14 @@ export const HeaderTelemetry: React.FC = () => {
             title={t('fairplay_badge', '100% Conforme CGU Ankama')}
           >
             <IconShieldCheck size={13} className="text-[var(--status-ok)]" />
-            <span>100% CGU</span>
+            <span>{t('btn_cgu_short', '100% CGU')}</span>
           </button>
 
           <button
             id="btn-open-usb-guide"
             type="button"
             onClick={() => openModal('usb-guide')}
-            className="h-8 px-2 xl:px-3 rounded-md text-[12px] xl:text-[12.5px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="h-8 px-2 xl:px-3 rounded-md text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             title={
               usbDebugStatus?.detail ||
               t('usb_guide', 'Tester le Débogage USB ou ouvrir le tutoriel')
@@ -156,12 +177,12 @@ export const HeaderTelemetry: React.FC = () => {
             <IconBook size={14} className="text-[var(--accent)]" />
             <span>{t('usb_guide', 'Guide USB')}</span>
             {usbReadyHeader && (
-              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10.5px] font-semibold">
-                USB OK
+              <span className="px-1.5 py-0.5 rounded bg-[var(--accent-muted)] border border-[var(--accent-border)] text-[var(--status-ok)] text-[11px] font-semibold">
+                {t('usb_ok_badge', 'USB OK')}
               </span>
             )}
             {usbUnauthHeader && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10.5px] font-semibold">
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-semibold">
                 {t('usb_auth_btn', 'Autoriser')}
               </span>
             )}
@@ -171,17 +192,20 @@ export const HeaderTelemetry: React.FC = () => {
             id="btn-header-wifi"
             type="button"
             onClick={openWifiConnectModal}
-            className={`h-8 px-2 xl:px-3 rounded-md text-[12px] xl:text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors border ${
+            className={`h-8 px-2 xl:px-3 rounded-md text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors border ${
               hasWifiConnected
-                ? 'bg-emerald-500/12 hover:bg-emerald-500/18 border-emerald-500/45 text-emerald-300'
+                ? 'bg-[var(--accent-muted)] hover:opacity-90 border-[var(--accent-border)] text-[var(--status-ok)]'
                 : 'bg-[var(--accent-muted)]/70 hover:bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--text-primary)]'
             }`}
-            title="Connecter votre tablette ou téléphone en Wi-Fi (QR Code, Câble USB ou Code 6 chiffres)"
+            title={t(
+              'wifi_connect_title',
+              'Connecter votre tablette ou téléphone en Wi-Fi (QR Code, Câble USB ou Code 6 chiffres)',
+            )}
           >
-            {hasWifiConnected && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
+            {hasWifiConnected && <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-ok)]" />}
             <IconWifi
               size={14}
-              className={hasWifiConnected ? 'text-emerald-300' : 'text-[var(--accent)]'}
+              className={hasWifiConnected ? 'text-[var(--status-ok)]' : 'text-[var(--accent)]'}
             />
             <span>
               {hasWifiConnected
@@ -197,69 +221,123 @@ export const HeaderTelemetry: React.FC = () => {
               type="button"
               onClick={() => toggleRecording(false)}
               className="h-8 px-2.5 rounded-md text-[12px] font-semibold bg-red-500/15 border border-red-500/50 text-red-300 flex items-center gap-1.5 cursor-pointer tabular-nums"
-              title="Arrêter l'enregistrement vidéo"
+              title={t('rec_stop_title', "Arrêter l'enregistrement vidéo")}
             >
-              <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-red-400" />
               <span>REC {formatElapsed(captureStatus.recording_started_epoch_ms)}</span>
               <IconStop size={11} />
             </button>
           )}
 
-          <div className="flex items-center gap-1 xl:gap-1.5 mr-1 xl:mr-3">
+          {typeof tempVal === 'number' && tempVal >= 41.5 && (
             <button
-              id="btn-header-discord"
+              id="btn-header-thermal-comfort"
               type="button"
-              onClick={handleCopyDiscord}
-              className="h-8 px-2 xl:px-2.5 rounded-md text-[11.5px] xl:text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-[#7984F5]/45 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-              title={t('discord_badge_title', 'Discord : jstastranger (cliquer pour copier)')}
+              onClick={activateComfortMode}
+              className="h-8 px-2.5 rounded-md text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 text-amber-300 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              title={t(
+                'thermal_warn_title',
+                'Température élevée détectée : activer le mode Confort Session',
+              )}
             >
-              <IconDiscord size={13} className="text-[#7984F5]" />
-              <span>{DISCORD_HANDLE}</span>
+              <span>{t('thermal_warn_pill', 'Chauffe : Confort')}</span>
             </button>
-
-            <button
-              id="btn-header-donate"
-              type="button"
-              onClick={handleOpenDonate}
-              className="h-8 px-2 xl:px-2.5 rounded-md text-[11.5px] xl:text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] hover:border-rose-400/45 text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-              title={t('btn_donate_title', 'Soutenir via PayPal (seinsi@live.fr)')}
-            >
-              <IconHeart size={13} className="text-rose-400" />
-              <span>{t('btn_donate', 'Donate')}</span>
-            </button>
-          </div>
+          )}
 
           <button
             id="btn-health-diagnostic"
             type="button"
             onClick={runHardwareDiagnostic}
-            className="h-8 px-2 xl:px-2.5 rounded-md text-[11.5px] xl:text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
-            title="Vérifier câble USB, température et état du matériel"
+            className="h-8 px-2 xl:px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            title={t('health_diag_title', 'Vérifier câble USB, température et état du matériel')}
           >
             <IconActivity size={13} className="text-[var(--accent)]" />
             <span>{t('btn_diag_health', 'Santé')}</span>
           </button>
 
           <button
+            id="btn-toggle-mini-hud"
+            type="button"
+            onClick={() => setMiniHudMode(true)}
+            className="h-8 px-2 xl:px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+            title={t('btn_mini_hud_title', 'Réduire en barre compacte HUD pour jouer')}
+          >
+            <span>{t('btn_mini_hud', 'Mini-HUD')}</span>
+          </button>
+
+          <button
             id="btn-header-shortcuts"
             type="button"
             onClick={() => openModal('shortcuts')}
-            className="h-8 w-8 rounded-md text-[12.5px] font-bold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-            title="Raccourcis clavier & souris (?)"
-            aria-label="Raccourcis clavier"
+            className="h-8 w-8 rounded-md text-[12px] font-bold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            title={t('shortcuts_btn_title', 'Raccourcis clavier & souris (?)')}
+            aria-label={t('shortcuts_btn_title', 'Raccourcis clavier & souris')}
           >
             ?
           </button>
+
+          <div className="relative shrink-0" data-support-menu>
+            <button
+              id="btn-header-community"
+              type="button"
+              onClick={() => setSupportMenuOpen((v) => !v)}
+              aria-expanded={supportMenuOpen}
+              aria-haspopup="menu"
+              title={t('btn_community_title', 'Communauté Discord & soutien PayPal')}
+              className="h-8 px-2 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <IconHeart size={13} className="text-[var(--accent)]" />
+              <span className="hidden xl:inline">{t('btn_community', 'Soutien')}</span>
+              <IconChevronDown size={11} />
+            </button>
+
+            <div
+              role="menu"
+              className={`${
+                supportMenuOpen ? 'flex' : 'hidden'
+              } absolute right-0 top-9 z-[300] min-w-[200px] rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] shadow-xl p-1.5 flex-col gap-1`}
+            >
+              <button
+                id="btn-header-discord"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  handleCopyDiscord();
+                  setSupportMenuOpen(false);
+                }}
+                className="w-full h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+                title={t('discord_badge_title', 'Discord : jstastranger (cliquer pour copier)')}
+              >
+                <IconDiscord size={13} className="text-[#7984F5]" />
+                <span>Discord : {DISCORD_HANDLE}</span>
+              </button>
+
+              <button
+                id="btn-header-donate"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  handleOpenDonate();
+                  setSupportMenuOpen(false);
+                }}
+                className="w-full h-8 px-2.5 rounded-md text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+                title={t('btn_donate_title', 'Soutenir via PayPal (seinsi@live.fr)')}
+              >
+                <IconHeart size={13} className="text-rose-400" />
+                <span>{t('btn_donate', 'Donate')}</span>
+              </button>
+            </div>
+          </div>
 
           {updateAvailable && (
             <button
               id="btn-header-update"
               type="button"
               onClick={() => postIpcAction('open_external_url', { id: 'github_releases' })}
-              className="h-8 px-2 rounded-md text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/22 border border-emerald-500/45 text-emerald-300 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="h-8 px-2 rounded-md text-[11px] font-semibold bg-[var(--accent-muted)] hover:opacity-90 border border-[var(--accent-border)] text-[var(--status-ok)] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               title={`Nouvelle version v${updateAvailable.version} disponible sur GitHub`}
             >
-              <span>↑ v{updateAvailable.version}</span>
+              <span>v{updateAvailable.version}</span>
             </button>
           )}
 
@@ -267,8 +345,8 @@ export const HeaderTelemetry: React.FC = () => {
             id="header-theme-select"
             value={theme}
             onChange={(e) => setTheme(e.target.value as ThemeId)}
-            aria-label="Thème de l'interface"
-            className="h-8 px-2 rounded-md text-[11.5px] xl:text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] cursor-pointer"
+            aria-label={t('theme_aria_label', "Thème de l'interface")}
+            className="h-8 px-2 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] cursor-pointer"
           >
             {LEGACY_THEME_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -288,7 +366,7 @@ export const HeaderTelemetry: React.FC = () => {
           <div
             className="flex items-center bg-[var(--bg-inset)] border border-[var(--border-subtle)] rounded-md p-0.5"
             role="group"
-            aria-label="Langue"
+            aria-label={t('lang_aria_label', 'Langue')}
           >
             {(['fr', 'en', 'es'] as LangCode[]).map((code) => {
               const active = lang === code;
@@ -341,6 +419,15 @@ export const HeaderTelemetry: React.FC = () => {
             <span id="vital-battery" className="font-semibold text-[var(--text-primary)]">
               {typeof vitals.battery_percent === 'number' ? `${vitals.battery_percent}%` : '--%'}
             </span>
+            {vitals.is_battery_protected_80 ? (
+              <span className="px-1 py-0.5 rounded bg-[var(--accent-muted)] text-[var(--accent)] text-[10.5px] font-semibold">
+                {t('bat_limit80_badge', '80% Max')}
+              </span>
+            ) : vitals.is_charging ? (
+              <span className="px-1 py-0.5 rounded bg-[var(--bg-card)] text-[var(--status-ok)] text-[10.5px] font-medium">
+                {t('bat_charging_badge', 'Charge')}
+              </span>
+            ) : null}
           </div>
 
           <span className="text-[var(--border-strong)]">|</span>

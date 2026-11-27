@@ -45,7 +45,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         .await;
                         return;
                     }
-                    let slot = slot_opt.unwrap_or_else(|| scrcpy_ref.get_account_slot(uid));
+                    let slot = slot_opt.unwrap_or_else(|| scrcpy_ref.get_account_slot_for_device(&serial, uid));
                     let aliases = window::load_account_aliases();
                     let acc_name = name_opt
                         .or_else(|| aliases.get(&uid).cloned())
@@ -285,7 +285,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     return;
                 }
                 let aliases = window::load_account_aliases();
-                active_pairs.sort_by_key(|(s, uid)| (s.clone(), scrcpy_ref.get_account_slot(*uid)));
+                active_pairs.sort_by_key(|(s, uid)| (s.clone(), scrcpy_ref.get_account_slot_for_device(s, *uid)));
 
                 for (ser, uid) in active_pairs {
                     let name = aliases
@@ -369,7 +369,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             if let Some(s) = msg.slot {
                 window::focus_account(s as u32);
             } else if let Some(uid) = msg.user_id {
-                let slot = ctx.scrcpy.get_account_slot(uid);
+                let explicit_ser = msg.device_serial.as_deref().or(msg.serial.as_deref()).unwrap_or_default();
+                let slot = ctx.scrcpy.get_account_slot_for_device(explicit_ser, uid);
                 window::focus_account(slot as u32);
             }
             true
@@ -436,6 +437,31 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
         }
         "cycle_prev" => {
             window::cycle_prev();
+            true
+        }
+        "toggle_pip" => {
+            match window::focus::toggle_active_or_account_pip(msg.user_id, msg.enabled) {
+                Ok(is_pip) => {
+                    let _ = ctx.proxy.send_event(UserEvent::Log(if is_pip {
+                        "[ACTION] Mode Mini-Fenêtre (PiP) activé.".into()
+                    } else {
+                        "[INFO] Mode Mini-Fenêtre (PiP) désactivé.".into()
+                    }));
+                    let json = window::focus::list_active_game_windows_json();
+                    let _ = ctx.proxy.send_event(UserEvent::ActiveWindows(json));
+                }
+                Err(e) => {
+                    let _ = ctx.proxy.send_event(UserEvent::Log(format!(
+                        "[WARN] Mode PiP indisponible : {}",
+                        e
+                    )));
+                }
+            }
+            true
+        }
+        "list_active_game_windows" | "get_active_windows" => {
+            let json = window::focus::list_active_game_windows_json();
+            let _ = ctx.proxy.send_event(UserEvent::ActiveWindows(json));
             true
         }
         "restore_oauth_packages" | "clear_oauth_defaults" => {

@@ -40,6 +40,8 @@ clone_test/
 
 # Local Backups, Audits & Scratch Working Files
 /.agent/
+/.agents/
+/.specify/
 /backups/
 /audit/
 /scratch/

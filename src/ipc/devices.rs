@@ -40,13 +40,28 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     ));
                     return;
                 }
+                let active_ser = serial_inner.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                let mut refreshed = false;
                 for serial in serials {
-                    match adb_ref.toggle_battery_protection_80(&serial).await {
+                    let res = match msg_clone.enabled {
+                        Some(target_enabled) => {
+                            adb_ref.set_battery_protection_80(&serial, target_enabled).await
+                        }
+                        None => adb_ref.toggle_battery_protection_80(&serial).await,
+                    };
+                    match res {
                         Ok(enabled) => {
+                            refreshed = true;
                             let msg_txt = if enabled {
-                                format!("[SUCCESS] Bypass batterie 80% activé sur {} (chauffe USB réduite).", serial)
+                                format!(
+                                    "[SUCCESS] Limite charge 80% activée sur {} (efficace câble USB ou chargeur branché ; sans effet en Wi-Fi sur batterie).",
+                                    serial
+                                )
                             } else {
-                                format!("[INFO] Protection batterie 80% désactivée sur {} (charge normale 100%).", serial)
+                                format!(
+                                    "[INFO] Limite charge 80% désactivée sur {} (charge normale 100%).",
+                                    serial
+                                )
                             };
                             let _ = proxy_ref.send_event(UserEvent::Log(msg_txt));
                         }
@@ -58,6 +73,10 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                         }
                     }
                 }
+                if refreshed {
+                    super::emit_vitals_snapshot(&adb_ref, &scrcpy_ref, &proxy_ref, &active_ser)
+                        .await;
+                }
             });
             true
         }
@@ -66,6 +85,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let adb_ref = ctx.adb.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_ref = ctx.active_serial.clone();
+            scrcpy_ref.suppress_auto_connect(Duration::from_secs(60));
             ctx.rt_handle.spawn(async move {
                 let devs = adb_ref.list_devices_async().await.unwrap_or_default();
                 for dev in &devs {
@@ -314,6 +334,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
         "refresh_devices" | "refresh_accounts" => {
             ctx.accounts_cache_epoch
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let is_device_refresh = action_norm == "refresh_devices";
             let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
             let adb_ref = ctx.adb.clone();
             let scrcpy_ref = ctx.scrcpy.clone();
@@ -321,6 +342,27 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let paused_ref = ctx.paused_devices.clone();
             let serial_inner = ctx.active_serial.clone();
             ctx.rt_handle.spawn(async move {
+                if is_device_refresh
+                    && let Ok((devs, statuses)) = adb_ref.list_devices_and_statuses_async().await
+                {
+                    if crate::adb::AdbClient::find_offline_serial(&statuses).is_some() {
+                        let _ = adb_ref.reconnect_offline_async().await;
+                    }
+                    let has_usb = statuses
+                        .iter()
+                        .any(|(s, _)| crate::adb::AdbClient::is_usb_serial(s));
+                    if !has_usb && crate::adb::AdbClient::has_present_windows_usb_adb_device() {
+                        let wifi_sers: Vec<String> = devs
+                            .iter()
+                            .filter(|d| !crate::adb::AdbClient::is_usb_serial(&d.serial))
+                            .map(|d| d.serial.clone())
+                            .collect();
+                        let _ = proxy_ref.send_event(UserEvent::Log(
+                            "[INFO] Interface USB ADB détectée : actualisation du serveur ADB...".into(),
+                        ));
+                        let _ = adb_ref.recover_usb_and_preserve_wifi_async(&wifi_sers).await;
+                    }
+                }
                 let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
                 broadcast_devices_and_accounts(&adb_ref, &scrcpy_ref, &proxy_ref, &paused_ref, &serial)
                     .await;
@@ -334,6 +376,19 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             });
             true
         }
+        "set_active_device" | "select_device" => {
+            if let Some(serial) = msg
+                .device_serial
+                .clone()
+                .or_else(|| msg.serial.clone())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s != "all")
+            {
+                *ctx.active_serial.lock().unwrap_or_else(|p| p.into_inner()) = serial.clone();
+                *ctx.scrcpy.default_serial.lock().unwrap_or_else(|p| p.into_inner()) = Some(serial);
+            }
+            true
+        }
         "launch_mirror" | "toggle_mirror" => {
             let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
             let adb_ref = ctx.adb.clone();
@@ -343,7 +398,13 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let toggle = action_norm == "toggle_mirror";
 
             ctx.rt_handle.spawn(async move {
+                let has_explicit = explicit_ser
+                    .as_ref()
+                    .is_some_and(|s| !s.trim().is_empty());
                 let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
+                if has_explicit && !serial.is_empty() {
+                    *serial_inner.lock().unwrap_or_else(|p| p.into_inner()) = serial.clone();
+                }
                 if serial.is_empty() {
                     report_no_device_reason(
                         &adb_ref,
@@ -641,32 +702,45 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
         }
         "reset_adb" => {
             let _ = ctx.proxy.send_event(UserEvent::Log(
-                "Nouvelle détection des périphériques USB et souris...".into(),
+                "Relance ADB et détection des périphériques USB / souris...".into(),
             ));
             let serial_target = ctx.active_serial.clone();
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
+            let paused_ref = ctx.paused_devices.clone();
             ctx.rt_handle.spawn(async move {
                 let mouse = window::detect_connected_mouse();
                 let _ = proxy_ref.send_event(UserEvent::MouseInfo(mouse));
-                if let Ok(devs) = adb_ref.list_devices_async().await {
-                    if let Some(first) = devs.first() {
-                        *serial_target.lock().unwrap_or_else(|p| p.into_inner()) =
-                            first.serial.clone();
-                        let dev_info = adb_ref.get_device_info(&first.serial).await;
-                        let _ = proxy_ref.send_event(UserEvent::DeviceInfo(dev_info.clone()));
-                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                            "[SUCCESS] {} détecté : {} ({}).",
-                            dev_info.form_factor, dev_info.model, dev_info.connection_type
-                        )));
-                    } else {
-                        *serial_target.lock().unwrap_or_else(|p| p.into_inner()) = String::new();
-                        let _ = proxy_ref.send_event(UserEvent::DeviceInfo(DeviceInfo::default()));
-                        let _ = proxy_ref.send_event(UserEvent::Vitals(DeviceVitals::disconnected()));
-                        let _ = proxy_ref.send_event(UserEvent::Log(
-                            "[WARN] Aucun appareil détecté via USB ou Wi-Fi.".into(),
-                        ));
-                    }
+                let _ = adb_ref.reconnect_offline_async().await;
+                let mut devs = adb_ref.list_devices_async().await.unwrap_or_default();
+                if devs.is_empty() {
+                    let _ = adb_ref.restart_adb_server_async().await;
+                    devs = adb_ref.list_devices_async().await.unwrap_or_default();
+                }
+                if let Some(first) = devs.first() {
+                    *serial_target.lock().unwrap_or_else(|p| p.into_inner()) = first.serial.clone();
+                    let dev_info = adb_ref.get_device_info(&first.serial).await;
+                    let _ = proxy_ref.send_event(UserEvent::DeviceInfo(dev_info.clone()));
+                    broadcast_devices_and_accounts(
+                        &adb_ref,
+                        &scrcpy_ref,
+                        &proxy_ref,
+                        &paused_ref,
+                        &first.serial,
+                    )
+                    .await;
+                    let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                        "[SUCCESS] {} détecté : {} ({}).",
+                        dev_info.form_factor, dev_info.model, dev_info.connection_type
+                    )));
+                } else {
+                    *serial_target.lock().unwrap_or_else(|p| p.into_inner()) = String::new();
+                    let _ = proxy_ref.send_event(UserEvent::DeviceInfo(DeviceInfo::default()));
+                    let _ = proxy_ref.send_event(UserEvent::Vitals(DeviceVitals::disconnected()));
+                    let _ = proxy_ref.send_event(UserEvent::Log(
+                        "[WARN] Aucun appareil détecté via USB ou Wi-Fi.".into(),
+                    ));
                 }
             });
             true
@@ -721,6 +795,32 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             }
             true
         }
+        "screenshot_clipboard" | "take_screenshot_clipboard" => {
+            let ctx_c = ctx.clone();
+            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let target_slot = msg.slot;
+            ctx.rt_handle.spawn(async move {
+                let serial = resolve_serial_async(&ctx_c.adb, &ctx_c.active_serial, explicit_ser).await;
+                match ctx_c
+                    .capture
+                    .take_screenshot_to_clipboard(&ctx_c.adb, &serial, target_slot)
+                    .await
+                {
+                    Ok(()) => {
+                        let _ = ctx_c.proxy.send_event(UserEvent::Log(
+                            "[SUCCESS] Capture copiée dans le presse-papiers (Ctrl+V).".into(),
+                        ));
+                    }
+                    Err(e) => {
+                        let _ = ctx_c.proxy.send_event(UserEvent::Log(format!(
+                            "[ERROR] Capture presse-papiers impossible : {}",
+                            e
+                        )));
+                    }
+                }
+            });
+            true
+        }
         "take_screenshot" => {
             let ctx_c = ctx.clone();
             let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
@@ -759,6 +859,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let ctx_c = ctx.clone();
             let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
             let ask_folder = msg.ask_folder.unwrap_or(false);
+            let req_user_id = msg.user_id;
             let action = action_norm.to_string();
             ctx.rt_handle.spawn(async move {
                 let want_stop = action == "stop_recording"
@@ -781,9 +882,52 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     ));
                     return;
                 }
+                let target_display = req_user_id.and_then(|uid| {
+                    ctx_c
+                        .scrcpy
+                        .active_device_displays
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .get(&(serial.clone(), uid))
+                        .copied()
+                }).or_else(|| {
+                    #[cfg(windows)]
+                    {
+                        let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                        if !fg.is_null() {
+                            let mut fg_pid = 0u32;
+                            unsafe {
+                                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, &mut fg_pid);
+                            }
+                            let procs = ctx_c
+                                .scrcpy
+                                .active_device_processes
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner());
+                            if let Some((key, _)) = procs.iter().find(|((ser, _), pid)| ser == &serial && **pid == fg_pid) {
+                                return ctx_c
+                                    .scrcpy
+                                    .active_device_displays
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .get(key)
+                                    .copied();
+                            }
+                        }
+                    }
+                    None
+                });
+                let with_audio = ctx_c.scrcpy.get_comfort_options().audio_focus_mode != "off";
                 match ctx_c
                     .capture
-                    .start_recording(&ctx_c.scrcpy.scrcpy_path, &ctx_c.adb, &serial, ask_folder)
+                    .start_recording_with_options(
+                        &ctx_c.scrcpy.scrcpy_path,
+                        &ctx_c.adb,
+                        &serial,
+                        ask_folder,
+                        target_display,
+                        with_audio,
+                    )
                     .await
                 {
                     Ok(Some(path)) => {
@@ -1153,6 +1297,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let proxy_ref = ctx.proxy.clone();
             let serial_target = ctx.active_serial.clone();
             ctx.rt_handle.spawn(async move {
+                scrcpy_ref.clear_auto_connect_suppression();
                 scrcpy_ref.unhide_device(&endpoint);
                 match adb_ref.connect_wifi_endpoint(&endpoint).await {
                     Ok(wifi_serial) => {
@@ -1255,6 +1400,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                             connected = devs.into_iter().find(|d| d.serial.contains(&ip_clean)).map(|d| d.serial);
                         }
                         if let Some(mut wifi_serial) = connected {
+                            let orig_wifi_serial = wifi_serial.clone();
                             let mut tcpip_cmd = tokio::process::Command::new(&adb_ref.adb_path);
                             #[cfg(windows)]
                             tcpip_cmd.creation_flags(0x08000000);
@@ -1266,6 +1412,8 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                             let std_5555 = format!("{}:5555", ip_clean);
                             if let Ok(ser_5555) = adb_ref.connect_wifi_endpoint(&std_5555).await {
                                 wifi_serial = ser_5555;
+                            } else if let Ok(re_ser) = adb_ref.connect_wifi_endpoint(&orig_wifi_serial).await {
+                                wifi_serial = re_ser;
                             }
                             *serial_target.lock().unwrap_or_else(|p| p.into_inner()) =
                                 wifi_serial.clone();
@@ -1506,6 +1654,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let scrcpy_ref = ctx.scrcpy.clone();
 
             ctx.rt_handle.spawn(async move {
+                scrcpy_ref.clear_auto_connect_suppression();
                 scrcpy_ref.unhide_device(&endpoint);
                 match adb_ref.connect_wifi_endpoint(&endpoint).await {
                     Ok(wifi_serial) => {

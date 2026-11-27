@@ -1,5 +1,119 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScrcpyComfortOptions {
+    pub audio_focus_mode: String,
+    pub mirror_audio_dup: bool,
+    pub low_latency_idr: bool,
+    pub render_driver_d3d11: bool,
+    pub mirror_crop: Option<String>,
+    pub mirror_orientation: Option<String>,
+    pub gamepad_uhid: bool,
+    pub keep_game_on_close: bool,
+}
+
+impl Default for ScrcpyComfortOptions {
+    fn default() -> Self {
+        Self {
+            audio_focus_mode: "off".to_string(),
+            mirror_audio_dup: false,
+            low_latency_idr: true,
+            render_driver_d3d11: false,
+            mirror_crop: None,
+            mirror_orientation: None,
+            gamepad_uhid: false,
+            keep_game_on_close: false,
+        }
+    }
+}
+
+pub fn normalize_video_codec(codec: &str) -> &'static str {
+    let t = codec.to_lowercase();
+    if t.contains("265") || t.contains("hevc") {
+        "h265"
+    } else if t.contains("av1") {
+        "av1"
+    } else {
+        "h264"
+    }
+}
+
+pub fn normalize_audio_focus_mode(mode: &str) -> &'static str {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "active_only" | "active" | "focus" => "active_only",
+        "mirror_pc" | "mirror" | "pc" => "mirror_pc",
+        _ => "off",
+    }
+}
+
+/// Validates a scrcpy crop expression of the exact form `width:height:x:y` (all non-negative integers, width/height > 0).
+pub fn validate_crop(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 4 || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let w = parts[0].parse::<u32>().ok()?;
+    let h = parts[1].parse::<u32>().ok()?;
+    let x = parts[2].parse::<u32>().ok()?;
+    let y = parts[3].parse::<u32>().ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some(format!("{}:{}:{}:{}", w, h, x, y))
+}
+
+/// Validates a scrcpy `--capture-orientation` value (`0|90|180|270|flip0|flip90|flip180|flip270`, optional `@` lock prefix).
+pub fn validate_capture_orientation(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (prefix, core) = if let Some(rest) = trimmed.strip_prefix('@') {
+        ("@", rest)
+    } else {
+        ("", trimmed)
+    };
+    let lower = core.to_ascii_lowercase();
+    match lower.as_str() {
+        "0" | "90" | "180" | "270" | "flip0" | "flip90" | "flip180" | "flip270" => {
+            Some(format!("{}{}", prefix, lower))
+        }
+        _ => None,
+    }
+}
+
+fn push_common_comfort_args(args: &mut Vec<String>, comfort: &ScrcpyComfortOptions, is_mirror: bool) {
+    if comfort.low_latency_idr {
+        args.push("--video-codec-options=i-frame-interval=1".to_string());
+    }
+    if comfort.render_driver_d3d11 {
+        // scrcpy 5.0.1 / SDL3 uses "direct3d" (Direct3D 11 backend on Windows)
+        args.push("--render-driver=direct3d".to_string());
+    }
+    if comfort.gamepad_uhid {
+        args.push("--gamepad=uhid".to_string());
+    }
+    let mode = normalize_audio_focus_mode(&comfort.audio_focus_mode);
+    let enable_audio = match mode {
+        "active_only" => !is_mirror || comfort.mirror_audio_dup,
+        "mirror_pc" => is_mirror,
+        _ => false,
+    };
+    if enable_audio {
+        args.push("--audio-source=playback".to_string());
+        args.push("--audio-buffer=30".to_string());
+        if is_mirror && comfort.mirror_audio_dup {
+            args.push("--audio-dup".to_string());
+        }
+    } else {
+        args.push("--no-audio".to_string());
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QualityPreset {
     Ultra,        // 120 FPS / 8M - Pour écrans 120Hz/144Hz & tablettes haut de gamme
@@ -125,6 +239,35 @@ pub fn build_instance_args_with_slot_and_port(
     slot_override: Option<u8>,
     port_override: Option<u16>,
 ) -> Vec<String> {
+    build_instance_args_with_options(
+        serial,
+        user_id,
+        account_name,
+        preset,
+        video_codec,
+        display_preset,
+        camera_zoom,
+        physical_keyboard,
+        slot_override,
+        port_override,
+        &ScrcpyComfortOptions::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_instance_args_with_options(
+    serial: &str,
+    user_id: u32,
+    account_name: &str,
+    preset: QualityPreset,
+    video_codec: &str,
+    display_preset: DisplayModePreset,
+    camera_zoom: CameraZoomMode,
+    physical_keyboard: bool,
+    slot_override: Option<u8>,
+    port_override: Option<u16>,
+    comfort: &ScrcpyComfortOptions,
+) -> Vec<String> {
     let slot = slot_override.unwrap_or(match user_id { 0 | 1 => 1, 2 => 2, 3 => 3, 4 => 4, 10 => 2, 13 | 999 => 3, s => s as u8 });
     let window_title = format!("DTSync - {} (F{})", account_name, slot);
 
@@ -200,7 +343,7 @@ pub fn build_instance_args_with_slot_and_port(
     args.push(fps_arg.to_string());
     args.push(bitrate_arg.to_string());
     args.push(codec_arg);
-    args.push("--no-audio".to_string());
+    push_common_comfort_args(&mut args, comfort, false);
     args.push("--keep-active".to_string());
     let keyboard_arg = if physical_keyboard { "--keyboard=uhid" } else { "--keyboard=sdk" };
     args.push(keyboard_arg.to_string());
@@ -214,6 +357,9 @@ pub fn build_instance_args_with_slot_and_port(
     args.push("--print-fps".to_string());
     args.push(display_arg.to_string());
     args.push("--no-vd-system-decorations".to_string());
+    if comfort.keep_game_on_close {
+        args.push("--no-vd-destroy-content".to_string());
+    }
 
     // Dedicated deterministic port per user/device to prevent ADB forward collisions
     let port = port_override.unwrap_or_else(|| match user_id {
@@ -262,6 +408,26 @@ pub fn build_mirror_args(
     physical_keyboard: bool,
     is_locked: bool,
 ) -> Vec<String> {
+    build_mirror_args_with_options(
+        serial,
+        preset,
+        video_codec,
+        display_preset,
+        physical_keyboard,
+        is_locked,
+        &ScrcpyComfortOptions::default(),
+    )
+}
+
+pub fn build_mirror_args_with_options(
+    serial: &str,
+    preset: QualityPreset,
+    video_codec: &str,
+    display_preset: DisplayModePreset,
+    physical_keyboard: bool,
+    is_locked: bool,
+    comfort: &ScrcpyComfortOptions,
+) -> Vec<String> {
     let dev_label = if serial.is_empty() { "Tablette".to_string() } else { serial.to_string() };
     let window_title = format!("DTSync - Miroir ({})", dev_label);
 
@@ -298,6 +464,7 @@ pub fn build_mirror_args(
         args.push(format!("--serial={}", serial));
     }
     args.push("--display-id=0".to_string());
+    args.push("--stay-awake".to_string());
     args.push(format!("--window-title={}", window_title));
     if !is_locked {
         args.push("--turn-screen-off".to_string());
@@ -310,15 +477,25 @@ pub fn build_mirror_args(
     args.push(codec_arg);
     args.push(fps_arg.to_string());
     args.push(bitrate_arg.to_string());
+    if let Some(ref crop) = comfort.mirror_crop
+        && let Some(valid_crop) = validate_crop(crop)
+    {
+        args.push(format!("--crop={}", valid_crop));
+    }
+    if let Some(ref orient) = comfort.mirror_orientation
+        && let Some(valid_orient) = validate_capture_orientation(orient)
+    {
+        args.push(format!("--capture-orientation={}", valid_orient));
+    }
     let keyboard_arg = if physical_keyboard { "--keyboard=uhid" } else { "--keyboard=sdk" };
     args.push(keyboard_arg.to_string());
     args.push("--mouse=sdk".to_string());
     args.push("--mouse-bind=b---:bhsn".to_string());
     args.push("--no-mouse-hover".to_string());
     args.push("--legacy-paste".to_string());
-    args.push("--no-audio".to_string());
+    push_common_comfort_args(&mut args, comfort, true);
     args.push("--print-fps".to_string());
-    args.push("--port=27196:27220".to_string());
+    args.push("--port=27220:27250".to_string());
 
     args
 }

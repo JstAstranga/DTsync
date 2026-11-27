@@ -31,6 +31,7 @@ pub struct ScrcpyManager {
     pub mirror_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial mirror screen off state
     pub in_flight_launches: Arc<Mutex<std::collections::HashSet<(String, u32)>>>, // Guard against double-click concurrent launches
     pub user_stopped_mirrors: Arc<Mutex<std::collections::HashSet<String>>>, // Serials intentionally stopped by user
+    pub mirror_retry_state: Arc<Mutex<HashMap<String, mirror::MirrorRetryTracker>>>, // Per-serial mirror crash backoff state
     pub hidden_devices: Arc<Mutex<std::collections::HashSet<String>>>, // Serials removed/hidden by user while USB remains plugged
     pub preset: Arc<Mutex<QualityPreset>>,
     pub video_codec: Arc<Mutex<String>>,
@@ -38,11 +39,14 @@ pub struct ScrcpyManager {
     pub camera_zoom: Arc<Mutex<CameraZoomMode>>,
     pub physical_keyboard: Arc<Mutex<bool>>,
     pub account_slots: Arc<Mutex<HashMap<u32, u8>>>,
+    pub device_account_slots: Arc<Mutex<HashMap<(String, u32), u8>>>,
     pub account_packages: Arc<Mutex<HashMap<(String, u32), String>>>,
     pub last_io_bytes: Arc<Mutex<(std::time::Instant, u64)>>,
     pub job_handle: Arc<Mutex<Option<isize>>>,
     pub auto_oauth_routing: Arc<Mutex<bool>>,
     pub oauth_registry: Arc<Mutex<crate::adb::oauth::OAuthRouterRegistry>>,
+    pub auto_connect_cooldown_until: Arc<Mutex<Option<std::time::Instant>>>,
+    pub comfort_options: Arc<Mutex<ScrcpyComfortOptions>>,
 }
 
 impl ScrcpyManager {
@@ -138,6 +142,7 @@ impl ScrcpyManager {
             mirror_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
             in_flight_launches: Arc::new(Mutex::new(std::collections::HashSet::new())),
             user_stopped_mirrors: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            mirror_retry_state: Arc::new(Mutex::new(HashMap::new())),
             hidden_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
             preset: Arc::new(Mutex::new(QualityPreset::Performance)),
             video_codec: Arc::new(Mutex::new("h264".to_string())),
@@ -152,18 +157,42 @@ impl ScrcpyManager {
                 }
                 m
             })),
+            device_account_slots: Arc::new(Mutex::new(HashMap::new())),
             account_packages: Arc::new(Mutex::new(HashMap::new())),
             last_io_bytes: Arc::new(Mutex::new((std::time::Instant::now(), 0))),
             job_handle,
             auto_oauth_routing: Arc::new(Mutex::new(true)),
             oauth_registry: Arc::new(Mutex::new(HashMap::new())),
+            auto_connect_cooldown_until: Arc::new(Mutex::new(None)),
+            comfort_options: Arc::new(Mutex::new(ScrcpyComfortOptions::default())),
         })
     }
 
     pub fn set_preset(&self, preset: QualityPreset) { *self.preset.lock().unwrap_or_else(|p| p.into_inner()) = preset; }
     pub fn set_video_codec(&self, codec: &str) {
-        let t = codec.to_lowercase();
-        *self.video_codec.lock().unwrap_or_else(|p| p.into_inner()) = if t.contains("265") || t.contains("hevc") { "h265" } else { "h264" }.to_string();
+        let norm = builder::normalize_video_codec(codec);
+        *self.video_codec.lock().unwrap_or_else(|p| p.into_inner()) = norm.to_string();
+    }
+    pub fn get_comfort_options(&self) -> ScrcpyComfortOptions {
+        self.comfort_options.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+    pub fn apply_comfort_setting(&self, key: &str, value: &str) {
+        let mut opts = self.comfort_options.lock().unwrap_or_else(|p| p.into_inner());
+        match key {
+            "dtsync_audio_focus_mode" => {
+                opts.audio_focus_mode = builder::normalize_audio_focus_mode(value).to_string();
+            }
+            "dtsync_mirror_audio_dup" => opts.mirror_audio_dup = value == "true",
+            "dtsync_low_latency_idr" => opts.low_latency_idr = value != "false",
+            "dtsync_render_driver_d3d11" => opts.render_driver_d3d11 = value == "true",
+            "dtsync_mirror_crop" => opts.mirror_crop = builder::validate_crop(value),
+            "dtsync_mirror_orientation" => {
+                opts.mirror_orientation = builder::validate_capture_orientation(value);
+            }
+            "dtsync_gamepad_uhid" => opts.gamepad_uhid = value == "true",
+            "dtsync_keep_game_on_close" => opts.keep_game_on_close = value == "true",
+            _ => {}
+        }
     }
     pub fn get_video_codec(&self) -> String { self.video_codec.lock().unwrap_or_else(|p| p.into_inner()).clone() }
     pub fn set_display_preset(&self, preset: DisplayModePreset) { *self.display_preset.lock().unwrap_or_else(|p| p.into_inner()) = preset; }
@@ -235,6 +264,45 @@ impl ScrcpyManager {
         self.account_slots.lock().unwrap_or_else(|p| p.into_inner())
             .get(&user_id).copied()
             .unwrap_or(match user_id { 0 | 1 => 1, 2 => 2, 3 => 3, 4 => 4, 10 => 2, 13 | 999 => 3, s => s as u8 })
+    }
+
+    pub fn set_account_slot_for_device(&self, serial: &str, user_id: u32, slot: u8) {
+        if !serial.is_empty() {
+            self.device_account_slots
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert((serial.to_string(), user_id), slot);
+        }
+        self.set_account_slot(user_id, slot);
+    }
+
+    pub fn get_account_slot_for_device(&self, serial: &str, user_id: u32) -> u8 {
+        if !serial.is_empty()
+            && let Some(&slot) = self
+                .device_account_slots
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&(serial.to_string(), user_id))
+        {
+            return slot;
+        }
+        self.get_account_slot(user_id)
+    }
+
+    pub fn suppress_auto_connect(&self, duration: std::time::Duration) {
+        *self.auto_connect_cooldown_until.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some(std::time::Instant::now() + duration);
+    }
+
+    pub fn clear_auto_connect_suppression(&self) {
+        *self.auto_connect_cooldown_until.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    pub fn is_auto_connect_suppressed(&self) -> bool {
+        self.auto_connect_cooldown_until
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|until| std::time::Instant::now() < until)
     }
 
     pub fn set_account_package(&self, serial: &str, user_id: u32, package: &str) {
@@ -326,22 +394,34 @@ impl ScrcpyManager {
                 let sub = &line[id_start + 4..];
                 if let Some(id_end) = sub.find(')') && let Ok(disp_id) = sub[..id_end].trim().parse::<u32>() {
                     self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).insert(key, disp_id);
-                    let slot = self.get_account_slot(user_id);
+                    let slot = self.get_account_slot_for_device(serial, user_id);
                     let (target_uid, pkg) = self.resolve_account_target(serial, user_id);
-                    if let Some(t) = tx { let _ = t.send(format!("[AFFICHAGE] Affichage virtuel id={} créé pour Compte {} ({}). Lancement du jeu ({})...", disp_id, slot, pkg, codec_disp)).await; }
-                    let res = self.adb.launch_package(serial, target_uid, Some(disp_id), &pkg).await;
-                    if let Some(t) = tx {
-                        let ok = res.is_ok();
-                        if !serial.is_empty() {
-                            let _ = t.send(format!("[DEVICE_ACCOUNT_STATE] {} {} {}", serial, user_id, ok)).await;
-                        } else {
-                            let _ = t.send(format!("[ACCOUNT_STATE] {} {}", user_id, ok)).await;
+                    let adb = self.adb.clone();
+                    let ser = serial.to_string();
+                    let tx_opt = tx.clone();
+                    let codec_label = codec_disp.to_string();
+                    tokio::spawn(async move {
+                        if let Some(ref t) = tx_opt {
+                            let _ = t.send(format!("[AFFICHAGE] Affichage virtuel id={} créé pour Compte {} ({}). Lancement du jeu ({})...", disp_id, slot, pkg, codec_label)).await;
                         }
-                        let msg = if ok { format!("[SUCCESS] Dofus Touch lancé avec succès pour Compte {} ({}) sur affichage {} !", slot, pkg, disp_id) } else { format!("[ERROR] Échec lancement Dofus Touch pour Compte {} ({}): {}", slot, pkg, res.unwrap_err()) };
-                        let _ = t.send(msg).await;
-                    }
-                    // Trigger initial frame composition on virtual display to avoid Samsung AMOLED sleep
-                    let _ = self.adb.shell_async(serial, &["input", "-d", &disp_id.to_string(), "tap", "200", "200"]).await;
+                        let res = adb.launch_package(&ser, target_uid, Some(disp_id), &pkg).await;
+                        if let Some(ref t) = tx_opt {
+                            let ok = res.is_ok();
+                            if !ser.is_empty() {
+                                let _ = t.send(format!("[DEVICE_ACCOUNT_STATE] {} {} {}", ser, user_id, ok)).await;
+                            } else {
+                                let _ = t.send(format!("[ACCOUNT_STATE] {} {}", user_id, ok)).await;
+                            }
+                            let msg = if ok {
+                                format!("[SUCCESS] Dofus Touch lancé avec succès pour Compte {} ({}) sur affichage {} !", slot, pkg, disp_id)
+                            } else {
+                                format!("[ERROR] Échec lancement Dofus Touch pour Compte {} ({}): {}", slot, pkg, res.unwrap_err())
+                            };
+                            let _ = t.send(msg).await;
+                        }
+                        // Trigger initial frame composition on virtual display to avoid Samsung AMOLED sleep
+                        let _ = adb.shell_async(&ser, &["input", "-d", &disp_id.to_string(), "tap", "200", "200"]).await;
+                    });
                 }
             }
         } else if let Some(t) = tx {
@@ -547,22 +627,45 @@ impl ScrcpyManager {
     }
 
     pub fn stop_all(&self) {
-        self.stop_all_internal(true);
+        let _ = self.stop_all_internal(true, true);
     }
 
     pub fn stop_all_on_exit(&self) {
-        self.stop_all_internal(false);
+        let _ = self.stop_all_internal(false, true);
     }
 
-    fn stop_all_internal(&self, trim_memory: bool) {
+    pub async fn stop_all_on_exit_async(&self) -> std::collections::HashSet<String> {
+        let (stop_handles, all_serials) = self.stop_all_internal(false, false);
+        for handle in stop_handles {
+            let _ = handle.await;
+        }
+        all_serials
+    }
+
+    fn stop_all_internal(
+        &self,
+        trim_memory: bool,
+        fire_power_off: bool,
+    ) -> (Vec<tokio::task::JoinHandle<()>>, std::collections::HashSet<String>) {
         crate::window::placement::record_all_open_game_windows();
         let mut all_serials: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut stop_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let mirror_entries: Vec<(String, u32)> = self
             .mirror_processes
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .drain()
             .collect();
+        if !mirror_entries.is_empty() {
+            let mut stopped = self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner());
+            let mut retry_guard = self.mirror_retry_state.lock().unwrap_or_else(|p| p.into_inner());
+            for (ser, _) in &mirror_entries {
+                if !ser.is_empty() {
+                    stopped.insert(ser.clone());
+                    retry_guard.remove(ser);
+                }
+            }
+        }
         for (ser, pid) in mirror_entries {
             if !ser.is_empty() {
                 all_serials.insert(ser);
@@ -597,9 +700,9 @@ impl ScrcpyManager {
                 let adb = self.adb.clone();
                 let ser_clone = ser.clone();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move {
+                    stop_handles.push(handle.spawn(async move {
                         let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await;
-                    });
+                    }));
                 } else {
                     let _ = self.adb.stop_package_sync(&ser, target_uid, &pkg);
                 }
@@ -612,9 +715,9 @@ impl ScrcpyManager {
                 let adb = self.adb.clone();
                 let ser_clone = serial.clone();
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move {
+                    stop_handles.push(handle.spawn(async move {
                         let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await;
-                    });
+                    }));
                 } else {
                     let _ = self.adb.stop_package_sync(&serial, target_uid, &pkg);
                 }
@@ -638,8 +741,10 @@ impl ScrcpyManager {
         if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
             process::kill_process_by_pid(pid);
         }
-        for ser in all_serials {
-            let _ = self.power_off_tablet(&ser);
+        if fire_power_off {
+            for ser in &all_serials {
+                let _ = self.power_off_tablet(ser);
+            }
         }
         if self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
             *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
@@ -647,5 +752,6 @@ impl ScrcpyManager {
         if trim_memory {
             process::trim_process_working_set();
         }
+        (stop_handles, all_serials)
     }
 }

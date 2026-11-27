@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use tokio::process::Command;
 
 use crate::adb::AdbClient;
-use crate::scrcpy::process::kill_process_by_pid;
+use crate::scrcpy::process::terminate_process_gracefully;
 
 const SETTING_CAPTURE_DIR: &str = "dtsync_capture_dir";
 
@@ -158,12 +158,45 @@ impl CaptureManager {
         Ok(Some(out_path))
     }
 
+    pub async fn take_screenshot_to_clipboard(
+        &self,
+        adb: &AdbClient,
+        serial: &str,
+        target_slot: Option<u8>,
+    ) -> Result<()> {
+        let target_hwnd = crate::window::focus::find_window_for_capture(target_slot);
+        let png_bytes = if let Some((hwnd, _title)) = target_hwnd {
+            match tokio::task::spawn_blocking(move || capture_hwnd_client_png(hwnd)).await {
+                Ok(Ok(bytes)) => bytes,
+                _ => adb_screencap_png(adb, serial).await?,
+            }
+        } else {
+            adb_screencap_png(adb, serial).await?
+        };
+        tokio::task::spawn_blocking(move || copy_png_to_clipboard(&png_bytes))
+            .await
+            .map_err(|e| anyhow::anyhow!("Erreur thread presse-papiers : {}", e))?
+    }
+
     pub async fn start_recording(
         &self,
         scrcpy_path: &Path,
         adb: &AdbClient,
         serial: &str,
         ask_new_folder: bool,
+    ) -> Result<Option<PathBuf>> {
+        self.start_recording_with_options(scrcpy_path, adb, serial, ask_new_folder, None, false)
+            .await
+    }
+
+    pub async fn start_recording_with_options(
+        &self,
+        scrcpy_path: &Path,
+        adb: &AdbClient,
+        serial: &str,
+        ask_new_folder: bool,
+        display_id: Option<u32>,
+        with_audio: bool,
     ) -> Result<Option<PathBuf>> {
         if self.is_recording() {
             anyhow::bail!("Un enregistrement est déjà en cours.");
@@ -193,10 +226,20 @@ impl CaptureManager {
                 cmd.env("SCRCPY_SERVER_PATH", &srv);
             }
         }
-        cmd.arg(format!("--serial={}", serial))
-            .arg("--no-window")
-            .arg("--no-audio")
-            .arg("--no-control")
+        cmd.arg(format!("--serial={}", serial));
+        if let Some(did) = display_id
+            && did > 0
+        {
+            cmd.arg(format!("--display-id={}", did));
+        }
+        cmd.arg("--no-window");
+        if with_audio {
+            cmd.arg("--audio-source=playback")
+                .arg("--audio-buffer=30");
+        } else {
+            cmd.arg("--no-audio");
+        }
+        cmd.arg("--no-control")
             .arg("--max-fps=60")
             .arg("--video-codec=h264")
             .arg("--video-bit-rate=8M")
@@ -243,7 +286,7 @@ impl CaptureManager {
     pub fn stop_recording(&self) -> Option<String> {
         let rec = self.active_recording.lock().unwrap_or_else(|p| p.into_inner()).take();
         if let Some(r) = rec {
-            kill_process_by_pid(r.pid);
+            terminate_process_gracefully(r.pid, 250);
             Some(r.file_path)
         } else {
             None
@@ -360,6 +403,199 @@ pub fn encode_bgra_to_png(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8
     write_png_chunk(&mut png, b"IDAT", &idat);
     write_png_chunk(&mut png, b"IEND", &[]);
     Ok(png)
+}
+
+fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
+    let a = a as i32;
+    let b = b as i32;
+    let c = c as i32;
+    let p = a + b - c;
+    let pa = (p - a).abs();
+    let pb = (p - b).abs();
+    let pc = (p - c).abs();
+    if pa <= pb && pa <= pc {
+        a as u8
+    } else if pb <= pc {
+        b as u8
+    } else {
+        c as u8
+    }
+}
+
+/// Decodes an uncompressed/zlib-compressed 8-bit RGB or RGBA PNG into `(width, height, BGRA pixels)`.
+pub fn decode_png_to_bgra(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+    use std::io::Read;
+
+    const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    if png_bytes.len() < 8 || png_bytes[..8] != PNG_SIG {
+        anyhow::bail!("Signature PNG invalide");
+    }
+
+    let mut pos = 8usize;
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut bit_depth = 0u8;
+    let mut color_type = 0u8;
+    let mut idat = Vec::new();
+
+    while pos + 12 <= png_bytes.len() {
+        let len = u32::from_be_bytes([png_bytes[pos], png_bytes[pos + 1], png_bytes[pos + 2], png_bytes[pos + 3]]) as usize;
+        let chunk_type = &png_bytes[pos + 4..pos + 8];
+        let data_start = pos + 8;
+        let data_end = data_start.saturating_add(len);
+        if data_end + 4 > png_bytes.len() {
+            anyhow::bail!("Chunk PNG tronqué");
+        }
+        let data = &png_bytes[data_start..data_end];
+        if chunk_type == b"IHDR" {
+            if data.len() < 13 {
+                anyhow::bail!("IHDR invalide");
+            }
+            width = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+            height = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+            bit_depth = data[8];
+            color_type = data[9];
+            if data[12] != 0 {
+                anyhow::bail!("PNG entrelacé non supporté");
+            }
+        } else if chunk_type == b"IDAT" {
+            idat.extend_from_slice(data);
+        } else if chunk_type == b"IEND" {
+            break;
+        }
+        pos = data_end + 4;
+    }
+
+    if width == 0 || height == 0 || bit_depth != 8 {
+        anyhow::bail!("Format PNG non supporté ({}x{}, {} bits)", width, height, bit_depth);
+    }
+    let bpp: usize = match color_type {
+        2 => 3, // RGB
+        6 => 4, // RGBA
+        _ => anyhow::bail!("Type de couleur PNG non supporté ({})", color_type),
+    };
+
+    let stride = (width as usize) * bpp;
+    let expected_raw = (stride + 1) * (height as usize);
+    let mut decoder = flate2::read::ZlibDecoder::new(idat.as_slice());
+    let mut raw = Vec::with_capacity(expected_raw);
+    decoder
+        .read_to_end(&mut raw)
+        .context("Décompression IDAT PNG impossible")?;
+    if raw.len() < expected_raw {
+        anyhow::bail!("Données décompressées PNG incomplètes");
+    }
+
+    let mut prev_line = vec![0u8; stride];
+    let mut curr_line = vec![0u8; stride];
+    let mut bgra = Vec::with_capacity((width as usize) * (height as usize) * 4);
+
+    for y in 0..(height as usize) {
+        let row_start = y * (stride + 1);
+        let filter = raw[row_start];
+        let src = &raw[row_start + 1..row_start + 1 + stride];
+        for i in 0..stride {
+            let x = src[i];
+            let a = if i >= bpp { curr_line[i - bpp] } else { 0 };
+            let b = prev_line[i];
+            let c = if i >= bpp { prev_line[i - bpp] } else { 0 };
+            curr_line[i] = match filter {
+                0 => x,
+                1 => x.wrapping_add(a),
+                2 => x.wrapping_add(b),
+                3 => x.wrapping_add(((a as u16 + b as u16) / 2) as u8),
+                4 => x.wrapping_add(paeth_predictor(a, b, c)),
+                other => anyhow::bail!("Filtre PNG inconnu : {}", other),
+            };
+        }
+        for px in curr_line.chunks_exact(bpp) {
+            let (r, g, b, a) = if bpp == 4 {
+                (px[0], px[1], px[2], px[3])
+            } else {
+                (px[0], px[1], px[2], 255)
+            };
+            bgra.extend_from_slice(&[b, g, r, a]);
+        }
+        std::mem::swap(&mut prev_line, &mut curr_line);
+    }
+
+    Ok((width, height, bgra))
+}
+
+/// Converts PNG bytes into a Windows CF_DIB (`BITMAPINFOHEADER` + top-down 32-bit BGRA pixel buffer).
+pub fn png_to_cf_dib(png_bytes: &[u8]) -> Result<Vec<u8>> {
+    let (width, height, bgra) = decode_png_to_bgra(png_bytes)?;
+    let mut dib = Vec::with_capacity(40 + bgra.len());
+    // BITMAPINFOHEADER (40 bytes)
+    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    dib.extend_from_slice(&(width as i32).to_le_bytes()); // biWidth
+    dib.extend_from_slice(&(-(height as i32)).to_le_bytes()); // biHeight (negative = top-down)
+    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression (BI_RGB)
+    dib.extend_from_slice(&(bgra.len() as u32).to_le_bytes()); // biSizeImage
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+    dib.extend_from_slice(&bgra);
+    Ok(dib)
+}
+
+#[cfg(windows)]
+pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<()> {
+    use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    struct GlobalMemGuard(HGLOBAL);
+    impl Drop for GlobalMemGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = GlobalFree(self.0);
+                }
+            }
+        }
+    }
+
+    const CF_DIB: u32 = 8;
+    let dib = png_to_cf_dib(png_bytes)?;
+
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, dib.len());
+        if hmem.is_null() {
+            anyhow::bail!("Allocation mémoire presse-papiers échouée");
+        }
+        let mut guard = GlobalMemGuard(hmem);
+
+        let locked = GlobalLock(guard.0) as *mut u8;
+        if locked.is_null() {
+            anyhow::bail!("Verrouillage mémoire presse-papiers échoué");
+        }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), locked, dib.len());
+        let _ = GlobalUnlock(guard.0);
+
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            anyhow::bail!("Impossible d'ouvrir le presse-papiers Windows");
+        }
+        let _ = EmptyClipboard();
+        let set_ok = SetClipboardData(CF_DIB, guard.0 as _);
+        let _ = CloseClipboard();
+        if set_ok.is_null() {
+            anyhow::bail!("Échec d'écriture CF_DIB dans le presse-papiers");
+        }
+        // Windows owns HGLOBAL after SetClipboardData succeeds
+        guard.0 = std::ptr::null_mut();
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn copy_png_to_clipboard(_png_bytes: &[u8]) -> Result<()> {
+    anyhow::bail!("Presse-papiers image disponible sous Windows uniquement")
 }
 
 fn write_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {

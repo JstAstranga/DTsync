@@ -16,14 +16,15 @@ import {
   IconWifi,
 } from './Icons';
 import {
+  resolveAccountAlias,
   resolveAccountClass,
   type MultiDeviceItem,
   type TeamMember,
   type TeamPreset,
 } from '../types/dtsync';
 
-function compactFolderLabel(fullPath: string): string {
-  if (!fullPath) return 'Aucun dossier choisi';
+function compactFolderLabel(fullPath: string, emptyLabel: string): string {
+  if (!fullPath) return emptyLabel;
   const parts = fullPath.split(/[\\/]/).filter(Boolean);
   if (parts.length <= 2) return fullPath;
   return `...\\${parts.slice(-2).join('\\')}`;
@@ -60,6 +61,8 @@ export const TeamComposer: React.FC = () => {
     slotHotkeys,
     captureStatus,
     takeScreenshot,
+    takeScreenshotClipboard,
+    togglePip,
     toggleRecording,
     chooseCaptureDir,
     openCaptureDir,
@@ -71,6 +74,13 @@ export const TeamComposer: React.FC = () => {
     accountClasses,
     teamNotes,
     setTeamNote,
+    isScreenOff,
+    toggleTabletScreen,
+    isBatteryProtected,
+    toggleBatteryProtect,
+    activateComfortMode,
+    isZenMirrorMode,
+    setZenMirrorMode,
   } = useDtsync();
 
   const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
@@ -136,7 +146,36 @@ export const TeamComposer: React.FC = () => {
   );
 
   const selectedCount = activeTeam.members.length;
-  const totalRunningCount = Object.values(runningAccounts).filter(Boolean).length;
+  const totalRunningCount = useMemo(() => {
+    const runningKeys = new Set<string>();
+    for (const dev of effectiveDevices) {
+      for (const acc of dev.accounts || []) {
+        const uid = acc.user_id ?? (acc.slot - 1) * 10;
+        const scopedKey = `${dev.serial}:${uid}`;
+        const active = Boolean(
+          acc.is_running ||
+            runningAccounts[scopedKey] ||
+            (multiDevices.length <= 1 &&
+              runningAccounts[scopedKey] === undefined &&
+              runningAccounts[String(uid)]),
+        );
+        if (active) runningKeys.add(scopedKey);
+      }
+    }
+    return runningKeys.size;
+  }, [effectiveDevices, runningAccounts, multiDevices.length]);
+
+  const focusedSerial = deviceSourceFilter !== 'all' ? deviceSourceFilter : '';
+  const focusedMirrorActive = focusedSerial
+    ? Boolean(deviceMirrorStates[focusedSerial])
+    : isMirrorActive;
+  const anyMirrorActive =
+    isMirrorActive ||
+    effectiveDevices.some((dev) => deviceMirrorStates[dev.serial] ?? dev.is_mirror_active);
+  const primaryDevice = effectiveDevices[0] ?? null;
+  const primaryDisplayName = primaryDevice
+    ? primaryDevice.custom_name || primaryDevice.model || primaryDevice.serial
+    : t('no_device_short', 'Aucun appareil');
 
   const globalReadySlotMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -210,18 +249,219 @@ export const TeamComposer: React.FC = () => {
   return (
     <main className="flex-1 min-w-0 bg-[var(--bg-base)] flex flex-col min-h-0 overflow-hidden">
       <div className="team-hub-inner flex-1 min-h-0 flex flex-col gap-3 p-4">
+        {anyMirrorActive && totalRunningCount === 0 && !isZenMirrorMode && (
+          <div
+            id="zen-mirror-suggest-banner"
+            className="rounded-lg bg-[var(--accent-muted)] border border-[var(--accent-border)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0"
+          >
+            <span className="text-[12px] text-[var(--text-primary)]">
+              {t('zen_mirror_suggest', 'Session Miroir active : passer en vue Zen ?')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setZenMirrorMode(true)}
+              className="px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--bg-panel)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer shrink-0"
+            >
+              {t('zen_mirror_btn', 'Miroir Zen')}
+            </button>
+          </div>
+        )}
+
+        {isZenMirrorMode && (
+          <section
+            id="zen-mirror-cockpit"
+            className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3"
+          >
+            <div className="rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <div className="text-[15px] font-semibold text-[var(--text-primary)]">
+                    {t('zen_mirror_title', 'Cockpit Miroir Zen')}
+                  </div>
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                    {t(
+                      'zen_mirror_desc',
+                      'Mode épuré pour jouer sur un appareil avec contrôles matériels essentiels.',
+                    )}
+                  </p>
+                </div>
+                <button
+                  id="btn-exit-zen-mirror"
+                  type="button"
+                  onClick={() => setZenMirrorMode(false)}
+                  className="px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer shrink-0"
+                >
+                  {t('zen_mirror_exit_btn', 'Vue Multi-Comptes')}
+                </button>
+              </div>
+
+              <div className="rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      anyMirrorActive ? 'bg-[var(--status-ok)]' : 'bg-[var(--text-muted)]'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                      {primaryDisplayName}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      {anyMirrorActive
+                        ? t('zen_mirror_status_on', 'Miroir actif')
+                        : t('zen_mirror_status_off', 'Miroir arrêté')}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 text-[12px] tabular-nums text-[var(--text-secondary)]">
+                  <span>
+                    BAT{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {typeof vitals.battery_percent === 'number' ? `${vitals.battery_percent}%` : '--%'}
+                    </strong>
+                  </span>
+                  <span>
+                    TMP{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {typeof vitals.temperature_c === 'number'
+                        ? `${vitals.temperature_c.toFixed(1)} °C`
+                        : '-- °C'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleMirror}
+                className={`btn-mirror ${
+                  focusedMirrorActive ? 'active' : ''
+                } w-full py-3 px-4 rounded-lg text-[14px] font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors`}
+              >
+                <IconMonitor size={16} />
+                <span>
+                  {focusedMirrorActive
+                    ? t('btn_stop_mirror_label', 'Arrêter Miroir')
+                    : t('btn_mirror_label', 'Miroir')}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={toggleTabletScreen}
+                  className={`py-2 px-3 rounded-lg text-[12px] font-medium border cursor-pointer transition-colors ${
+                    isScreenOff
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                  }`}
+                >
+                  {t('screen_off_label', 'Éteindre dalle tablette (Alt+O)')}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleBatteryProtect}
+                  className={`py-2 px-3 rounded-lg text-[12px] font-medium border cursor-pointer transition-colors ${
+                    isBatteryProtected
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                  }`}
+                >
+                  {t('battery_protect_label', 'Limite Charge 80%')}
+                </button>
+                <button
+                  type="button"
+                  onClick={activateComfortMode}
+                  className="py-2 px-3 rounded-lg text-[12px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer transition-colors"
+                >
+                  {t('comfort_session_btn', 'Confort Session')}
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => takeScreenshot(undefined, false, focusedSerial || undefined)}
+                    className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <IconCamera size={13} className="text-[var(--accent)]" />
+                    <span>{t('btn_screenshot', 'Capture')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => takeScreenshotClipboard(focusedSerial || undefined)}
+                    className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                    title={t(
+                      'btn_screenshot_clipboard_title',
+                      'Copier une capture PNG directe dans le presse-papier',
+                    )}
+                  >
+                    {t('btn_screenshot_clipboard', 'Copier PNG')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => togglePip()}
+                    className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                    title={t('btn_pip_toggle_title', 'Épingler la fenêtre active en coin')}
+                  >
+                    {t('btn_pip_toggle', 'PiP')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleRecording(false)}
+                    className={`h-8 px-3 rounded-md text-[12px] font-medium border flex items-center gap-1.5 cursor-pointer ${
+                      captureStatus.is_recording
+                        ? 'bg-red-500/15 border-red-500/50 text-red-300'
+                        : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {captureStatus.is_recording ? (
+                      <>
+                        <IconStop size={12} />
+                        <span>{t('btn_record_stop', 'Arrêter')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconVideo size={13} className="text-[var(--accent)]" />
+                        <span>{t('btn_record_start', 'Enregistrer')}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openCaptureDir}
+                  className="h-8 px-2.5 rounded-md text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <IconFolder size={12} />
+                  <span>
+                    {compactFolderLabel(
+                      captureStatus.capture_dir,
+                      t('no_folder_chosen', 'Aucun dossier choisi'),
+                    )}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        <div className={isZenMirrorMode ? 'hidden' : 'flex-1 min-h-0 flex flex-col gap-3'}>
         {/* Team Header & Presets */}
         <section className="rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-3.5 flex flex-col gap-3 shrink-0">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <span className="px-2 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent)]">
-                Équipe active
+                {t('team_active_badge', 'Équipe active')}
               </span>
               <h1
                 id="team-active-display-name"
                 className="text-[15px] font-semibold text-[var(--text-primary)] truncate"
               >
-                {activeTeam.name}
+                {activeTeam.icon ? `${activeTeam.icon} ${activeTeam.name}` : activeTeam.name}
               </h1>
               <span
                 id="team-active-count-badge"
@@ -231,7 +471,17 @@ export const TeamComposer: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              <button
+                id="btn-toggle-zen-mirror"
+                type="button"
+                onClick={() => setZenMirrorMode(!isZenMirrorMode)}
+                className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer transition-colors"
+                title={t('zen_mirror_desc', 'Mode épuré pour jouer sur un appareil')}
+              >
+                <IconMonitor size={12} />
+                <span>{t('zen_mirror_btn', 'Miroir Zen')}</span>
+              </button>
               <button
                 id="btn-open-account-guide"
                 type="button"
@@ -311,7 +561,7 @@ export const TeamComposer: React.FC = () => {
                       : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                   }`}
                 >
-                  {tm.name}
+                  {tm.icon ? `${tm.icon} ${tm.name}` : tm.name}
                   <span className="ml-1.5 text-[11px] opacity-80 tabular-nums">
                     ({tm.members.length})
                   </span>
@@ -326,9 +576,12 @@ export const TeamComposer: React.FC = () => {
               type="text"
               value={teamNotes[activeTeam.id] || ''}
               onChange={(e) => setTeamNote(activeTeam.id, e.target.value)}
-              placeholder="Mémo équipe (ex. Zaap Brakmar · Donjon Bworker · Sorts PvM)..."
-              aria-label="Mémo rapide de la team active"
-              className="flex-1 h-7 px-2.5 rounded-md text-[11.5px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-border)]"
+              placeholder={t(
+                'team_memo_placeholder',
+                'Mémo équipe (ex. Zaap Brakmar · Donjon Bworker · Sorts PvM)...',
+              )}
+              aria-label={t('team_memo_placeholder', 'Mémo rapide de la team active')}
+              className="flex-1 h-7 px-2.5 rounded-md text-[12px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-border)]"
             />
           </div>
         </section>
@@ -386,7 +639,7 @@ export const TeamComposer: React.FC = () => {
               title="Fenêtre principale à 72% + vignettes empilées sur le côté"
             >
               <IconFocusLayout size={12} />
-              <span>Focus</span>
+              <span>{t('btn_focus_layout', 'Focus')}</span>
             </button>
             <span className="text-[12px] text-[var(--text-secondary)] pl-1">
               {totalRunningCount > 0
@@ -470,7 +723,7 @@ export const TeamComposer: React.FC = () => {
                         {deviceTitle}
                       </span>
                       <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                        ({readyAccounts.length} prêts)
+                        ({readyAccounts.length} {t('ready_plural', 'prêts')})
                       </span>
                     </div>
 
@@ -482,20 +735,29 @@ export const TeamComposer: React.FC = () => {
                       } px-2.5 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer`}
                     >
                       <IconMonitor size={12} />
-                      <span>{isMirroring ? 'Miroir actif' : 'Miroir'}</span>
+                      <span>
+                        {isMirroring
+                          ? t('zen_mirror_status_on', 'Miroir actif')
+                          : t('btn_mirror_label', 'Miroir')}
+                      </span>
                     </button>
                   </div>
 
                   <div className="team-device-accounts-grid">
                     {(dev.accounts || []).length === 0 ? (
                       <div className="text-[12px] text-[var(--text-muted)] py-2">
-                        Aucun compte prêt détecté sur cet appareil.
+                        {t('no_ready_accounts', 'Aucun compte prêt détecté sur cet appareil.')}
                       </div>
                     ) : (
                       (dev.accounts || []).map((acc, idx) => {
                         const uid = acc.user_id ?? (acc.slot - 1) * 10;
-                        const cleanDefault = `Compte ${acc.slot}`;
-                        const cleanName = accountAliases[String(uid)] || cleanDefault;
+                        const cleanDefault = `${t('account_prefix', 'Compte')} ${acc.slot}`;
+                        const cleanName = resolveAccountAlias(
+                          accountAliases,
+                          dev.serial,
+                          uid,
+                          cleanDefault,
+                        );
                         const checked = isMemberChecked(dev.serial, uid);
                         const scopedKey = `${dev.serial}:${uid}`;
                         const isRunning = Boolean(
@@ -521,24 +783,40 @@ export const TeamComposer: React.FC = () => {
                                   : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] opacity-80'
                             }`}
                           >
-                            <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
                               <input
+                                id={`team-chk-${dev.serial}-${uid}`}
                                 type="checkbox"
                                 checked={checked && isReady}
                                 disabled={!isReady}
+                                aria-label={cleanName}
                                 onChange={() =>
                                   toggleMemberInActiveTeam(dev.serial, uid, acc.slot, cleanName)
                                 }
                                 className="w-3.5 h-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
                               />
 
-                              <span className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] font-mono text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
+                              <button
+                                type="button"
+                                disabled={!isReady}
+                                onClick={() =>
+                                  isRunning
+                                    ? focusAccount(uid, globalSlotNum, dev.serial)
+                                    : launchAccount(uid, cleanName, globalSlotNum, dev.serial)
+                                }
+                                className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] font-mono text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer shrink-0 disabled:opacity-50"
+                                title={
+                                  isRunning
+                                    ? `${t('acc_show', 'Afficher')} (${hotkey})`
+                                    : `${t('acc_launch', 'Lancer').replace(/^▶\s*/, '')} (${hotkey})`
+                                }
+                              >
                                 {hotkey}
-                              </span>
+                              </button>
 
                               {classMeta && (
                                 <span
-                                  className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[10.5px] font-semibold flex items-center gap-1 shrink-0"
+                                  className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-semibold flex items-center gap-1 shrink-0"
                                   title={classMeta.name}
                                 >
                                   <span
@@ -549,14 +827,19 @@ export const TeamComposer: React.FC = () => {
                                 </span>
                               )}
 
-                              <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                                {cleanName}
-                              </span>
+                              <label
+                                htmlFor={`team-chk-${dev.serial}-${uid}`}
+                                className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
+                              >
+                                <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                                  {cleanName}
+                                </span>
 
-                              <span className="text-[11px] text-[var(--text-muted)] truncate">
-                                {acc.kind_desc || `Slot ${acc.slot}`}
-                              </span>
-                            </label>
+                                <span className="text-[11px] text-[var(--text-muted)] truncate">
+                                  {acc.kind_desc || `Slot ${acc.slot}`}
+                                </span>
+                              </label>
+                            </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
                               <span
@@ -572,7 +855,7 @@ export const TeamComposer: React.FC = () => {
                                   ? t('acc_running', 'En jeu')
                                   : isReady
                                     ? t('acc_ready', 'Prêt')
-                                    : acc.status_badge || 'À configurer'}
+                                    : acc.status_badge || t('acc_need_activate', 'À configurer').replace(/^⚠️\s*/, '')}
                               </span>
 
                               {isReady && (
@@ -585,7 +868,9 @@ export const TeamComposer: React.FC = () => {
                                   }
                                   className="px-2.5 py-0.5 rounded text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
                                 >
-                                  {isRunning ? 'Afficher' : 'Lancer'}
+                                  {isRunning
+                                    ? t('acc_show', 'Afficher')
+                                    : t('acc_launch', 'Lancer').replace(/^▶\s*/, '')}
                                 </button>
                               )}
                             </div>
@@ -643,12 +928,12 @@ export const TeamComposer: React.FC = () => {
               type="button"
               onClick={toggleMirror}
               className={`btn-mirror ${
-                isMirrorActive ? 'active' : ''
+                focusedMirrorActive ? 'active' : ''
               } flex-1 min-w-[84px] py-1.5 px-2.5 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
             >
               <IconMonitor size={13} />
               <span>
-                {isMirrorActive
+                {focusedMirrorActive
                   ? t('btn_stop_mirror_label', 'Arrêter Miroir')
                   : t('btn_mirror_label', 'Miroir')}
               </span>
@@ -661,7 +946,7 @@ export const TeamComposer: React.FC = () => {
               <button
                 id="btn-take-screenshot"
                 type="button"
-                onClick={() => takeScreenshot(undefined, false)}
+                onClick={() => takeScreenshot(undefined, false, focusedSerial || undefined)}
                 className="h-7 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 title={
                   captureStatus.capture_dir
@@ -674,9 +959,32 @@ export const TeamComposer: React.FC = () => {
               </button>
 
               <button
+                id="btn-screenshot-clipboard"
+                type="button"
+                onClick={() => takeScreenshotClipboard(focusedSerial || undefined)}
+                className="h-7 px-2 rounded-md text-[11.5px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+                title={t(
+                  'btn_screenshot_clipboard_title',
+                  'Copier une capture PNG directe dans le presse-papier',
+                )}
+              >
+                {t('btn_screenshot_clipboard', 'Copier PNG')}
+              </button>
+
+              <button
+                id="btn-toggle-pip"
+                type="button"
+                onClick={() => togglePip()}
+                className="h-7 px-2 rounded-md text-[11.5px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer whitespace-nowrap"
+                title={t('btn_pip_toggle_title', 'Épingler la fenêtre active en coin')}
+              >
+                {t('btn_pip_toggle', 'PiP')}
+              </button>
+
+              <button
                 id="btn-toggle-recording"
                 type="button"
-                onClick={() => toggleRecording(false)}
+                onClick={() => toggleRecording(false, focusedSerial || undefined)}
                 className={`h-7 px-2.5 rounded-md text-[12px] font-medium border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   captureStatus.is_recording
                     ? 'bg-red-500/15 border-red-500/50 text-red-300'
@@ -711,7 +1019,12 @@ export const TeamComposer: React.FC = () => {
                 }
               >
                 <IconFolder size={12} />
-                <span className="truncate">{compactFolderLabel(captureStatus.capture_dir)}</span>
+                <span className="truncate">
+                  {compactFolderLabel(
+                    captureStatus.capture_dir,
+                    t('no_folder_chosen', 'Aucun dossier choisi'),
+                  )}
+                </span>
               </button>
 
               <button
@@ -726,6 +1039,7 @@ export const TeamComposer: React.FC = () => {
             </div>
           </div>
         </section>
+        </div>
       </div>
     </main>
   );

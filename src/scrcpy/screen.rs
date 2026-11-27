@@ -6,7 +6,7 @@ use super::ScrcpyManager;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-fn screen_off_port_for_serial(serial: &str) -> u16 {
+pub fn screen_off_port_for_serial(serial: &str) -> u16 {
     if serial.is_empty() {
         return 27197;
     }
@@ -14,7 +14,7 @@ fn screen_off_port_for_serial(serial: &str) -> u16 {
     for b in serial.bytes() {
         hash = hash.wrapping_mul(31).wrapping_add(b as u32);
     }
-    27197 + (hash % 40) as u16
+    27197 + (hash % 20) as u16
 }
 
 fn spawn_child_reaper(
@@ -29,17 +29,47 @@ fn spawn_child_reaper(
     let _ = std::thread::Builder::new()
         .name("dtsync-scrcpy-screen-reaper".to_string())
         .spawn(move || {
-            let _ = child.wait();
-            let mut off_guard = screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
-            if off_guard.get(&ser).copied() == Some(expected_pid) {
-                off_guard.remove(&ser);
-                adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
+            use std::io::Read;
+
+            let started = std::time::Instant::now();
+            let mut err_buf = Vec::new();
+            if let Some(stderr) = child.stderr.take() {
+                let mut limited = stderr.take(4096);
+                let _ = limited.read_to_end(&mut err_buf);
             }
-            let still_off = !off_guard.is_empty();
-            *adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = still_off;
-            let mut legacy = screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
-            if *legacy == Some(expected_pid) {
-                *legacy = None;
+            let status = child.wait();
+            let was_expected_active = {
+                let mut off_guard = screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+                let removed = if off_guard.get(&ser).copied() == Some(expected_pid) {
+                    off_guard.remove(&ser);
+                    adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
+                    true
+                } else {
+                    false
+                };
+                let still_off = !off_guard.is_empty();
+                *adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = still_off;
+                let mut legacy = screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
+                if *legacy == Some(expected_pid) {
+                    *legacy = None;
+                }
+                removed
+            };
+
+            if was_expected_active
+                && started.elapsed() < std::time::Duration::from_secs(5)
+                && let Ok(st) = status
+                && !st.success()
+            {
+                let err_txt = String::from_utf8_lossy(&err_buf).trim().to_string();
+                if !err_txt.is_empty() {
+                    eprintln!(
+                        "[WARN] [scrcpy-screen-off] ({}) terminé prématurément ({:?}): {}",
+                        ser,
+                        st.code(),
+                        err_txt.lines().take(4).collect::<Vec<_>>().join(" | ")
+                    );
+                }
             }
         });
 }
@@ -81,6 +111,57 @@ impl ScrcpyManager {
         self.turn_tablet_screen_off(serial).await
     }
 
+    fn spawn_screen_off_keeper(&self, ser: &str) -> Result<u32> {
+        let mut cmd = std::process::Command::new(&self.scrcpy_path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        if let Some(parent) = self.scrcpy_path.parent() {
+            cmd.current_dir(parent);
+            let srv = parent.join("scrcpy-server");
+            if srv.exists() {
+                cmd.env("SCRCPY_SERVER_PATH", &srv);
+            }
+            let icon = parent.join("scrcpy.png");
+            if icon.exists() {
+                cmd.env("SCRCPY_ICON_PATH", &icon);
+            }
+        }
+        for arg in super::builder::build_screen_off_args_with_port(ser, screen_off_port_for_serial(ser)) {
+            cmd.arg(arg);
+        }
+        cmd.env("ADB", self.adb.absolute_adb_path());
+        cmd.stdin(std::process::Stdio::null());
+        cmd.stdout(std::process::Stdio::null());
+        cmd.stderr(std::process::Stdio::piped());
+
+        let child = cmd.spawn()?;
+        let pid = child.id();
+        self.screen_off_serials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(ser.to_string(), pid);
+        self.adb_screen_off_serials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(ser.to_string());
+        *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = Some(pid);
+        *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        self.assign_to_job(pid);
+        spawn_child_reaper(
+            child,
+            ser.to_string(),
+            pid,
+            self.screen_off_serials.clone(),
+            self.adb_screen_off_serials.clone(),
+            self.adb_screen_is_off.clone(),
+            self.screen_off_pid.clone(),
+        );
+        Ok(pid)
+    }
+
     pub async fn turn_tablet_screen_off(&self, serial: &str) -> Result<()> {
         let ser = self.resolve_screen_serial(serial);
         {
@@ -114,60 +195,9 @@ impl ScrcpyManager {
             return Ok(());
         }
 
-        let mut cmd = std::process::Command::new(&self.scrcpy_path);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        if let Some(parent) = self.scrcpy_path.parent() {
-            cmd.current_dir(parent);
-            let srv = parent.join("scrcpy-server");
-            if srv.exists() {
-                cmd.env("SCRCPY_SERVER_PATH", &srv);
-            }
-            let icon = parent.join("scrcpy.png");
-            if icon.exists() {
-                cmd.env("SCRCPY_ICON_PATH", &icon);
-            }
-        }
-        for arg in super::builder::build_screen_off_args_with_port(&ser, screen_off_port_for_serial(&ser)) {
-            cmd.arg(arg);
-        }
-        cmd.env("ADB", self.adb.absolute_adb_path());
-        cmd.stdin(std::process::Stdio::null());
-        cmd.stdout(std::process::Stdio::null());
-        cmd.stderr(std::process::Stdio::null());
-
-        match cmd.spawn() {
-            Ok(child) => {
-                let pid = child.id();
-                self.screen_off_serials
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(ser.clone(), pid);
-                self.adb_screen_off_serials
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(ser.clone());
-                *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = Some(pid);
-                *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = true;
-                self.assign_to_job(pid);
-                spawn_child_reaper(
-                    child,
-                    ser,
-                    pid,
-                    self.screen_off_serials.clone(),
-                    self.adb_screen_off_serials.clone(),
-                    self.adb_screen_is_off.clone(),
-                    self.screen_off_pid.clone(),
-                );
-                Ok(())
-            }
-            Err(e) => {
-                anyhow::bail!("Échec extinction écran scrcpy: {}", e);
-            }
-        }
+        self.spawn_screen_off_keeper(&ser)
+            .map(|_| ())
+            .map_err(|e| anyhow::anyhow!("Échec extinction écran scrcpy: {}", e))
     }
 
     pub fn turn_tablet_screen_on(&self, serial: &str) -> Result<()> {
@@ -235,10 +265,16 @@ impl ScrcpyManager {
                 use std::os::windows::process::CommandExt;
                 c.creation_flags(CREATE_NO_WINDOW);
             }
+            c.stdin(std::process::Stdio::null());
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
-            let _ = c.args(["shell", "input keyevent 224 && wm dismiss-keyguard"]).output();
+            let _ = c
+                .args([
+                    "shell",
+                    "svc power stayon true && input keyevent 224 && wm dismiss-keyguard",
+                ])
+                .output();
         };
 
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -249,7 +285,7 @@ impl ScrcpyManager {
         Ok(())
     }
 
-    pub fn power_off_tablet(&self, serial: &str) -> Result<()> {
+    fn prepare_power_off_task(&self, serial: &str) -> impl FnOnce() + Send + 'static {
         let ser = self.resolve_screen_serial(serial);
         let (removed_pid, is_remaining_empty) = {
             let mut guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
@@ -282,24 +318,34 @@ impl ScrcpyManager {
         *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = any_adb_off;
 
         let adb_path = self.adb.adb_path.clone();
-        let run_sleep = move || {
+        move || {
             let mut c = std::process::Command::new(&adb_path);
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
                 c.creation_flags(CREATE_NO_WINDOW);
             }
+            c.stdin(std::process::Stdio::null());
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
             let _ = c.args(["shell", "svc power stayon false && input keyevent 223"]).output();
-        };
+        }
+    }
 
+    pub fn power_off_tablet(&self, serial: &str) -> Result<()> {
+        let run_sleep = self.prepare_power_off_task(serial);
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::spawn_blocking(run_sleep);
         } else {
             std::thread::spawn(run_sleep);
         }
+        Ok(())
+    }
+
+    pub async fn power_off_tablet_async(&self, serial: &str) -> Result<()> {
+        let run_sleep = self.prepare_power_off_task(serial);
+        let _ = tokio::task::spawn_blocking(run_sleep).await;
         Ok(())
     }
 
@@ -379,60 +425,9 @@ impl ScrcpyManager {
             let _ = self.turn_tablet_screen_on(&ser);
             Ok(false) // Écran rallumé
         } else {
-            let mut cmd = std::process::Command::new(&self.scrcpy_path);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
-            if let Some(parent) = self.scrcpy_path.parent() {
-                cmd.current_dir(parent);
-                let srv = parent.join("scrcpy-server");
-                if srv.exists() {
-                    cmd.env("SCRCPY_SERVER_PATH", &srv);
-                }
-                let icon = parent.join("scrcpy.png");
-                if icon.exists() {
-                    cmd.env("SCRCPY_ICON_PATH", &icon);
-                }
-            }
-            for arg in super::builder::build_screen_off_args_with_port(&ser, screen_off_port_for_serial(&ser)) {
-                cmd.arg(arg);
-            }
-            cmd.env("ADB", self.adb.absolute_adb_path());
-            cmd.stdin(std::process::Stdio::null());
-            cmd.stdout(std::process::Stdio::null());
-            cmd.stderr(std::process::Stdio::null());
-
-            match cmd.spawn() {
-                Ok(child) => {
-                    let pid = child.id();
-                    self.screen_off_serials
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .insert(ser.clone(), pid);
-                    self.adb_screen_off_serials
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .insert(ser.clone());
-                    *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = Some(pid);
-                    *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = true;
-                    self.assign_to_job(pid);
-                    spawn_child_reaper(
-                        child,
-                        ser,
-                        pid,
-                        self.screen_off_serials.clone(),
-                        self.adb_screen_off_serials.clone(),
-                        self.adb_screen_is_off.clone(),
-                        self.screen_off_pid.clone(),
-                    );
-                    Ok(true) // Écran éteint
-                }
-                Err(e) => {
-                    anyhow::bail!("Échec bascule écran scrcpy: {}", e);
-                }
-            }
+            self.spawn_screen_off_keeper(&ser)
+                .map(|_| true)
+                .map_err(|e| anyhow::anyhow!("Échec bascule écran scrcpy: {}", e))
         }
     }
 }

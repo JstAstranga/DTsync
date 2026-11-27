@@ -34,15 +34,16 @@
 
 ---
 
-## Fonctionnalités principales
+## Fonctionnalités principales (v1.1.0)
 
 * **100 % matériel Android réel (Zéro Émulateur)** : DOFUS Touch tourne nativement sur le processeur de votre appareil Android. Votre PC affiche simplement des fenêtres à faible latence via **Google ADB** et **scrcpy**.
-* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, ni contrôle simultané de plusieurs comptes. Les raccourcis (`F1`-`F8`, `²`, boutons latéraux souris) changent uniquement la fenêtre active au premier plan.
-* **Multi-Appareils & Clonage natif en 1 clic (jusqu'à 4 comptes par appareil)** : sans avoir besoin d'installer Island ou Shelter, cliquez simplement sur **`Préparer (1 clic)`** dans DTSync pour isoler jusqu'à 3 comptes additionnels depuis l'application officielle déjà présente sur votre appareil (extraction locale, isolation du package, signature locale et installation ADB automatique). Les profils déjà existants (*Profil Pro*, *Island*, *Shelter*, *Double Application*) restent également détectés automatiquement.
-* **Assistant USB & Wi-Fi complet** : test live du débogage USB (`Guide USB`), plus connexion Wi-Fi par **QR Code (Android 11+)**, **Câble USB en 1 clic**, **Code à 6 chiffres** ou **Scanner réseau LAN**.
-* **Qualité & Performance temps réel** : encodage **H.264 / H.265** jusqu'à **120 FPS**, compteurs temps réel (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, `FPS` live via `scrcpy --print-fps`, `NET`, `LAT`), agencement **Grille** (manuel ou **Grille auto au lancement**) ou **Focus (72 % + vignettes)**, mémorisation de position par tablette et sélecteur rapide de **15 classes**.
-* **Protection matérielle & médias** : extinction de l'écran tactile pendant le jeu PC (`Alt+O`), **Confort Session** en 1 clic, **Bypass USB 80 %** (appareils compatibles), clavier physique direct **UHID**, **Capture PNG** et **Enregistrement vidéo `.mkv`** intégrés.
-* **Outils compagnons intégrés** : calendrier **Almanax** (`Jour J` + 7 jours d'avance avec bascule dynamique `1 Perso` / `Team xN`, badges `XP+` / `Craft+` / `Drop+` / `Éco+` et coche équipe), **Mémo par Équipe**, **Tâches quotidiennes d'équipe**, journal filtrable et **11 thèmes** visuels.
+* **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, ni contrôle simultané de plusieurs comptes. Les raccourcis (`F1`-`F8`, `²`, boutons latéraux souris, fiche `?` cliquable) changent uniquement la fenêtre active au premier plan.
+* **Multi-Appareils & Clonage natif en 1 clic (jusqu'à 4 comptes par appareil)** : sans avoir besoin d'installer Island ou Shelter, cliquez simplement sur **`Préparer (1 clic)`** dans DTSync pour isoler jusqu'à 3 comptes additionnels depuis l'application officielle déjà présente sur votre appareil (extraction locale, isolation du package, signature locale avec le mini-JRE embarqué et installation ADB automatique). Les profils déjà existants (*Profil Pro*, *Island*, *Shelter*, *Double Application*) restent également détectés automatiquement, avec routage OAuth intelligent par compte.
+* **Assistant USB & Wi-Fi complet avec reconnexion intelligente** : test live du débogage USB (`Guide USB`), connexion Wi-Fi par **QR Code (Android 11+)**, **Câble USB en 1 clic**, **Code à 6 chiffres** ou **Scanner réseau LAN**, détection temps réel mDNS et **mise à jour automatique du port Wi-Fi mémorisé** dans `saved_devices.json`.
+* **Qualité Vidéo & Réseau (Onglet Qualité)** : encodage **H.264 / H.265 / AV1** jusqu'à **120 FPS**, **Profil auto USB / Wi-Fi** (H.264 sur USB, H.265 + IDR 1s en Wi-Fi), **Anti-coupure Wi-Fi (IDR 1s)**, rendu matériel **Direct3D** sous Windows, infobulles débutant `?` intégrées et compteurs live (`BAT`, `TMP`, `CPU`, `GPU`, `RAM`, `FPS` via `scrcpy --print-fps`, `NET`, `LAT`).
+* **Disposition, Miroir Pro & Protection Multi-Écrans (Onglet Format)** : formats **2K / 1080p / 900p / 720p**, zoom/champ de vision adapté, agencement **Grille** (manuel ou **Grille auto au lancement**) ou **Focus (72 % + vignettes)**, mémorisation multi-écrans avec garde anti-écran débranché, **Bordures actives Windows 11** colorées selon la classe, sélecteur rapide **15 classes** et **Miroir Pro** (verrouillage orientation `@90°..270°`, recadrage `W:H:X:Y`, manette **UHID**).
+* **Système, Audio, Protection & Captures (Onglet Système)** : **Focus Audio Intelligent** (auto-ducking Windows par fenêtre active à `12 %` ou `Muet` + option `--audio-dup` tablette/PC), **Protéger le jeu si scrcpy ferme** (`--no-vd-destroy-content`), **Réduire dans le Systray** (icône de notification Windows avec menu `Afficher` / `Mini-HUD` / `Quitter`), protection de dalle (`Alt+O`), **Confort Session** en 1 clic, **Limite Charge 80 %** (Samsung sur câble/chargeur), clavier physique **UHID**, **Capture PNG**, **Copier PNG** (`Ctrl+Shift+S`), **PiP** (`Ctrl+Shift+P`) et enregistrement **`.mkv`** par affichage.
+* **Cockpits & Outils compagnons intégrés** : **Mode Miroir Zen** épuré, **Mini-Barre HUD** compacte, calendrier **Almanax** (`Jour J` + **30 jours** d'avance avec recherche, filtres métiers/bonus `XP+` / `Craft+` / `Drop+` / `Éco+`, bascule `1 Perso` / `Team xN` et coche équipe), **Minuteurs Jeu manuels** (`00:00 UTC` + chronos libres), **Mémo par Équipe**, **Tâches quotidiennes d'équipe**, journal filtrable, recherche de mise à jour GitHub Releases, interface **FR / EN / ES** et **12 thèmes** visuels (dont **Nuit Ambre Doux**).
 
 ---
 
@@ -108,8 +109,8 @@ dtsync/
 │   ├── scrcpy/            # Arguments scrcpy, miroir, affichage virtuel, écran éteint
 │   ├── cloner/            # Préparation et signature locale des emplacements isolés (zéro asset jeu)
 │   ├── capture/           # Captures PNG et enregistrement vidéo .mkv
-│   ├── almanax/           # Récupération et cache local des offrandes Almanax (J à J+7)
-│   ├── window/            # Agencement Grille/Focus, persistance fenêtres, raccourcis Win32, Teams
+│   ├── almanax/           # Récupération et cache local des offrandes Almanax (J à J+30)
+│   ├── window/            # Agencement Grille/Focus, Focus Audio, PiP, Systray, raccourcis Win32, Teams
 │   ├── ipc/               # Pont JSON <-> WebView2 (devices, accounts, workspace)
 │   └── ui/                # Bundle HTML autonome compilé depuis frontend/
 ├── frontend/              # Interface React 19 + TypeScript + Tailwind v4 (Vite Singlefile)

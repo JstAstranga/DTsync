@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from '../App';
-import { classifyAlmanaxBonus, resolveAccountClass } from '../types/dtsync';
+import { classifyAlmanaxBonus, resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
 
 afterEach(() => {
   cleanup();
@@ -78,5 +78,237 @@ describe('DTSync App rendered UI & accessibility', () => {
     expect(classifyAlmanaxBonus('Drop augmenté', '')?.badge).toBe('Drop+');
     expect(resolveAccountClass({ 'SER_A:0': 'iop', 'SER_B:0': 'cra' }, 'SER_A', 0)?.name).toBe('Iop');
     expect(resolveAccountClass({ 'SER_A:0': 'iop', 'SER_B:0': 'cra' }, 'SER_B', 0)?.name).toBe('Crâ');
+    expect(resolveAccountAlias({ 'SER_A:0': 'Perso A', '0': 'Legacy' }, 'SER_A', 0, 'Compte 1')).toBe('Perso A');
+    expect(resolveAccountAlias({ 'SER_A:0': 'Perso A', '0': 'Legacy' }, 'SER_B', 0, 'Compte 1')).toBe('Legacy');
+    expect(resolveAccountAlias({}, 'SER_B', 0, 'Compte 1')).toBe('Compte 1');
+  });
+
+  it('keeps target device select at Tous when applyAllDevices is checked, toggles Zen Mirror, and avoids auto-opening Almanax drawer', () => {
+    const { container } = render(<App />);
+
+    act(() => {
+      const win = window as unknown as { updateMultiDevices?: (list: unknown[]) => void };
+      win.updateMultiDevices?.([
+        {
+          serial: 'TAB_1',
+          model: 'Galaxy Tab S9',
+          custom_name: '',
+          manufacturer: 'Samsung',
+          form_factor: 'tablet',
+          connection_type: 'USB 3.0',
+          is_connected: true,
+          is_mirror_active: false,
+          is_paused: false,
+          battery_percent: 80,
+          temperature_c: 34.5,
+          latency_ms: 4,
+          accounts: [
+            {
+              slot: 1,
+              user_id: 0,
+              display_name: 'Compte 1',
+              kind_desc: 'Principal',
+              color_hex: '#00E5C0',
+              state: 'Ready',
+              status_badge: 'Prêt',
+              can_auto_install: false,
+              action_type: 'launch',
+            },
+          ],
+        },
+      ]);
+    });
+
+    const targetSelect = container.querySelector('#select-target-device') as HTMLSelectElement;
+    const applyAllChk = container.querySelector('#chk-apply-all-devices') as HTMLInputElement;
+    expect(applyAllChk.checked).toBe(true);
+    expect(targetSelect.disabled).toBe(true);
+    expect(targetSelect.value).toBe('');
+
+    const almanaxTab = container.querySelector('#tab-btn-almanax') as HTMLButtonElement;
+    fireEvent.click(almanaxTab);
+    expect(container.querySelector('#right-tab-almanax')).not.toBeNull();
+    expect(container.querySelector('#almanax-slide-drawer')?.classList.contains('open')).toBe(false);
+
+    const dailyTab = container.querySelector('#tab-btn-daily') as HTMLButtonElement;
+    fireEvent.click(dailyTab);
+    expect(container.querySelectorAll('#daily-planner-list > div:first-child input[type="checkbox"]').length).toBe(1);
+
+    const zenBtn = container.querySelector('#btn-toggle-zen-mirror') as HTMLButtonElement;
+    fireEvent.click(zenBtn);
+    expect(container.querySelector('#zen-mirror-cockpit')).not.toBeNull();
+
+    const exitZenBtn = container.querySelector('#btn-exit-zen-mirror') as HTMLButtonElement;
+    fireEvent.click(exitZenBtn);
+    expect(container.querySelector('#zen-mirror-cockpit')).toBeNull();
+  });
+
+  it('supports AV1 + Audio Focus controls, Mini-HUD toggle, Almanax 30d filter, manual timers, and ambre-nuit theme', () => {
+    const { container } = render(<App />);
+
+    // 1. ambre-nuit theme
+    const themeSelect = container.querySelector('#header-theme-select') as HTMLSelectElement;
+    fireEvent.change(themeSelect, { target: { value: 'ambre-nuit' } });
+    expect(document.documentElement.getAttribute('data-theme')).toBe('ambre-nuit');
+
+    // 2. AV1, auto USB/Wi-Fi profile & Comfort stream switches + ? help tips in Quality tab
+    expect(container.querySelector('#codec-av1')).not.toBeNull();
+    expect(container.querySelector('#btn-toggle-auto-codec')).not.toBeNull();
+    expect(container.querySelector('#btn-toggle-low-latency-idr')).not.toBeNull();
+    expect(container.querySelector('#btn-toggle-render-d3d11')).not.toBeNull();
+    const av1HelpBtn = container.querySelector('#help-tip-codec-av1') as HTMLElement;
+    expect(av1HelpBtn).not.toBeNull();
+    fireEvent.click(av1HelpBtn);
+    expect(container.querySelector('#codec-help-banner')?.textContent).toContain('AV1');
+
+    // 3. System tab: minimize-to-tray, keep-game-on-close, and Audio Focus controls
+    fireEvent.click(container.querySelector('#tab-btn-maintenance') as HTMLButtonElement);
+    expect(container.querySelector('#btn-toggle-minimize-to-tray')).not.toBeNull();
+    expect(container.querySelector('#btn-toggle-keep-game-on-close')).not.toBeNull();
+    const audioSelect = container.querySelector('#select-audio-focus-mode') as HTMLSelectElement;
+    expect(audioSelect).not.toBeNull();
+    fireEvent.change(audioSelect, { target: { value: 'active_only' } });
+    expect(container.querySelector('#btn-duck-12')).not.toBeNull();
+    expect(container.querySelector('#btn-duck-mute')).not.toBeNull();
+    expect(container.querySelector('#btn-toggle-mirror-audio-dup')).not.toBeNull();
+
+    // Format tab: Win11 colored borders + Miroir Pro controls
+    fireEvent.click(container.querySelector('#tab-btn-screen') as HTMLButtonElement);
+    expect(container.querySelector('#btn-toggle-win11-borders')).not.toBeNull();
+    expect(container.querySelector('#select-mirror-orientation')).not.toBeNull();
+    expect(container.querySelector('#input-mirror-crop')).not.toBeNull();
+    expect(container.querySelector('#btn-toggle-gamepad-uhid')).not.toBeNull();
+
+    // 4. Mini-HUD toggle & window.updateActiveWindows
+    act(() => {
+      const win = window as unknown as { updateActiveWindows?: (list: unknown[]) => void };
+      win.updateActiveWindows?.([
+        { hwnd: 101, title: 'DTSync - Compte 1 (F1)', slot: 1, is_mirror: false, pid: 10, is_foreground: true, is_pip: false },
+      ]);
+    });
+    fireEvent.click(container.querySelector('#btn-toggle-mini-hud') as HTMLButtonElement);
+    const hud = container.querySelector('#mini-hud-bar');
+    expect(hud).not.toBeNull();
+    expect(hud?.textContent).toContain('F1');
+    fireEvent.click(container.querySelector('#btn-exit-mini-hud') as HTMLButtonElement);
+    expect(container.querySelector('#mini-hud-bar')).toBeNull();
+
+    // 5. Almanax 30d + profession tag filter
+    act(() => {
+      const win = window as unknown as { updateAlmanaxData?: (days: unknown[]) => void };
+      win.updateAlmanaxData?.([
+        {
+          date: '2026-11-27',
+          day_offset: 0,
+          day_label: "Aujourd'hui",
+          meryde_name: 'M1',
+          meryde_desc: '',
+          bonus_title: 'Récolte Alchimiste',
+          bonus_desc: 'Bonus plantes',
+          quest_name: 'Q1',
+          item_name: 'Trèfle',
+          item_quantity: 5,
+          item_icon_url: 'https://example.com/1.png',
+          tags: ['Alchimiste'],
+        },
+        {
+          date: '2026-11-28',
+          day_offset: 1,
+          day_label: 'Demain',
+          meryde_name: 'M2',
+          meryde_desc: '',
+          bonus_title: 'XP Combat',
+          bonus_desc: 'XP +50%',
+          quest_name: 'Q2',
+          item_name: 'Laine',
+          item_quantity: 2,
+          item_icon_url: 'https://example.com/2.png',
+          tags: ['XP'],
+        },
+      ]);
+    });
+    fireEvent.click(container.querySelector('#tab-btn-almanax') as HTMLButtonElement);
+    const searchInput = container.querySelector('#almanax-tab-search') as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'Laine' } });
+    expect(container.querySelector('#almanax-forecast-container')?.textContent).toContain('Laine');
+
+    // 6. Manual timers in Daily tab
+    fireEvent.click(container.querySelector('#tab-btn-daily') as HTMLButtonElement);
+    expect(container.querySelector('#daily-timers-section')).not.toBeNull();
+    expect(container.querySelector('#daily-timers-section')?.textContent).toContain('00:00 UTC');
+
+    // 7. Selecting a device tab (S10 ultra) must target that exact device on Mirror toggle
+    const win = window as unknown as {
+      updateMultiDevices?: (list: unknown[]) => void;
+      chrome?: { webview?: { postMessage?: (raw: string) => void } };
+    };
+    const prevChrome = win.chrome;
+    const posted: Array<Record<string, unknown>> = [];
+    win.chrome = {
+      webview: {
+        postMessage: (raw: string) => {
+          try {
+            posted.push(JSON.parse(raw) as Record<string, unknown>);
+          } catch {
+            // ignore non-JSON
+          }
+        },
+      },
+    };
+    try {
+      act(() => {
+        win.updateMultiDevices?.([
+          {
+            serial: 'USB_S10',
+            model: 'S10 ultra',
+            custom_name: '',
+            manufacturer: 'samsung',
+            form_factor: 'tablet',
+            connection_type: 'USB',
+            is_connected: true,
+            is_mirror_active: false,
+            is_paused: false,
+            battery_percent: 80,
+            temperature_c: 32,
+            latency_ms: 3,
+            accounts: [],
+          },
+          {
+            serial: '192.0.2.10:5555',
+            model: 'SM T220',
+            custom_name: '',
+            manufacturer: 'samsung',
+            form_factor: 'tablet',
+            connection_type: 'Wi-Fi',
+            is_connected: true,
+            is_mirror_active: false,
+            is_paused: false,
+            battery_percent: 70,
+            temperature_c: 33,
+            latency_ms: 12,
+            accounts: [],
+          },
+        ]);
+      });
+      const s10Tab = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('S10 ultra (USB)'),
+      ) as HTMLButtonElement;
+      expect(s10Tab).toBeDefined();
+      fireEvent.click(s10Tab);
+      expect(posted).toContainEqual({
+        action: 'set_active_device',
+        device_serial: 'USB_S10',
+        serial: 'USB_S10',
+      });
+      posted.length = 0;
+      fireEvent.click(container.querySelector('#btn-mirror') as HTMLButtonElement);
+      expect(posted).toContainEqual({
+        action: 'toggle_mirror',
+        device_serial: 'USB_S10',
+        serial: 'USB_S10',
+      });
+    } finally {
+      win.chrome = prevChrome;
+    }
   });
 });

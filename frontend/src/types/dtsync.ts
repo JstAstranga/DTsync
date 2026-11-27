@@ -2,6 +2,7 @@ export type ThemeId =
   | 'obsidian'
   | 'slate'
   | 'tactical'
+  | 'ambre-nuit'
   | 'amakna'
   | 'bonta'
   | 'brakmar'
@@ -16,8 +17,19 @@ export type LangCode = 'fr' | 'en' | 'es';
 export type RightTabId = 'quality' | 'screen' | 'maintenance' | 'almanax' | 'daily';
 
 export type QualityPresetId = 'eco' | 'balanced' | 'perf' | 'ultra';
-export type VideoCodecId = 'h264' | 'h265';
+export type VideoCodecId = 'h264' | 'h265' | 'av1';
+export type AudioFocusMode = 'off' | 'active_only' | 'mirror_pc';
 export type DisplayModeId = 'tablet2k' | 'tablet1080p' | 'phone900p' | 'phone720p';
+
+export interface ActiveGameWindow {
+  hwnd: number;
+  title: string;
+  slot: number;
+  is_mirror: boolean;
+  pid: number;
+  is_foreground: boolean;
+  is_pip: boolean;
+}
 
 export type AccountDetectionState =
   | 'Ready'
@@ -144,6 +156,7 @@ export interface AlmanaxDay {
   item_name: string;
   item_quantity: number;
   item_icon_url: string;
+  tags?: string[];
 }
 
 export interface CustomPresetData {
@@ -247,6 +260,19 @@ export function resolveAccountClass(
   const classId = (serial && accountClasses[`${serial}:${uid}`]) || accountClasses[String(uid)];
   if (!classId) return undefined;
   return DOFUS_CLASSES.find((c) => c.id === classId);
+}
+
+export function resolveAccountAlias(
+  accountAliases: Record<string, string>,
+  serial: string,
+  uid: number,
+  fallback: string,
+): string {
+  const scoped = serial ? accountAliases[`${serial}:${uid}`] : undefined;
+  if (scoped && scoped.trim()) return scoped;
+  const legacy = accountAliases[String(uid)];
+  if (legacy && legacy.trim()) return legacy;
+  return fallback;
 }
 
 export interface AlmanaxBonusHighlight {

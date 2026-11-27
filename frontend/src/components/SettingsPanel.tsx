@@ -7,19 +7,34 @@ import {
   IconActivity,
   IconBook,
   IconCalendar,
-  IconCamera,
   IconCheckSquare,
   IconDownload,
   IconFocusLayout,
-  IconFolder,
   IconGrid,
   IconMonitor,
   IconSliders,
   IconUpload,
-  IconVideo,
   IconZap,
 } from './Icons';
-import type { DisplayModeId, QualityPresetId } from '../types/dtsync';
+import type { AudioFocusMode, DisplayModeId, QualityPresetId, RightTabId } from '../types/dtsync';
+
+const ALMANAX_FILTER_TAGS = [
+  'Tous',
+  'XP',
+  'Drop',
+  'Économie',
+  'Alchimiste',
+  'Paysan',
+  'Chasseur',
+  'Mineur',
+  'Bûcheron',
+  'Pêcheur',
+  'Forgeron',
+  'Tailleur',
+  'Cordonnier',
+  'Bijoutier',
+  'Bricoleur',
+] as const;
 
 function bitrateMbpsFor(preset: QualityPresetId, displayMode: DisplayModeId): string {
   const is2k = displayMode === 'tablet2k';
@@ -35,6 +50,45 @@ function bitrateMbpsFor(preset: QualityPresetId, displayMode: DisplayModeId): st
   }
 }
 
+interface HelpTipProps {
+  id: string;
+  text: string;
+  openId: string | null;
+  onToggle: (id: string) => void;
+}
+
+const HelpTip: React.FC<HelpTipProps> = ({ id, text, openId, onToggle }) => {
+  const isOpen = openId === id;
+  return (
+    <span
+      id={`help-tip-${id}`}
+      role="button"
+      tabIndex={0}
+      title={text}
+      aria-label={text}
+      aria-expanded={isOpen}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle(id);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggle(id);
+        }
+      }}
+      className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold border shrink-0 cursor-pointer transition-colors ${
+        isOpen
+          ? 'bg-[var(--accent)] text-[var(--cta-text)] border-[var(--accent)]'
+          : 'bg-[var(--bg-inset)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+      }`}
+    >
+      ?
+    </span>
+  );
+};
+
 interface PillSwitchRowProps {
   id: string;
   label: string;
@@ -43,6 +97,10 @@ interface PillSwitchRowProps {
   onToggle: () => void;
   badgeId?: string;
   badgeText?: string;
+  helpId?: string;
+  helpText?: string;
+  openHelpId?: string | null;
+  onToggleHelp?: (id: string) => void;
 }
 
 const PillSwitchRow: React.FC<PillSwitchRowProps> = ({
@@ -53,41 +111,58 @@ const PillSwitchRow: React.FC<PillSwitchRowProps> = ({
   onToggle,
   badgeId,
   badgeText,
+  helpId,
+  helpText,
+  openHelpId,
+  onToggleHelp,
 }) => (
-  <button
-    id={id}
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={onToggle}
-    className="switch-row w-full text-left"
-  >
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-2">
-        <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-          {label}
-        </span>
-        {badgeId && (
-          <span
-            id={badgeId}
-            className={`px-1.5 py-0.5 rounded text-[11px] font-semibold uppercase ${
-              checked
-                ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
-                : 'bg-[var(--bg-inset)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-            }`}
-          >
-            {badgeText ?? (checked ? 'ON' : 'OFF')}
+  <div className="flex flex-col gap-1">
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className="switch-row w-full text-left"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+            {label}
           </span>
+          {helpId && helpText && onToggleHelp && (
+            <HelpTip id={helpId} text={helpText} openId={openHelpId ?? null} onToggle={onToggleHelp} />
+          )}
+          {badgeId && (
+            <span
+              id={badgeId}
+              className={`px-1.5 py-0.5 rounded text-[11px] font-semibold uppercase ${
+                checked
+                  ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
+                  : 'bg-[var(--bg-inset)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+              }`}
+            >
+              {badgeText ?? (checked ? 'ON' : 'OFF')}
+            </span>
+          )}
+        </div>
+        {sublabel && (
+          <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">{sublabel}</div>
         )}
       </div>
-      {sublabel && (
-        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">{sublabel}</div>
-      )}
-    </div>
-    <span className={`switch-track ${checked ? 'on' : ''}`}>
-      <span className="switch-thumb" />
-    </span>
-  </button>
+      <span className={`switch-track ${checked ? 'on' : ''}`}>
+        <span className="switch-thumb" />
+      </span>
+    </button>
+    {helpId && helpText && openHelpId === helpId && (
+      <div
+        id={`help-box-${helpId}`}
+        className="px-2.5 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--accent-border)] text-[11px] text-[var(--text-secondary)] leading-snug"
+      >
+        {helpText}
+      </div>
+    )}
+  </div>
 );
 
 export const SettingsPanel: React.FC = () => {
@@ -147,6 +222,8 @@ export const SettingsPanel: React.FC = () => {
     isMuted,
     toggleMute,
     isMirrorActive,
+    deviceMirrorStates,
+    deviceSourceFilter,
     toggleMirror,
     triggerPowerButton,
     triggerPurgeCache,
@@ -157,19 +234,43 @@ export const SettingsPanel: React.FC = () => {
     rebindingSlot,
     startRebindCycle,
     startRebindSlot,
-    captureStatus,
-    takeScreenshot,
-    toggleRecording,
-    chooseCaptureDir,
-    openCaptureDir,
     runHardwareDiagnostic,
     exportConfig,
     importConfig,
     activateComfortMode,
+    audioFocusMode,
+    setAudioFocusMode,
+    audioDuckLevel,
+    setAudioDuckLevel,
+    mirrorAudioDup,
+    toggleMirrorAudioDup,
+    lowLatencyIdr,
+    toggleLowLatencyIdr,
+    autoUsbWifiCodec,
+    toggleAutoUsbWifiCodec,
+    minimizeToTray,
+    toggleMinimizeToTray,
+    renderDriverD3d11,
+    toggleRenderDriverD3d11,
+    win11ColoredBorders,
+    toggleWin11ColoredBorders,
+    keepGameOnClose,
+    toggleKeepGameOnClose,
+    mirrorCrop,
+    setMirrorCrop,
+    mirrorOrientation,
+    setMirrorOrientation,
+    gamepadUhid,
+    toggleGamepadUhid,
   } = useDtsync();
 
   const [selectedPresetName, setSelectedPresetName] = useState('');
   const [almanaxTabTimedOut, setAlmanaxTabTimedOut] = useState(false);
+  const [almanaxRange, setAlmanaxRange] = useState<7 | 30>(30);
+  const [almanaxTagFilter, setAlmanaxTagFilter] = useState<string>('Tous');
+  const [almanaxQuery, setAlmanaxQuery] = useState('');
+  const [openHelpId, setOpenHelpId] = useState<string | null>(null);
+  const toggleHelpTip = (id: string) => setOpenHelpId((prev) => (prev === id ? null : id));
   const todayAlmanax = almanaxDays[0] ?? null;
   const readyFleetCount =
     multiDevices.length > 0
@@ -186,7 +287,23 @@ export const SettingsPanel: React.FC = () => {
   const allTeamAlmanaxDone = Array.from({ length: almanaxTeamScale }, (_, idx) =>
     Boolean(dailyPlanner.checks[`almanax_${idx + 1}`]),
   ).every(Boolean);
-  const activeCodecText = videoCodec === 'h265' ? 'H.265' : 'H.264';
+  const activeCodecText =
+    videoCodec === 'av1' ? 'AV1' : videoCodec === 'h265' ? 'H.265' : 'H.264';
+  const filteredForecastDays = React.useMemo(() => {
+    const q = almanaxQuery.trim().toLowerCase();
+    return almanaxDays.slice(1, almanaxRange).filter((day) => {
+      if (almanaxTagFilter !== 'Tous') {
+        const hay = `${day.bonus_title} ${day.bonus_desc}`.toLowerCase();
+        const hasTag = (day.tags || []).includes(almanaxTagFilter);
+        if (!hasTag && !hay.includes(almanaxTagFilter.toLowerCase())) return false;
+      }
+      if (q) {
+        const text = `${day.item_name} ${day.bonus_title} ${day.bonus_desc} ${(day.tags || []).join(' ')}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [almanaxDays, almanaxRange, almanaxTagFilter, almanaxQuery]);
   const isUserCustomPreset = Boolean(selectedPresetName && customPresets[selectedPresetName]);
 
   React.useEffect(() => {
@@ -198,11 +315,45 @@ export const SettingsPanel: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [activeRightTab, almanaxDays.length]);
 
-  const handleOpenAlmanaxTabAndDrawer = () => {
+  const handleOpenAlmanaxTab = () => {
     setActiveRightTab('almanax');
-    setAlmanaxDrawerOpen(true);
     loadAlmanaxData(false);
   };
+
+  const tabOrder: RightTabId[] = ['quality', 'screen', 'maintenance', 'almanax', 'daily'];
+  const handleTabKeyDown = (e: React.KeyboardEvent, currentTab: RightTabId) => {
+    const idx = tabOrder.indexOf(currentTab);
+    if (idx === -1) return;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabOrder.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabOrder.length) % tabOrder.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabOrder.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextTab = tabOrder[nextIdx];
+    setAlmanaxDrawerOpen(false);
+    setActiveRightTab(nextTab);
+    if (nextTab === 'almanax') loadAlmanaxData(false);
+    const idMap: Record<RightTabId, string> = {
+      quality: 'tab-btn-quality',
+      screen: 'tab-btn-screen',
+      maintenance: 'tab-btn-maintenance',
+      almanax: 'tab-btn-almanax',
+      daily: 'tab-btn-daily',
+    };
+    document.getElementById(idMap[nextTab])?.focus();
+  };
+
+  const maintMirrorTarget =
+    !applyAllDevices && targetDeviceSerial
+      ? targetDeviceSerial
+      : deviceSourceFilter !== 'all'
+        ? deviceSourceFilter
+        : '';
+  const isMaintMirrorActive = maintMirrorTarget
+    ? Boolean(deviceMirrorStates[maintMirrorTarget])
+    : isMirrorActive;
 
   return (
     <aside className="w-[292px] xl:w-[360px] shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] flex flex-col min-h-0">
@@ -211,10 +362,10 @@ export const SettingsPanel: React.FC = () => {
         <div className="flex items-center gap-2">
           <select
             id="select-target-device"
-            value={targetDeviceSerial}
+            value={applyAllDevices ? '' : targetDeviceSerial}
             disabled={applyAllDevices}
             onChange={(e) => setTargetDeviceSerial(e.target.value)}
-            aria-label="Appareil cible"
+            aria-label={t('target_all_option', 'Appareil cible')}
             className={`flex-1 min-w-0 h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] ${
               applyAllDevices ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
             }`}
@@ -252,7 +403,7 @@ export const SettingsPanel: React.FC = () => {
               setSelectedPresetName(val);
               if (val) applyCustomPreset(val);
             }}
-            aria-label="Profils prédéfinis"
+            aria-label={t('preset_placeholder', 'Profils prédéfinis')}
             className="flex-1 min-w-0 h-8 px-2.5 rounded-md text-[12px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
           >
             <option value="">{t('preset_placeholder', 'Profils : Choisir...')}</option>
@@ -275,19 +426,6 @@ export const SettingsPanel: React.FC = () => {
             {t('btn_save_short', 'Sauver')}
           </button>
 
-          <button
-            type="button"
-            disabled={!selectedPresetName}
-            onClick={() => selectedPresetName && applyCustomPreset(selectedPresetName)}
-            className={`h-8 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] border border-[var(--border-subtle)] shrink-0 ${
-              selectedPresetName
-                ? 'hover:bg-[var(--bg-card-hover)] text-[var(--accent)] cursor-pointer'
-                : 'text-[var(--text-muted)] opacity-50 cursor-not-allowed'
-            }`}
-          >
-            {t('btn_apply_short', 'Appliquer')}
-          </button>
-
           {isUserCustomPreset ? (
             <button
               id="btn-delete-preset"
@@ -297,7 +435,7 @@ export const SettingsPanel: React.FC = () => {
                 setSelectedPresetName('');
               }}
               className="h-8 px-2 rounded-md text-[11px] bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
-              title="Supprimer ce profil personnalisé"
+              title={t('btn_del_team', 'Supprimer ce profil personnalisé')}
             >
               ✕
             </button>
@@ -314,10 +452,15 @@ export const SettingsPanel: React.FC = () => {
       </div>
 
       {/* 5 Clean Underline Tabs */}
-      <nav className="right-tabs-bar" aria-label="Configuration">
+      <nav className="right-tabs-bar" role="tablist" aria-label="Configuration">
         <button
           id="tab-btn-quality"
           type="button"
+          role="tab"
+          aria-selected={activeRightTab === 'quality'}
+          aria-controls="right-tab-quality"
+          tabIndex={activeRightTab === 'quality' ? 0 : -1}
+          onKeyDown={(e) => handleTabKeyDown(e, 'quality')}
           onClick={() => {
             setAlmanaxDrawerOpen(false);
             setActiveRightTab('quality');
@@ -331,6 +474,11 @@ export const SettingsPanel: React.FC = () => {
         <button
           id="tab-btn-screen"
           type="button"
+          role="tab"
+          aria-selected={activeRightTab === 'screen'}
+          aria-controls="right-tab-screen"
+          tabIndex={activeRightTab === 'screen' ? 0 : -1}
+          onKeyDown={(e) => handleTabKeyDown(e, 'screen')}
           onClick={() => {
             setAlmanaxDrawerOpen(false);
             setActiveRightTab('screen');
@@ -344,6 +492,11 @@ export const SettingsPanel: React.FC = () => {
         <button
           id="tab-btn-maintenance"
           type="button"
+          role="tab"
+          aria-selected={activeRightTab === 'maintenance'}
+          aria-controls="right-tab-maintenance"
+          tabIndex={activeRightTab === 'maintenance' ? 0 : -1}
+          onKeyDown={(e) => handleTabKeyDown(e, 'maintenance')}
           onClick={() => {
             setAlmanaxDrawerOpen(false);
             setActiveRightTab('maintenance');
@@ -357,9 +510,14 @@ export const SettingsPanel: React.FC = () => {
         <button
           id="tab-btn-almanax"
           type="button"
-          onClick={handleOpenAlmanaxTabAndDrawer}
+          role="tab"
+          aria-selected={activeRightTab === 'almanax'}
+          aria-controls="right-tab-almanax"
+          tabIndex={activeRightTab === 'almanax' ? 0 : -1}
+          onKeyDown={(e) => handleTabKeyDown(e, 'almanax')}
+          onClick={handleOpenAlmanaxTab}
           className={`right-tab-btn tab-label-ellipsis ${activeRightTab === 'almanax' ? 'active' : ''}`}
-          title="Ouvrir l'Almanax et les offrandes"
+          title={t('almanax_forecast_sub', "Ouvrir l'Almanax et les offrandes")}
         >
           <IconCalendar size={12} />
           <span>{t('tab_almanax', 'Almanax')}</span>
@@ -368,6 +526,11 @@ export const SettingsPanel: React.FC = () => {
         <button
           id="tab-btn-daily"
           type="button"
+          role="tab"
+          aria-selected={activeRightTab === 'daily'}
+          aria-controls="right-tab-daily"
+          tabIndex={activeRightTab === 'daily' ? 0 : -1}
+          onKeyDown={(e) => handleTabKeyDown(e, 'daily')}
           onClick={() => {
             setAlmanaxDrawerOpen(false);
             setActiveRightTab('daily');
@@ -382,26 +545,40 @@ export const SettingsPanel: React.FC = () => {
       {/* Active Tab Content */}
       <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-3">
         {activeRightTab === 'quality' && (
-          <div className="flex flex-col gap-3">
+          <div id="right-tab-quality" role="tabpanel" aria-labelledby="tab-btn-quality" className="flex flex-col gap-3">
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+              <div className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
                 {t('codec_header', 'Codec Vidéo')}
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   id="codec-h264"
                   type="button"
                   onClick={() => selectCodec('h264')}
-                  className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors ${
+                  className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
                     videoCodec === 'h264'
                       ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
                       : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                    H.264 (AVC)
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                      H.264 (AVC)
+                    </span>
+                    <HelpTip
+                      id="codec-h264"
+                      text={t(
+                        'tip_codec_h264',
+                        'Standard universel à latence minimale. Le meilleur choix en câble USB ou sur tablette plus ancienne.',
+                      )}
+                      openId={openHelpId}
+                      onToggle={toggleHelpTip}
+                    />
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                    {t('codec_hint_usb', 'Idéal en USB')}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
                     {t('sub_codec_h264', 'Latence Zéro (Recommandé)')}
                   </div>
                 </button>
@@ -410,20 +587,89 @@ export const SettingsPanel: React.FC = () => {
                   id="codec-h265"
                   type="button"
                   onClick={() => selectCodec('h265')}
-                  className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors ${
+                  className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
                     videoCodec === 'h265'
                       ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
                       : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                    H.265 (HEVC)
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                      H.265 (HEVC)
+                    </span>
+                    <HelpTip
+                      id="codec-h265"
+                      text={t(
+                        'tip_codec_h265',
+                        'Compresse environ 30 % de plus que H.264 : optimal en Wi-Fi sur tablette moderne pour éviter les ralentissements.',
+                      )}
+                      openId={openHelpId}
+                      onToggle={toggleHelpTip}
+                    />
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                    {t('codec_hint_wifi', 'Optimal Wi-Fi')}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
                     {t('sub_codec_h265', 'Haute Compression')}
                   </div>
                 </button>
+
+                <button
+                  id="codec-av1"
+                  type="button"
+                  onClick={() => selectCodec('av1')}
+                  className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
+                    videoCodec === 'av1'
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                      AV1
+                    </span>
+                    <HelpTip
+                      id="codec-av1"
+                      text={t(
+                        'tip_codec_av1',
+                        'Le plus léger en débit Wi-Fi, mais exige une tablette et un PC récents compatibles AV1. Sinon utilisez H.265 ou H.264.',
+                      )}
+                      openId={openHelpId}
+                      onToggle={toggleHelpTip}
+                    />
+                  </div>
+                  <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                    {t('codec_hint_av1', 'Wi-Fi moderne')}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
+                    {t('sub_codec_av1', 'Wi-Fi récent')}
+                  </div>
+                </button>
               </div>
+              {(openHelpId === 'codec-h264' ||
+                openHelpId === 'codec-h265' ||
+                openHelpId === 'codec-av1') && (
+                <div
+                  id="codec-help-banner"
+                  className="mt-1.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--accent-border)] text-[11px] text-[var(--text-secondary)] leading-snug"
+                >
+                  {openHelpId === 'codec-h264'
+                    ? t(
+                        'tip_codec_h264',
+                        'Standard universel à latence minimale. Le meilleur choix en câble USB ou sur tablette plus ancienne.',
+                      )
+                    : openHelpId === 'codec-h265'
+                      ? t(
+                          'tip_codec_h265',
+                          'Compresse environ 30 % de plus que H.264 : optimal en Wi-Fi sur tablette moderne pour éviter les ralentissements.',
+                        )
+                      : t(
+                          'tip_codec_av1',
+                          'Le plus léger en débit Wi-Fi, mais exige une tablette et un PC récents compatibles AV1. Sinon utilisez H.265 ou H.264.',
+                        )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -483,11 +729,67 @@ export const SettingsPanel: React.FC = () => {
                 })}
               </div>
             </div>
+
+            <div className="flex flex-col gap-2">
+              <PillSwitchRow
+                id="btn-toggle-auto-codec"
+                label={t('auto_codec_label', 'Profil auto USB / Wi-Fi')}
+                sublabel={t(
+                  'auto_codec_sub',
+                  'H.264 en USB, H.265 + Anti-coupure en Wi-Fi',
+                )}
+                checked={autoUsbWifiCodec}
+                onToggle={toggleAutoUsbWifiCodec}
+                helpId="auto-codec"
+                helpText={t(
+                  'tip_auto_codec',
+                  'Bascule automatiquement vers H.264 dès que la tablette est en USB (latence minimale) et vers H.265 + IDR 1s dès qu’elle passe en Wi-Fi.',
+                )}
+                openHelpId={openHelpId}
+                onToggleHelp={toggleHelpTip}
+              />
+
+              <PillSwitchRow
+                id="btn-toggle-low-latency-idr"
+                label={t('low_latency_idr_label', 'Anti-coupure Wi-Fi (IDR 1s)')}
+                sublabel={t(
+                  'low_latency_idr_sub',
+                  'Rattrapage instantané en cas de perte de paquets',
+                )}
+                checked={lowLatencyIdr}
+                onToggle={toggleLowLatencyIdr}
+                helpId="low-latency-idr"
+                helpText={t(
+                  'tip_low_latency_idr',
+                  'Envoie une image complète chaque seconde. En cas de micro-coupure Wi-Fi, l’image redevient nette en 1 s au lieu de rester figée.',
+                )}
+                openHelpId={openHelpId}
+                onToggleHelp={toggleHelpTip}
+              />
+
+              <PillSwitchRow
+                id="btn-toggle-render-d3d11"
+                label={t('render_d3d11_label', 'Rendu Direct3D')}
+                sublabel={t(
+                  'render_d3d11_sub',
+                  'Accélération vidéo matérielle sous Windows',
+                )}
+                checked={renderDriverD3d11}
+                onToggle={toggleRenderDriverD3d11}
+                helpId="render-d3d11"
+                helpText={t(
+                  'tip_render_d3d11',
+                  'Utilise directement la carte graphique Windows (Direct3D) pour un affichage plus fluide. Laissez activé sauf écran noir sur ancien PC.',
+                )}
+                openHelpId={openHelpId}
+                onToggleHelp={toggleHelpTip}
+              />
+            </div>
           </div>
         )}
 
         {activeRightTab === 'screen' && (
-          <div className="flex flex-col gap-3">
+          <div id="right-tab-screen" role="tabpanel" aria-labelledby="tab-btn-screen" className="flex flex-col gap-3">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
                 {t('format_header', 'Format & Résolution')}
@@ -612,8 +914,11 @@ export const SettingsPanel: React.FC = () => {
 
               <PillSwitchRow
                 id="btn-toggle-auto-tile-after-launch"
-                label="Grille auto au lancement"
-                sublabel="Dispose automatiquement les comptes en grille après ouverture"
+                label={t('auto_tile_launch_label', 'Grille auto au lancement')}
+                sublabel={t(
+                  'auto_tile_launch_sub',
+                  'Dispose automatiquement les comptes en grille après ouverture',
+                )}
                 checked={isAutoTileAfterLaunch}
                 onToggle={toggleAutoTileAfterLaunch}
               />
@@ -646,88 +951,136 @@ export const SettingsPanel: React.FC = () => {
                   {t('reset_short_btn', 'Réinit.')}
                 </button>
               </div>
+
+              <PillSwitchRow
+                id="btn-toggle-win11-borders"
+                label={t('win11_borders_label', 'Bordures actives Win11')}
+                sublabel={t(
+                  'win11_borders_sub',
+                  'Colore la bordure du compte actif selon sa classe',
+                )}
+                checked={win11ColoredBorders}
+                onToggle={toggleWin11ColoredBorders}
+                helpId="win11-borders"
+                helpText={t(
+                  'tip_win11_borders',
+                  'Sur Windows 11, entoure d’une bordure colorée la fenêtre active (sans effet sur Windows 10).',
+                )}
+                openHelpId={openHelpId}
+                onToggleHelp={toggleHelpTip}
+              />
+
+              {/* Miroir Pro Controls */}
+              <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    {t('mirror_pro_hdr', 'Miroir Pro & Contrôles')}
+                  </span>
+                  <HelpTip
+                    id="mirror-pro"
+                    text={t(
+                      'tip_mirror_pro',
+                      'Verrouille l’orientation, recadre les bandes noires (W:H:X:Y) ou active une manette PC en mode Miroir.',
+                    )}
+                    openId={openHelpId}
+                    onToggle={toggleHelpTip}
+                  />
+                </div>
+                {openHelpId === 'mirror-pro' && (
+                  <div
+                    id="help-box-mirror-pro"
+                    className="px-2 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--accent-border)] text-[11px] text-[var(--text-secondary)] leading-snug"
+                  >
+                    {t(
+                      'tip_mirror_pro',
+                      'Verrouille l’orientation, recadre les bandes noires (W:H:X:Y) ou active une manette PC en mode Miroir.',
+                    )}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label
+                      htmlFor="select-mirror-orientation"
+                      className="block text-[11px] text-[var(--text-secondary)] mb-1"
+                    >
+                      {t('mirror_orient_label', 'Orientation Miroir')}
+                    </label>
+                    <select
+                      id="select-mirror-orientation"
+                      value={mirrorOrientation}
+                      onChange={(e) => setMirrorOrientation(e.target.value)}
+                      className="w-full h-8 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] cursor-pointer"
+                    >
+                      <option value="">{t('mirror_orient_auto', 'Libre (Auto)')}</option>
+                      <option value="@90">@90° (Verrouillé)</option>
+                      <option value="@180">@180° (Verrouillé)</option>
+                      <option value="@270">@270° (Verrouillé)</option>
+                      <option value="0">0°</option>
+                      <option value="90">90°</option>
+                      <option value="180">180°</option>
+                      <option value="270">270°</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="input-mirror-crop"
+                      className="block text-[11px] text-[var(--text-secondary)] mb-1"
+                    >
+                      {t('mirror_crop_label', 'Recadrage (W:H:X:Y)')}
+                    </label>
+                    <input
+                      id="input-mirror-crop"
+                      type="text"
+                      value={mirrorCrop}
+                      onChange={(e) => {
+                        const sanitized = e.target.value.replace(/[^0-9:]/g, '');
+                        setMirrorCrop(sanitized);
+                      }}
+                      placeholder={t('mirror_crop_placeholder', 'ex. 1920:1080:0:0')}
+                      className="w-full h-8 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11.5px]"
+                    />
+                  </div>
+                </div>
+
+                <PillSwitchRow
+                  id="btn-toggle-gamepad-uhid"
+                  label={t('gamepad_uhid_label', 'Manette UHID')}
+                  sublabel={t(
+                    'gamepad_uhid_sub',
+                    'Relais manette USB/Bluetooth natif vers Android',
+                  )}
+                  checked={gamepadUhid}
+                  onToggle={toggleGamepadUhid}
+                />
+              </div>
             </div>
           </div>
         )}
 
         {activeRightTab === 'maintenance' && (
-          <div className="flex flex-col gap-2.5">
+          <div id="right-tab-maintenance" role="tabpanel" aria-labelledby="tab-btn-maintenance" className="flex flex-col gap-2.5">
             <div
               id="mouse-hint-box"
               style={mouseInfo?.is_connected ? undefined : { display: 'none' }}
               aria-hidden={!mouseInfo?.is_connected}
-              className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex items-center justify-between gap-2 text-[11.5px]"
+              className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex items-center justify-between gap-2 text-[12px]"
             >
               <div className="min-w-0">
                 <div className="font-semibold text-[var(--text-primary)] truncate">
-                  🖱️ {mouseInfo?.name || 'Souris détectée'}
+                  {mouseInfo?.name || t('mouse_detected_fallback', 'Souris détectée')}
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)]">
                   {mouseInfo?.has_side_buttons
-                    ? 'Boutons latéraux (Avant/Arrière) actifs pour naviguer entre comptes'
-                    : 'Navigation clavier (² / F1-F8) active'}
+                    ? t(
+                        'mouse_side_desc',
+                        'Boutons latéraux (Avant/Arrière) actifs pour naviguer entre comptes',
+                      )
+                    : t('mouse_kbd_desc', 'Navigation clavier (² / F1-F8) active')}
                 </div>
               </div>
-              <span className="px-1.5 py-0.5 rounded bg-[var(--accent-muted)] text-[var(--accent)] text-[10.5px] font-semibold shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[var(--accent-muted)] text-[var(--accent)] text-[11px] font-semibold shrink-0">
                 {mouseInfo?.has_side_buttons ? 'XButton OK' : 'Active'}
               </span>
-            </div>
-
-            {/* Captures & Enregistrement Vidéo */}
-            <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  {t('capture_hdr', 'Capture & Vidéo')}
-                </span>
-                <button
-                  type="button"
-                  onClick={chooseCaptureDir}
-                  className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                >
-                  {t('choose_folder_btn', 'Choisir dossier')}
-                </button>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] bg-[var(--bg-inset)] border border-[var(--border-subtle)] rounded px-2 py-1.5">
-                <IconFolder size={12} />
-                <span className="truncate flex-1" title={captureStatus.capture_dir}>
-                  {captureStatus.capture_dir || t('capture_default_dir', 'Demandé au premier enregistrement')}
-                </span>
-                {captureStatus.capture_dir && (
-                  <button
-                    type="button"
-                    onClick={openCaptureDir}
-                    className="text-[11px] text-[var(--accent)] cursor-pointer bg-transparent border-0 p-0 shrink-0"
-                  >
-                    {t('open_short_btn', 'Ouvrir')}
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => takeScreenshot(undefined, false)}
-                  className="py-1.5 px-2.5 rounded-md text-[12px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <IconCamera size={12} className="text-[var(--accent)]" />
-                  <span>{t('capture_png_btn', 'Capture PNG')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleRecording(false)}
-                  className={`py-1.5 px-2.5 rounded-md text-[12px] font-medium border flex items-center justify-center gap-1.5 cursor-pointer ${
-                    captureStatus.is_recording
-                      ? 'bg-red-500/15 border-red-500/50 text-red-300'
-                      : 'bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
-                  }`}
-                >
-                  <IconVideo size={12} className="text-[var(--accent)]" />
-                  <span>
-                    {captureStatus.is_recording
-                      ? t('capture_rec_stop_btn', 'Arrêter REC')
-                      : t('capture_rec_btn', 'Enregistrer')}
-                  </span>
-                </button>
-              </div>
             </div>
 
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -785,8 +1138,8 @@ export const SettingsPanel: React.FC = () => {
 
             <PillSwitchRow
               id="btn-battery-protect"
-              label={t('battery_protect_label', 'Bypass USB 80%')}
-              sublabel={t('battery_protect_sub', 'Limite la chauffe USB lors des longues sessions')}
+              label={t('battery_protect_label', 'Limite Charge 80%')}
+              sublabel={t('battery_protect_sub', 'Plafonne la charge sur câble USB / chargeur (sans effet en Wi-Fi sur batterie)')}
               checked={isBatteryProtected}
               onToggle={toggleBatteryProtect}
             />
@@ -809,25 +1162,157 @@ export const SettingsPanel: React.FC = () => {
             />
 
             <PillSwitchRow
+              id="btn-toggle-minimize-to-tray"
+              label={t('minimize_tray_label', 'Réduire dans le Systray')}
+              sublabel={t(
+                'minimize_tray_sub',
+                'Cache dans la zone de notification à la fermeture (X)',
+              )}
+              checked={minimizeToTray}
+              onToggle={toggleMinimizeToTray}
+              helpId="minimize-tray"
+              helpText={t(
+                'tip_minimize_tray',
+                'Lorsque cette option est active, fermer la fenêtre réduit DTSync près de l’horloge Windows. Faites clic droit sur l’icône pour quitter.',
+              )}
+              openHelpId={openHelpId}
+              onToggleHelp={toggleHelpTip}
+            />
+
+            <PillSwitchRow
+              id="btn-toggle-keep-game-on-close"
+              label={t('keep_game_on_close_label', 'Protéger le jeu si scrcpy ferme')}
+              sublabel={t(
+                'keep_game_on_close_sub',
+                'Empêche Android de fermer la session virtuelle',
+              )}
+              checked={keepGameOnClose}
+              onToggle={toggleKeepGameOnClose}
+              helpId="keep-game-on-close"
+              helpText={t(
+                'tip_keep_game_on_close',
+                'Multi-comptes uniquement : si une fenêtre scrcpy ferme par erreur, Android ramène le jeu sur l’écran de la tablette au lieu de le fermer.',
+              )}
+              openHelpId={openHelpId}
+              onToggleHelp={toggleHelpTip}
+            />
+
+            <PillSwitchRow
               id="btn-mute"
               label={t('label_mute', 'Couper le son tablette').replace(/^🔇\s*/, '')}
               checked={isMuted}
               onToggle={toggleMute}
             />
 
+            {/* Smart Audio Focus */}
+            <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                  {t('audio_focus_hdr', 'Focus Audio Intelligent')}
+                </span>
+                <HelpTip
+                  id="audio-focus"
+                  text={t(
+                    'tip_audio_focus',
+                    'Transfère le son Android vers le PC et baisse le volume des fenêtres inactives pour n’entendre que le compte actif.',
+                  )}
+                  openId={openHelpId}
+                  onToggle={toggleHelpTip}
+                />
+              </div>
+              {openHelpId === 'audio-focus' && (
+                <div
+                  id="help-box-audio-focus"
+                  className="px-2 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--accent-border)] text-[11px] text-[var(--text-secondary)] leading-snug"
+                >
+                  {t(
+                    'tip_audio_focus',
+                    'Transfère le son Android vers le PC et baisse le volume des fenêtres inactives pour n’entendre que le compte actif.',
+                  )}
+                </div>
+              )}
+              <select
+                id="select-audio-focus-mode"
+                value={audioFocusMode}
+                onChange={(e) => setAudioFocusMode(e.target.value as AudioFocusMode)}
+                aria-label={t('audio_focus_hdr', 'Focus Audio Intelligent')}
+                className="w-full h-8 px-2 rounded-md text-[12px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+              >
+                <option value="off">{t('audio_focus_off', 'Désactivé (Muet)')}</option>
+                <option value="active_only">
+                  {t('audio_focus_active', 'Fenêtre active uniquement')}
+                </option>
+                <option value="mirror_pc">{t('audio_focus_mirror', 'Miroir vers PC')}</option>
+              </select>
+
+              {audioFocusMode !== 'off' && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[var(--text-secondary)]">
+                      {t('audio_duck_label', 'Volume arrière-plan :')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        id="btn-duck-12"
+                        type="button"
+                        onClick={() => setAudioDuckLevel('0.12')}
+                        className={`px-2 py-0.5 rounded border cursor-pointer ${
+                          audioDuckLevel !== '0'
+                            ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                            : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        12%
+                      </button>
+                      <button
+                        id="btn-duck-mute"
+                        type="button"
+                        onClick={() => setAudioDuckLevel('0')}
+                        className={`px-2 py-0.5 rounded border cursor-pointer ${
+                          audioDuckLevel === '0'
+                            ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                            : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {t('audio_duck_mute', 'Muet')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <PillSwitchRow
+                    id="btn-toggle-mirror-audio-dup"
+                    label={t('mirror_audio_dup_label', 'Dupliquer son sur tablette')}
+                    sublabel={t(
+                      'mirror_audio_dup_sub',
+                      'Garde aussi le son sur les haut-parleurs Android',
+                    )}
+                    checked={mirrorAudioDup}
+                    onToggle={toggleMirrorAudioDup}
+                    helpId="mirror-audio-dup"
+                    helpText={t(
+                      'tip_mirror_audio_dup',
+                      'Garde aussi le son sur les haut-parleurs de la tablette quand l’audio passe vers le PC en mode Miroir.',
+                    )}
+                    openHelpId={openHelpId}
+                    onToggleHelp={toggleHelpTip}
+                  />
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2 pt-0.5">
               <button
                 id="btn-mirror-maint"
                 type="button"
                 onClick={toggleMirror}
-                style={isMirrorActive ? { borderColor: '#EF4444' } : undefined}
+                style={isMaintMirrorActive ? { borderColor: '#EF4444' } : undefined}
                 className={`btn-mirror ${
-                  isMirrorActive ? 'active' : ''
+                  isMaintMirrorActive ? 'active' : ''
                 } py-2 px-2.5 rounded-lg text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer`}
               >
                 <IconMonitor size={13} />
                 <span>
-                  {isMirrorActive
+                  {isMaintMirrorActive
                     ? t('btn_stop_mirror_label', 'Arrêter Miroir')
                     : t('btn_mirror_hub', 'Miroir Appareil').replace(/^📱\s*/, '')}
                 </span>
@@ -1039,10 +1524,10 @@ export const SettingsPanel: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="text-[11px] font-semibold text-[var(--accent)] truncate">
-                      {todayAlmanax.day_label || "Aujourd'hui"} · {todayAlmanax.meryde_name}
+                      {todayAlmanax.day_label || t('today_label', "Aujourd'hui")} · {todayAlmanax.meryde_name}
                     </div>
                     {classifyAlmanaxBonus(todayAlmanax.bonus_title, todayAlmanax.bonus_desc) && (
-                      <span className="px-1.5 rounded text-[9.5px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 shrink-0">
+                      <span className="px-1.5 rounded text-[10.5px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 shrink-0">
                         {
                           classifyAlmanaxBonus(todayAlmanax.bonus_title, todayAlmanax.bonus_desc)
                             ?.badge
@@ -1088,8 +1573,60 @@ export const SettingsPanel: React.FC = () => {
               </div>
             )}
 
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center bg-[var(--bg-inset)] border border-[var(--border-subtle)] rounded-md p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAlmanaxRange(7)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                    almanaxRange === 7
+                      ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {t('almanax_range_7d', '7j')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAlmanaxRange(30)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                    almanaxRange === 30
+                      ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {t('almanax_range_30d', '30j')}
+                </button>
+              </div>
+              <input
+                id="almanax-tab-search"
+                type="text"
+                value={almanaxQuery}
+                onChange={(e) => setAlmanaxQuery(e.target.value)}
+                placeholder={t('almanax_filter_placeholder', 'Filtrer métier, bonus...')}
+                className="flex-1 min-w-0 h-7 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 flex-wrap">
+              {ALMANAX_FILTER_TAGS.slice(0, 10).map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setAlmanaxTagFilter(tag)}
+                  className={`px-1.5 py-0.5 rounded text-[10.5px] font-medium border cursor-pointer ${
+                    almanaxTagFilter === tag
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {tag === 'Tous' ? t('almanax_filter_all', 'Tous') : tag}
+                </button>
+              ))}
+            </div>
+
             <div id="almanax-forecast-container" className="flex flex-col gap-1.5">
-              {almanaxDays.slice(1).map((day) => {
+              {filteredForecastDays.map((day) => {
                 const highlight = classifyAlmanaxBonus(day.bonus_title, day.bonus_desc);
                 return (
                   <button
@@ -1125,7 +1662,11 @@ export const SettingsPanel: React.FC = () => {
           </div>
         )}
 
-        {activeRightTab === 'daily' && <DailyTasksTab />}
+        {activeRightTab === 'daily' && (
+          <div id="right-tab-daily-panel" role="tabpanel" aria-labelledby="tab-btn-daily">
+            <DailyTasksTab />
+          </div>
+        )}
       </div>
     </aside>
   );

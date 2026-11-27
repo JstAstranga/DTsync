@@ -1,4 +1,5 @@
 pub mod aliases;
+pub mod audio;
 pub mod focus;
 pub mod hooks;
 pub mod mouse;
@@ -6,8 +7,10 @@ pub mod placement;
 pub mod settings;
 pub mod team;
 pub mod tiling;
+pub mod tray;
 
 pub use aliases::*;
+pub use audio::*;
 pub use focus::*;
 pub use hooks::*;
 pub use mouse::*;
@@ -15,6 +18,7 @@ pub use placement::*;
 pub use settings::*;
 pub use team::*;
 pub use tiling::*;
+pub use tray::*;
 
 pub struct WindowManager;
 

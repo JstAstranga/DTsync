@@ -1,7 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { classifyAlmanaxBonus } from '../types/dtsync';
+
+const DRAWER_FILTER_TAGS = [
+  'Tous',
+  'XP',
+  'Drop',
+  'Économie',
+  'Alchimiste',
+  'Paysan',
+  'Chasseur',
+  'Mineur',
+  'Bûcheron',
+  'Pêcheur',
+  'Forgeron',
+  'Tailleur',
+  'Cordonnier',
+  'Bijoutier',
+  'Bricoleur',
+] as const;
 
 export const AlmanaxDrawer: React.FC = () => {
   const { lang, t } = useI18n();
@@ -23,6 +41,25 @@ export const AlmanaxDrawer: React.FC = () => {
   } = useDtsync();
 
   const [almanaxTimedOut, setAlmanaxTimedOut] = useState(false);
+  const [horizonDays, setHorizonDays] = useState<7 | 30>(30);
+  const [selectedTag, setSelectedTag] = useState<string>('Tous');
+  const [searchText, setSearchText] = useState<string>('');
+
+  const filteredDays = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return almanaxDays.slice(0, horizonDays).filter((day) => {
+      if (selectedTag !== 'Tous') {
+        const hay = `${day.bonus_title} ${day.bonus_desc}`.toLowerCase();
+        const hasTag = (day.tags || []).includes(selectedTag);
+        if (!hasTag && !hay.includes(selectedTag.toLowerCase())) return false;
+      }
+      if (q) {
+        const hay = `${day.item_name} ${day.bonus_title} ${day.bonus_desc} ${(day.tags || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [almanaxDays, horizonDays, selectedTag, searchText]);
 
   useEffect(() => {
     if (!isAlmanaxDrawerOpen) return;
@@ -73,14 +110,14 @@ export const AlmanaxDrawer: React.FC = () => {
   const todayChecked = Boolean(dailyPlanner.checks['almanax_1']);
 
   const handleCopyShoppingList = async () => {
-    if (almanaxDays.length === 0) return;
+    if (filteredDays.length === 0) return;
     const header =
       lang === 'en'
-        ? `Almanax Shopping List (x${almanaxMultiplier}):`
+        ? `Almanax Shopping List (${filteredDays.length}d, x${almanaxMultiplier}):`
         : lang === 'es'
-          ? `Lista de compras Almanax (x${almanaxMultiplier}):`
-          : `Liste de courses Almanax (x${almanaxMultiplier}) :`;
-    const lines = almanaxDays.slice(0, 7).map((d) => {
+          ? `Lista de compras Almanax (${filteredDays.length}d, x${almanaxMultiplier}):`
+          : `Liste de courses Almanax (${filteredDays.length}j, x${almanaxMultiplier}) :`;
+    const lines = filteredDays.map((d) => {
       const total = d.item_quantity * almanaxMultiplier;
       return `- ${d.day_label || d.date} : ${total}x ${d.item_name}`;
     });
@@ -144,7 +181,7 @@ export const AlmanaxDrawer: React.FC = () => {
         role="dialog"
         aria-modal="true"
         className={`almanax-slide-drawer ${isAlmanaxDrawerOpen ? 'open' : ''}`}
-        aria-label={t('tab_almanax', '📜 Almanax')}
+        aria-label={t('almanax_drawer_title', 'Almanax & Offrandes')}
         aria-hidden={!isAlmanaxDrawerOpen}
         style={!isAlmanaxDrawerOpen ? { visibility: 'hidden' } : undefined}
       >
@@ -152,15 +189,13 @@ export const AlmanaxDrawer: React.FC = () => {
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
           <div>
             <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              Almanax &{' '}
-              {lang === 'en' ? 'Offerings' : lang === 'es' ? 'Ofrendas' : 'Offrandes'}
+              {t('almanax_drawer_title', 'Almanax & Offrandes')}
             </h2>
             <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-              {lang === 'en'
-                ? 'Click any day to read the full Meryde bonus'
-                : lang === 'es'
-                  ? 'Haga clic en un día para ver el bonus completo'
-                  : 'Cliquez sur un jour pour lire le bonus détaillé du Méryde'}
+              {t(
+                'almanax_drawer_sub',
+                'Cliquez sur un jour pour lire le bonus détaillé du Méryde',
+              )}
             </p>
           </div>
 
@@ -168,7 +203,7 @@ export const AlmanaxDrawer: React.FC = () => {
             type="button"
             onClick={() => setAlmanaxDrawerOpen(false)}
             className="w-7 h-7 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
-            aria-label="Fermer le tiroir Almanax"
+            aria-label={t('almanax_close_drawer', 'Fermer le tiroir Almanax')}
           >
             ✕
           </button>
@@ -221,11 +256,11 @@ export const AlmanaxDrawer: React.FC = () => {
               id="btn-copy-almanax-list"
               type="button"
               onClick={handleCopyShoppingList}
-              disabled={almanaxDays.length === 0}
+              disabled={filteredDays.length === 0}
               className="px-2 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer disabled:opacity-45"
-              title="Copier la liste des offrandes sur 7 jours"
+              title="Copier la liste des offrandes affichées"
             >
-              {lang === 'en' ? 'Copy 7d' : lang === 'es' ? 'Copiar 7d' : 'Copier 7j'}
+              {lang === 'en' ? `Copy ${horizonDays}d` : lang === 'es' ? `Copiar ${horizonDays}d` : `Copier ${horizonDays}j`}
             </button>
 
             <button
@@ -233,12 +268,69 @@ export const AlmanaxDrawer: React.FC = () => {
               onClick={() => loadAlmanaxData(true)}
               className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              Actualiser
+              {t('btn_refresh_devices', 'Actualiser').replace(/^🔄\s*/, '')}
             </button>
           </div>
         </div>
 
-        {/* 8-Day Cards List */}
+        {/* 7j / 30j + Profession/Bonus Filters */}
+        <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center bg-[var(--bg-inset)] border border-[var(--border-subtle)] rounded-md p-0.5 shrink-0">
+              <button
+                id="btn-almanax-7d"
+                type="button"
+                onClick={() => setHorizonDays(7)}
+                className={`px-2.5 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                  horizonDays === 7
+                    ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {t('almanax_range_7d', '7j')}
+              </button>
+              <button
+                id="btn-almanax-30d"
+                type="button"
+                onClick={() => setHorizonDays(30)}
+                className={`px-2.5 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                  horizonDays === 30
+                    ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {t('almanax_range_30d', '30j')}
+              </button>
+            </div>
+            <input
+              id="almanax-drawer-search"
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder={t('almanax_filter_placeholder', 'Filtrer métier, bonus ou ressource...')}
+              className="flex-1 min-w-0 h-7 px-2.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 flex-wrap">
+            {DRAWER_FILTER_TAGS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setSelectedTag(tag)}
+                className={`px-1.5 py-0.5 rounded text-[10.5px] font-medium border cursor-pointer ${
+                  selectedTag === tag
+                    ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                    : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {tag === 'Tous' ? t('almanax_filter_all', 'Tous') : tag}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 30-Day Cards List */}
         <div className="flex-1 overflow-y-auto p-3.5 flex flex-col gap-2">
           {almanaxDays.length === 0 ? (
             <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center flex flex-col items-center gap-3 text-[13px] text-[var(--text-secondary)]">
@@ -250,10 +342,10 @@ export const AlmanaxDrawer: React.FC = () => {
                       ? 'No se pudieron cargar las ofrendas (sin conexión o sitio inaccesible).'
                       : 'Impossible de charger les offrandes Almanax (hors ligne ou site indisponible).'
                   : lang === 'en'
-                    ? 'Loading weekly offerings...'
+                    ? 'Loading offerings...'
                     : lang === 'es'
-                      ? 'Cargando ofrendas semanales...'
-                      : 'Chargement des offrandes de la semaine...'}
+                      ? 'Cargando ofrendas...'
+                      : 'Chargement des offrandes...'}
               </span>
               {almanaxTimedOut && (
                 <button
@@ -269,8 +361,8 @@ export const AlmanaxDrawer: React.FC = () => {
               )}
             </div>
           ) : (
-            almanaxDays.map((day, idx) => {
-              const isToday = idx === 0 || day.day_offset === 0;
+            filteredDays.map((day, idx) => {
+              const isToday = day.day_offset === 0 || (idx === 0 && selectedTag === 'Tous' && !searchText);
               const qty = day.item_quantity * almanaxMultiplier;
               const highlight = classifyAlmanaxBonus(day.bonus_title, day.bonus_desc);
 
@@ -301,7 +393,7 @@ export const AlmanaxDrawer: React.FC = () => {
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {highlight && (
-                          <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                          <span className="px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
                             {highlight.badge}
                           </span>
                         )}

@@ -1635,9 +1635,13 @@ fn test_portable_discovery_zero_machine_leakage() {
     let main_src = include_str!("../src/main.rs");
     let pkg_script = include_str!("../package_dtsync.ps1");
     let readme = include_str!("../README.md");
+    let readme_en = include_str!("../README.en.md");
+    let changelog = include_str!("../CHANGELOG.md");
+    let migration_spec = include_str!("../frontend/MIGRATION_SPEC.md");
 
     let forbidden_user = concat!("A ", "stranger");
     let forbidden_serial = concat!("R52X", "B01KFAE");
+    let forbidden_serial_2 = concat!("R9PW", "10M4VHB");
 
     for (label, content) in [
         ("src/adb/discovery.rs", adb_src),
@@ -1646,6 +1650,9 @@ fn test_portable_discovery_zero_machine_leakage() {
         ("src/main.rs", main_src),
         ("package_dtsync.ps1", pkg_script),
         ("README.md", readme),
+        ("README.en.md", readme_en),
+        ("CHANGELOG.md", changelog),
+        ("frontend/MIGRATION_SPEC.md", migration_spec),
     ] {
         assert!(
             !content.contains(forbidden_user),
@@ -1655,6 +1662,11 @@ fn test_portable_discovery_zero_machine_leakage() {
         assert!(
             !content.contains(forbidden_serial),
             "{} must not contain personal hardware serial",
+            label
+        );
+        assert!(
+            !content.contains(forbidden_serial_2),
+            "{} must not contain secondary personal hardware serial",
             label
         );
     }
@@ -2432,7 +2444,7 @@ Interface: 192.168.1.5 --- 0x9
   192.168.1.1           48-dc-2d-80-5d-60     dynamique 
   192.168.1.10          e8-78-65-77-92-c0     dynamique 
   192.168.1.11          48-5c-2c-c6-65-ba     dynamique 
-  192.168.1.48          32-48-e3-20-95-4a     dynamique 
+  192.168.1.52          32-48-e3-20-95-4a     dynamique 
   192.168.1.255         ff-ff-ff-ff-ff-ff     statique  
   224.0.0.22            01-00-5e-00-00-16     statique  
   255.255.255.255       ff-ff-ff-ff-ff-ff     statique  
@@ -2443,7 +2455,7 @@ Interface: 192.168.1.5 --- 0x9
     assert_eq!(entries[0], ("192.168.1.1".to_string(), "48-dc-2d-80-5d-60".to_string()));
     assert_eq!(entries[1], ("192.168.1.10".to_string(), "e8-78-65-77-92-c0".to_string()));
     assert_eq!(entries[2], ("192.168.1.11".to_string(), "48-5c-2c-c6-65-ba".to_string()));
-    assert_eq!(entries[3], ("192.168.1.48".to_string(), "32-48-e3-20-95-4a".to_string()));
+    assert_eq!(entries[3], ("192.168.1.52".to_string(), "32-48-e3-20-95-4a".to_string()));
 }
 
 #[test]
@@ -2498,7 +2510,7 @@ fn test_multi_device_process_and_port_isolation() {
     let adb = dtsync::adb::AdbClient::discover().expect("ADB must be discoverable");
     let scrcpy = dtsync::scrcpy::ScrcpyManager::new(adb).expect("ScrcpyManager must initialize");
 
-    let dev1 = "192.168.1.48:5555";
+    let dev1 = "192.168.1.52:5555";
     let dev2 = "192.168.1.11:5555";
 
     // 1. Initial port for dev1 user 0
@@ -2577,17 +2589,17 @@ fn test_device_deduplication_by_hw_serial_and_clean_mdns() {
     // Simulate two devices reported by adb (one USB and one Wi-Fi) with same physical hardware serial
     let dev1 = DeviceInfo {
         is_connected: true,
-        serial: "R9PW10M4VHB".to_string(),
+        serial: "USBSERIAL02".to_string(),
         model: "SM-T220".to_string(),
-        hw_serial: "R9PW10M4VHB".to_string(),
+        hw_serial: "USBSERIAL02".to_string(),
         connection_type: "USB 3.0".to_string(),
         ..Default::default()
     };
     let dev2 = DeviceInfo {
         is_connected: true,
-        serial: "192.168.1.48:5555".to_string(),
+        serial: "192.168.1.52:5555".to_string(),
         model: "SM-T220".to_string(),
-        hw_serial: "R9PW10M4VHB".to_string(),
+        hw_serial: "USBSERIAL02".to_string(),
         connection_type: "Wi-Fi ADB".to_string(),
         ..Default::default()
     };
@@ -2601,7 +2613,7 @@ fn test_device_deduplication_by_hw_serial_and_clean_mdns() {
     }
 
     assert_eq!(deduplicated.len(), 1, "Only one physical device card must be retained");
-    assert_eq!(deduplicated[0].serial, "R9PW10M4VHB", "USB connection must be prioritized over Wi-Fi shadow");
+    assert_eq!(deduplicated[0].serial, "USBSERIAL02", "USB connection must be prioritized over Wi-Fi shadow");
 }
 
 #[test]
@@ -2611,19 +2623,19 @@ fn test_device_deduplication_by_wifi_ip_correlation_and_android_id() {
     // Physical tablet connected simultaneously via USB and Wi-Fi
     let usb_dev = DeviceInfo {
         is_connected: true,
-        serial: "R9PW10M4VHB".to_string(),
-        model: "Galaxy Tab S10 Ultra".to_string(),
+        serial: "USBSERIAL02".to_string(),
+        model: "Galaxy Tab Example".to_string(),
         hw_serial: "4e85749f7b1c3d2e".to_string(), // Android ID
-        wifi_ip: "192.168.1.48".to_string(),
+        wifi_ip: "192.168.1.52".to_string(),
         connection_type: "USB 3.0".to_string(),
         ..Default::default()
     };
     let wifi_dev = DeviceInfo {
         is_connected: true,
-        serial: "192.168.1.48:5555".to_string(),
-        model: "Galaxy Tab S10 Ultra".to_string(),
+        serial: "192.168.1.52:5555".to_string(),
+        model: "Galaxy Tab Example".to_string(),
         hw_serial: "4e85749f7b1c3d2e".to_string(), // Matches Android ID
-        wifi_ip: "192.168.1.48".to_string(),       // Matches Wi-Fi IP
+        wifi_ip: "192.168.1.52".to_string(),       // Matches Wi-Fi IP
         connection_type: "Wi-Fi ADB".to_string(),
         ..Default::default()
     };
@@ -2645,8 +2657,8 @@ fn test_device_deduplication_by_wifi_ip_correlation_and_android_id() {
     }
 
     assert_eq!(deduplicated.len(), 1, "Must retain only 1 device card for the physical tablet");
-    assert_eq!(deduplicated[0].serial, "R9PW10M4VHB");
-    assert_eq!(deduplicated[0].wifi_ip, "192.168.1.48");
+    assert_eq!(deduplicated[0].serial, "USBSERIAL02");
+    assert_eq!(deduplicated[0].wifi_ip, "192.168.1.52");
 }
 
 #[test]
@@ -3070,6 +3082,7 @@ fn test_build_mirror_args_ultra_2k_and_screen_off_logic() {
 
     assert!(args_ultra.contains(&"--serial=192.168.1.50:5555".to_string()));
     assert!(args_ultra.contains(&"--display-id=0".to_string()));
+    assert!(args_ultra.contains(&"--stay-awake".to_string()));
     assert!(args_ultra.contains(&"--window-title=DTSync - Miroir (192.168.1.50:5555)".to_string()));
     assert!(args_ultra.contains(&"--turn-screen-off".to_string()));
     assert!(args_ultra.contains(&"--max-size=2960".to_string()));
@@ -3890,6 +3903,379 @@ fn test_parse_music_audio_state_and_media_session_volume() {
     );
     assert_eq!(parse_media_session_volume("invalid output"), None);
 }
+
+#[test]
+fn test_sdk37_battery_protection_and_version_alignment() {
+    use dtsync::adb::vitals::{battery_protection_target_value, is_battery_protection_active};
+
+    assert_eq!(battery_protection_target_value(Some(37)), "3");
+    assert!(is_battery_protection_active("3", Some(37)));
+    assert!(!is_battery_protection_active("1", Some(37)));
+    assert!(!is_battery_protection_active("0", Some(37)));
+
+    let cargo_toml = include_str!("../Cargo.toml");
+    let pkg_json = include_str!("../frontend/package.json");
+    assert!(cargo_toml.contains("version = \"1.1.0\""));
+    assert!(pkg_json.contains("\"version\": \"1.1.0\""));
+}
+
+#[test]
+fn test_find_offline_serial_prioritizes_usb_over_wifi() {
+    use dtsync::adb::AdbClient;
+
+    let statuses = vec![
+        ("192.168.1.50:5555".to_string(), "offline".to_string()),
+        ("USBSERIAL01".to_string(), "offline".to_string()),
+        ("OTHER123".to_string(), "device".to_string()),
+    ];
+    assert_eq!(
+        AdbClient::find_offline_serial(&statuses),
+        Some("USBSERIAL01".to_string())
+    );
+
+    let wifi_only = vec![("192.168.1.50:5555".to_string(), "offline".to_string())];
+    assert_eq!(
+        AdbClient::find_offline_serial(&wifi_only),
+        Some("192.168.1.50:5555".to_string())
+    );
+
+    let healthy = vec![("USBSERIAL01".to_string(), "device".to_string())];
+    assert_eq!(AdbClient::find_offline_serial(&healthy), None);
+}
+
+#[test]
+fn test_mirror_and_screen_off_ports_are_disjoint() {
+    use dtsync::scrcpy::builder::{build_mirror_args, build_screen_off_args, DisplayModePreset, QualityPreset};
+    use dtsync::scrcpy::screen::screen_off_port_for_serial;
+
+    let mirror_args = build_mirror_args(
+        "R52T123456",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        true,
+        false,
+    );
+    assert!(
+        mirror_args.contains(&"--port=27220:27250".to_string()),
+        "Mirror args must use disjoint port band 27220:27250"
+    );
+
+    let default_screen_off = build_screen_off_args("R52T123456");
+    assert!(default_screen_off.contains(&"--port=27197".to_string()));
+
+    for ser in ["", "R52T123456", "192.168.1.50:5555", "adb-xyz._adb-tls-connect._tcp", "dev-a", "dev-b"] {
+        let p = screen_off_port_for_serial(ser);
+        assert!(
+            (27197..=27216).contains(&p),
+            "screen_off port {} for '{}' must stay in 27197..=27216, disjoint from mirror 27220..=27250",
+            p,
+            ser
+        );
+    }
+}
+
+#[test]
+fn test_stop_mirror_empty_serial_marks_user_stopped_and_clears_retry_state() {
+    use dtsync::adb::AdbClient;
+    use dtsync::scrcpy::mirror::MirrorRetryTracker;
+    use dtsync::scrcpy::ScrcpyManager;
+
+    let adb = AdbClient { adb_path: std::path::PathBuf::from("adb.exe") };
+    let scrcpy = ScrcpyManager::new(adb).unwrap();
+
+    scrcpy.mirror_processes.lock().unwrap().insert("dev-alpha".to_string(), 99991);
+    scrcpy.mirror_processes.lock().unwrap().insert("dev-beta".to_string(), 99992);
+    scrcpy
+        .mirror_retry_state
+        .lock()
+        .unwrap()
+        .insert("dev-alpha".to_string(), MirrorRetryTracker { consecutive_fast_failures: 2 });
+
+    let _ = scrcpy.stop_mirror("");
+
+    assert!(!scrcpy.is_mirror_active());
+    let stopped = scrcpy.user_stopped_mirrors.lock().unwrap();
+    assert!(stopped.contains("dev-alpha"));
+    assert!(stopped.contains("dev-beta"));
+    assert!(scrcpy.mirror_retry_state.lock().unwrap().is_empty());
+}
+
+#[test]
+fn test_mirror_retry_tracker_backoff_and_uptime_reset() {
+    use dtsync::scrcpy::mirror::{MirrorRetryTracker, MIRROR_FAST_UPTIME_SECS};
+    use std::time::Duration;
+
+    let mut tracker = MirrorRetryTracker::default();
+    assert_eq!(tracker.next_backoff_ms(Duration::from_secs(1)), Some(1500));
+    assert_eq!(tracker.next_backoff_ms(Duration::from_secs(2)), Some(3000));
+    assert_eq!(tracker.next_backoff_ms(Duration::from_secs(3)), Some(6000));
+    assert_eq!(tracker.next_backoff_ms(Duration::from_secs(1)), None);
+
+    // A healthy session (>= 10s uptime) resets fast failure counter back to 1500ms
+    assert_eq!(
+        tracker.next_backoff_ms(Duration::from_secs(MIRROR_FAST_UPTIME_SECS)),
+        Some(1500)
+    );
+    assert_eq!(tracker.consecutive_fast_failures, 1);
+}
+
+#[test]
+fn test_update_existing_saved_device_model_exact_ip_no_prefix_collision() {
+    let _guard = STORAGE_TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    use dtsync::adb::wifi::{
+        delete_saved_device, load_saved_devices, save_or_update_device,
+        update_existing_saved_device_model, SavedDevice,
+    };
+
+    let ip_short = "192.0.2.1";
+    let ip_long = "192.0.2.10";
+    let ep_long = "192.0.2.10:5555";
+
+    let _ = delete_saved_device(ep_long);
+    let _ = delete_saved_device(ip_short);
+
+    save_or_update_device(SavedDevice {
+        id: ep_long.to_string(),
+        name: "Tablette Long".to_string(),
+        model: "SM-X920".to_string(),
+        ip: ip_long.to_string(),
+        port: 5555,
+        connection_type: "Wi-Fi".to_string(),
+        last_seen: 100,
+        auto_connect: false,
+        hw_serial: String::new(),
+    });
+
+    // Updating 192.0.2.1 must NOT match 192.0.2.10:5555 via prefix
+    let changed = update_existing_saved_device_model(ip_short, "Tablette Short", "SM-T220");
+    assert!(!changed, "192.0.2.1 must not match 192.0.2.10:5555");
+
+    let saved = load_saved_devices();
+    let long_dev = saved.iter().find(|d| d.ip == ip_long).expect("192.0.2.10 must exist");
+    assert_eq!(long_dev.name, "Tablette Long");
+    assert_eq!(long_dev.model, "SM-X920");
+
+    let _ = delete_saved_device(ep_long);
+}
+
+#[test]
+fn test_parse_sysfs_battery_fast_path_and_invalid_fallback() {
+    use dtsync::adb::vitals::parse_sysfs_battery;
+
+    assert_eq!(
+        parse_sysfs_battery("SYSFS_BAT:82:295:Charging"),
+        Some((Some(82), Some(29.5), true))
+    );
+    assert_eq!(
+        parse_sysfs_battery("SYSFS_BAT:64:312:Discharging"),
+        Some((Some(64), Some(31.2), false))
+    );
+    assert_eq!(
+        parse_sysfs_battery("SYSFS_BAT:80:280:Not charging"),
+        Some((Some(80), Some(28.0), true))
+    );
+    assert_eq!(
+        parse_sysfs_battery("SYSFS_BAT:90:32500:Full"),
+        Some((Some(90), Some(32.5), true))
+    );
+    // Out-of-range / dumpsys fallback returns None
+    assert_eq!(parse_sysfs_battery("Current Battery Service state:\n  level: 75"), None);
+    assert_eq!(parse_sysfs_battery("SYSFS_BAT:120:295:Charging"), None);
+}
+
+#[test]
+fn test_parse_devices_and_statuses_single_pass() {
+    use dtsync::adb::AdbClient;
+
+    let raw = "List of devices attached\n\
+        * daemon not running; starting now at tcp:5037\n\
+        R52T123456\tdevice product:gts10u model:SM_X920 transport_id:1\n\
+        192.168.1.50:5555\toffline transport_id:2\n\
+        R52T999999\tunauthorized usb:1-2 transport_id:3\n";
+
+    let (devices, statuses) = AdbClient::parse_devices_and_statuses_text(raw);
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].serial, "R52T123456");
+    assert_eq!(devices[0].model, "SM X920");
+
+    assert_eq!(statuses.len(), 3);
+    assert_eq!(statuses[0], ("R52T123456".to_string(), "device".to_string()));
+    assert_eq!(statuses[1], ("192.168.1.50:5555".to_string(), "offline".to_string()));
+    assert_eq!(statuses[2], ("R52T999999".to_string(), "unauthorized".to_string()));
+}
+
+#[test]
+fn test_device_account_slots_isolated_per_serial() {
+    use dtsync::adb::AdbClient;
+    use dtsync::scrcpy::ScrcpyManager;
+
+    let adb = AdbClient { adb_path: std::path::PathBuf::from("adb.exe") };
+    let scrcpy = ScrcpyManager::new(adb).unwrap();
+
+    scrcpy.set_account_slot_for_device("SER_A", 0, 1);
+    scrcpy.set_account_slot_for_device("SER_B", 0, 4);
+
+    assert_eq!(scrcpy.get_account_slot_for_device("SER_A", 0), 1);
+    assert_eq!(scrcpy.get_account_slot_for_device("SER_B", 0), 4);
+}
+
+#[test]
+fn test_scrcpy_comfort_options_and_av1_codec() {
+    use dtsync::adb::AdbClient;
+    use dtsync::scrcpy::builder::{
+        build_instance_args_with_options, build_mirror_args_with_options,
+        validate_capture_orientation, validate_crop, CameraZoomMode, DisplayModePreset,
+        QualityPreset, ScrcpyComfortOptions,
+    };
+    use dtsync::scrcpy::ScrcpyManager;
+
+    let adb = AdbClient { adb_path: std::path::PathBuf::from("adb.exe") };
+    let scrcpy = ScrcpyManager::new(adb).unwrap();
+    scrcpy.set_video_codec("av1");
+    assert_eq!(scrcpy.get_video_codec(), "av1");
+    scrcpy.set_video_codec("AV1");
+    assert_eq!(scrcpy.get_video_codec(), "av1");
+
+    assert_eq!(validate_crop("1920:1080:10:20"), Some("1920:1080:10:20".to_string()));
+    assert_eq!(validate_crop("0:1080:0:0"), None);
+    assert_eq!(validate_crop("1920:1080:0"), None);
+    assert_eq!(validate_crop("1920:1080:0:abc"), None);
+    assert_eq!(validate_capture_orientation("90"), Some("90".to_string()));
+    assert_eq!(validate_capture_orientation("@flip180"), Some("@flip180".to_string()));
+    assert_eq!(validate_capture_orientation("bad"), None);
+
+    let comfort = ScrcpyComfortOptions {
+        audio_focus_mode: "active_only".to_string(),
+        mirror_audio_dup: true,
+        low_latency_idr: true,
+        render_driver_d3d11: true,
+        mirror_crop: Some("1920:1080:10:20".to_string()),
+        mirror_orientation: Some("@90".to_string()),
+        gamepad_uhid: true,
+        keep_game_on_close: true,
+    };
+
+    let inst_args = build_instance_args_with_options(
+        "SER_1",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "av1",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort,
+    );
+    assert!(inst_args.contains(&"--video-codec=av1".to_string()));
+    assert!(inst_args.contains(&"--video-codec-options=i-frame-interval=1".to_string()));
+    assert!(inst_args.contains(&"--render-driver=direct3d".to_string()));
+    assert!(inst_args.contains(&"--gamepad=uhid".to_string()));
+    assert!(inst_args.contains(&"--no-vd-destroy-content".to_string()));
+    assert!(inst_args.contains(&"--audio-source=playback".to_string()));
+    assert!(inst_args.contains(&"--audio-buffer=30".to_string()));
+    assert!(!inst_args.contains(&"--no-audio".to_string()));
+    assert!(!inst_args.contains(&"--audio-dup".to_string()));
+
+    let mirror_args = build_mirror_args_with_options(
+        "SER_1",
+        QualityPreset::Performance,
+        "av1",
+        DisplayModePreset::Tablet1080p,
+        true,
+        false,
+        &comfort,
+    );
+    assert!(mirror_args.contains(&"--audio-source=playback".to_string()));
+    assert!(mirror_args.contains(&"--audio-dup".to_string()));
+    assert!(mirror_args.contains(&"--crop=1920:1080:10:20".to_string()));
+    assert!(mirror_args.contains(&"--capture-orientation=@90".to_string()));
+}
+
+#[test]
+fn test_monitor_unplug_reachability_fallback() {
+    use dtsync::window::placement::{
+        get_work_area, get_work_area_for_rect, is_rect_on_any_monitor, rect_intersection_size,
+    };
+
+    assert_eq!(rect_intersection_size((-3000, -3000, -1720, -2280), (0, 0, 1920, 1080)), (0, 0));
+    assert_eq!(rect_intersection_size((100, 100, 500, 500), (0, 0, 1920, 1080)), (400, 400));
+
+    assert!(!is_rect_on_any_monitor(-30000, -30000, 1280, 720));
+    let fallback = get_work_area_for_rect(-30000, -30000, 1280, 720);
+    assert_eq!(fallback, get_work_area());
+}
+
+#[test]
+fn test_png_to_cf_dib_roundtrip() {
+    use dtsync::capture::{encode_bgra_to_png, png_to_cf_dib};
+
+    // 2x2 BGRA image (pixel 0: B=10,G=20,R=30,A=255; pixel 1: B=40,G=50,R=60,A=255; ...)
+    let bgra = vec![
+        10u8, 20, 30, 255, 40, 50, 60, 255,
+        70, 80, 90, 255, 100, 110, 120, 255,
+    ];
+    let png = encode_bgra_to_png(2, 2, &bgra).expect("PNG encode must succeed");
+    let dib = png_to_cf_dib(&png).expect("PNG -> CF_DIB must succeed");
+    assert_eq!(dib.len(), 40 + bgra.len());
+    assert_eq!(u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]), 40);
+    assert_eq!(i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]), 2);
+    assert_eq!(i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]), -2);
+    assert_eq!(u16::from_le_bytes([dib[14], dib[15]]), 32);
+    assert_eq!(&dib[40..], bgra.as_slice());
+}
+
+#[test]
+fn test_almanax_profession_tags_and_30_day_horizon() {
+    use dtsync::almanax::extract_almanax_tags;
+    use dtsync::ipc::workspace::next_almanax_dates;
+
+    let tags = extract_almanax_tags(
+        "Bonus XP & Économie Forgeron",
+        "Les quantités de viande récupérées par les Chasseurs et le drop sont augmentés.",
+    );
+    assert!(tags.contains(&"Chasseur".to_string()));
+    assert!(tags.contains(&"Forgeron".to_string()));
+    assert!(tags.contains(&"XP".to_string()));
+    assert!(tags.contains(&"Drop".to_string()));
+    assert!(tags.contains(&"Économie".to_string()));
+
+    let dates = next_almanax_dates(30);
+    assert_eq!(dates.len(), 30);
+    for i in 1..dates.len() {
+        assert!(dates[i] > dates[i - 1], "Dates must be strictly ascending");
+    }
+}
+
+#[test]
+fn test_is_usb_serial_distinguishes_usb_and_wifi_endpoints() {
+    use dtsync::adb::AdbClient;
+
+    assert!(AdbClient::is_usb_serial("USBSERIAL01"));
+    assert!(!AdbClient::is_usb_serial(""));
+    assert!(!AdbClient::is_usb_serial("192.168.1.52:43877"));
+    assert!(!AdbClient::is_usb_serial("adb-USBSERIAL01._adb-tls-connect._tcp"));
+}
+
+#[test]
+fn test_quick_shortcuts_and_tray_setting() {
+    use dtsync::window::{is_quick_shortcut_match, set_minimize_to_tray_enabled, is_minimize_to_tray_enabled, QuickAction};
+
+    assert_eq!(is_quick_shortcut_match(0x50, true, true, false), Some(QuickAction::TogglePip));
+    assert_eq!(is_quick_shortcut_match(0x53, true, true, false), Some(QuickAction::ScreenshotClipboard));
+    assert_eq!(is_quick_shortcut_match(0x50, true, false, false), None);
+    assert_eq!(is_quick_shortcut_match(0x50, true, true, true), None);
+
+    set_minimize_to_tray_enabled(true);
+    assert!(is_minimize_to_tray_enabled());
+    set_minimize_to_tray_enabled(false);
+    assert!(!is_minimize_to_tray_enabled());
+}
+
+
+
 
 
 

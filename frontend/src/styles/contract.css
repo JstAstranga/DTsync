@@ -73,7 +73,8 @@
   border-color: #EF4444;
   color: #FCA5A5;
   background: rgba(239, 68, 68, 0.14);
-  animation: mirror-glow 2s ease-in-out infinite;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45);
+  animation: none;
 }
 
 #btn-mirror-maint.active {
@@ -194,5 +195,19 @@
   .workspace-responsive-row {
     flex-wrap: wrap;
     overflow-y: auto;
+  }
+
+  .workspace-responsive-row > aside,
+  .workspace-responsive-row > main {
+    width: 100% !important;
+    min-width: 0;
+    flex: 1 0 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  .workspace-responsive-row > main {
+    order: -1;
+    min-height: 360px;
   }
 }

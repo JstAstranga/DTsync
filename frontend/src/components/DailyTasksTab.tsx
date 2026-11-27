@@ -1,7 +1,39 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
-import { resolveAccountClass } from '../types/dtsync';
+import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+
+interface ManualTimer {
+  id: string;
+  label: string;
+  durationSec: number;
+  remainingSec: number;
+  running: boolean;
+}
+
+function formatUtcMidnightCountdown(): string {
+  const now = new Date();
+  const nextMidnight = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + 1,
+    0,
+    0,
+    0,
+  );
+  const secs = Math.max(0, Math.floor((nextMidnight - now.getTime()) / 1000));
+  const hh = String(Math.floor(secs / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((secs % 3600) / 60)).padStart(2, '0');
+  const ss = String(secs % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatTimerClock(secs: number): string {
+  const safe = Math.max(0, Math.floor(secs));
+  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+  const ss = String(safe % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
 
 export const DailyTasksTab: React.FC = () => {
   const { t } = useI18n();
@@ -16,8 +48,33 @@ export const DailyTasksTab: React.FC = () => {
     accountsDetected,
     accountAliases,
     accountClasses,
+    showToast,
   } = useDtsync();
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [utcCountdown, setUtcCountdown] = useState<string>(() => formatUtcMidnightCountdown());
+  const [timers, setTimers] = useState<ManualTimer[]>([
+    { id: 'boss_10', label: 'Boss / Archimonstre', durationSec: 600, remainingSec: 600, running: false },
+    { id: 'popo_30', label: 'Bonbon / Popo', durationSec: 1800, remainingSec: 1800, running: false },
+  ]);
+  const [customTimerLabel, setCustomTimerLabel] = useState('');
+  const [customTimerMinutes, setCustomTimerMinutes] = useState('15');
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setUtcCountdown(formatUtcMidnightCountdown());
+      setTimers((prev) =>
+        prev.map((tm) => {
+          if (!tm.running) return tm;
+          if (tm.remainingSec <= 1) {
+            showToast(`Minuteur terminé : ${tm.label}`, 'info', 5000);
+            return { ...tm, remainingSec: 0, running: false };
+          }
+          return { ...tm, remainingSec: tm.remainingSec - 1 };
+        }),
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [showToast]);
 
   const accountColumns = React.useMemo(() => {
     const devs =
@@ -37,11 +94,12 @@ export const DailyTasksTab: React.FC = () => {
       for (const acc of d.accounts || []) {
         if (acc.state === 'Ready') {
           const uid = acc.user_id ?? acc.slot;
-          const alias = accountAliases[uid]?.trim();
+          const fallbackLabel = acc.display_name || `${t('account_prefix', 'Compte')} ${counter}`;
+          const label = resolveAccountAlias(accountAliases, d.serial || '', uid, fallbackLabel);
           const cls = resolveAccountClass(accountClasses, d.serial || '', uid);
           readyAccounts.push({
             slotNum: counter,
-            label: alias || acc.display_name || `Compte ${counter}`,
+            label,
             classColor: cls?.color,
             className: cls?.name,
           });
@@ -49,15 +107,15 @@ export const DailyTasksTab: React.FC = () => {
         }
       }
     }
-    const total = Math.max(3, Math.min(8, readyAccounts.length));
+    const total = Math.max(1, Math.min(8, readyAccounts.length));
     return Array.from({ length: total }, (_, idx) => ({
       slotNum: idx + 1,
       label: readyAccounts[idx]?.className
         ? `${readyAccounts[idx].label} (${readyAccounts[idx].className})`
-        : readyAccounts[idx]?.label || `Compte ${idx + 1}`,
+        : readyAccounts[idx]?.label || `${t('account_prefix', 'Compte')} ${idx + 1}`,
       classColor: readyAccounts[idx]?.classColor,
     }));
-  }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses]);
+  }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses, t]);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,7 +144,7 @@ export const DailyTasksTab: React.FC = () => {
         </button>
       </div>
 
-      <div className="flex items-center justify-end gap-2 text-[11px] font-semibold text-[var(--text-muted)] pr-2">
+      <div className="flex items-center justify-end gap-2 text-[11px] font-semibold text-[var(--text-muted)] pr-3">
         {accountColumns.map((col) => (
           <span
             key={col.slotNum}
@@ -119,7 +177,7 @@ export const DailyTasksTab: React.FC = () => {
                   type="button"
                   onClick={() => removeDailyTask(task.id)}
                   className="text-[10px] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
-                  title="Supprimer cette tâche"
+                  title={t('daily_delete_task_title', 'Supprimer cette tâche')}
                 >
                   ✕
                 </button>
@@ -130,15 +188,16 @@ export const DailyTasksTab: React.FC = () => {
               {accountColumns.map((col) => {
                 const checked = Boolean(dailyPlanner.checks[`${task.id}_${col.slotNum}`]);
                 return (
-                  <input
-                    key={col.slotNum}
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleDailyTaskCheck(task.id, col.slotNum)}
-                    aria-label={`${task.title} ${col.label}`}
-                    title={col.label}
-                    className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
-                  />
+                  <span key={col.slotNum} className="w-5 inline-flex items-center justify-center">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleDailyTaskCheck(task.id, col.slotNum)}
+                      aria-label={`${task.title} ${col.label}`}
+                      title={col.label}
+                      className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                    />
+                  </span>
                 );
               })}
             </div>
@@ -161,6 +220,113 @@ export const DailyTasksTab: React.FC = () => {
           {t('daily_add_btn', '+ Ajouter')}
         </button>
       </form>
+
+      {/* Manual Game Timers (100% Client-Side, Zero Game Memory/Pixel Reading) */}
+      <div id="daily-timers-section" className="pt-2 border-t border-[var(--border-subtle)] flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {t('timers_hdr', 'Minuteurs Jeu (Manuels)')}
+          </span>
+          <span className="text-[11px] font-mono text-[var(--accent)] tabular-nums">
+            {t('timers_almanax_reset', 'Reset Almanax (00:00 UTC)')}: {utcCountdown}
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          {timers.map((tm) => (
+            <div
+              key={tm.id}
+              className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2.5 py-1.5 flex items-center justify-between gap-2"
+            >
+              <span className="text-[12px] font-medium text-[var(--text-primary)] truncate min-w-0 flex-1">
+                {tm.label}
+              </span>
+              <span className="font-mono text-[12px] font-semibold text-[var(--accent)] tabular-nums shrink-0">
+                {formatTimerClock(tm.remainingSec)}
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimers((prev) =>
+                      prev.map((item) =>
+                        item.id === tm.id
+                          ? {
+                              ...item,
+                              running: !item.running,
+                              remainingSec: item.remainingSec === 0 ? item.durationSec : item.remainingSec,
+                            }
+                          : item,
+                      ),
+                    )
+                  }
+                  className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  {tm.running ? t('timers_pause', 'Pause') : t('timers_start', 'Démarrer')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTimers((prev) =>
+                      prev.map((item) =>
+                        item.id === tm.id
+                          ? { ...item, running: false, remainingSec: item.durationSec }
+                          : item,
+                      ),
+                    )
+                  }
+                  className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  {t('timers_reset', 'Réinit.')}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const mins = Math.max(1, Math.min(180, parseInt(customTimerMinutes || '10', 10) || 10));
+            const label = customTimerLabel.trim() || `Minuteur ${mins}m`;
+            setTimers((prev) => [
+              ...prev.slice(-2),
+              {
+                id: `custom_${Date.now()}`,
+                label,
+                durationSec: mins * 60,
+                remainingSec: mins * 60,
+                running: true,
+              },
+            ]);
+            setCustomTimerLabel('');
+          }}
+          className="flex items-center gap-1.5"
+        >
+          <input
+            type="text"
+            value={customTimerLabel}
+            onChange={(e) => setCustomTimerLabel(e.target.value)}
+            placeholder={t('timers_custom_placeholder', 'Nom (ex. Boss / Popo)')}
+            className="flex-1 min-w-0 h-7 px-2 rounded text-[11.5px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+          <input
+            type="number"
+            min={1}
+            max={180}
+            value={customTimerMinutes}
+            onChange={(e) => setCustomTimerMinutes(e.target.value)}
+            aria-label={t('timers_minutes_placeholder', 'Minutes')}
+            className="w-14 h-7 px-1.5 rounded text-[11.5px] bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-center"
+          />
+          <button
+            type="submit"
+            className="h-7 px-2.5 rounded text-[11px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer shrink-0"
+          >
+            {t('timers_add', '+ Minuteur')}
+          </button>
+        </form>
+      </div>
     </div>
   );
 };

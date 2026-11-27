@@ -23,11 +23,42 @@ fn hook_done_pair() -> &'static (Mutex<bool>, Condvar) {
     HOOK_DONE_SYNC.get_or_init(|| (Mutex::new(true), Condvar::new()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickAction {
+    TogglePip,
+    ScreenshotClipboard,
+}
+
+type QuickActionHandler = Box<dyn Fn(QuickAction) + Send + Sync + 'static>;
+static QUICK_ACTION_HANDLER: OnceLock<Mutex<Option<QuickActionHandler>>> = OnceLock::new();
+
+pub fn set_quick_action_handler<F>(handler: F)
+where
+    F: Fn(QuickAction) + Send + Sync + 'static,
+{
+    let cell = QUICK_ACTION_HANDLER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(Box::new(handler));
+    }
+}
+
+pub fn is_quick_shortcut_match(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<QuickAction> {
+    if !ctrl || !shift || alt {
+        return None;
+    }
+    match vk {
+        0x50 => Some(QuickAction::TogglePip),           // Ctrl+Shift+P
+        0x53 => Some(QuickAction::ScreenshotClipboard), // Ctrl+Shift+S
+        _ => None,
+    }
+}
+
 enum HookAction {
     CycleNext,
     CyclePrev,
     CyclePrevKeepShift,
     FocusSlot(u32),
+    Quick(QuickAction),
 }
 
 static HOOK_WORKER_TX: OnceLock<SyncSender<HookAction>> = OnceLock::new();
@@ -44,6 +75,14 @@ fn dispatch_hook_action(action: HookAction) {
                         HookAction::CyclePrev => cycle_prev(),
                         HookAction::CyclePrevKeepShift => cycle_prev_keep_shift(),
                         HookAction::FocusSlot(slot) => focus_account(slot),
+                        HookAction::Quick(qa) => {
+                            if let Some(cell) = QUICK_ACTION_HANDLER.get()
+                                && let Ok(guard) = cell.lock()
+                                && let Some(ref handler) = *guard
+                            {
+                                handler(qa);
+                            }
+                        }
                     }
                 }
             });
@@ -138,6 +177,28 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
     if code >= 0 && (wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize) {
         let kbd = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let vk = kbd.vkCode;
+
+        let ctrl_down = unsafe {
+            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) as u16 & 0x8000) != 0
+        };
+        let shift_down = unsafe {
+            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) as u16 & 0x8000) != 0
+        };
+        let alt_down = unsafe {
+            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x12) as u16 & 0x8000) != 0
+        };
+
+        if let Some(qa) = is_quick_shortcut_match(vk, ctrl_down, shift_down, alt_down) {
+            let mut pt = POINT { x: 0, y: 0 };
+            unsafe { GetCursorPos(&mut pt) };
+            let hwnd_under_cursor = unsafe { WindowFromPoint(pt) };
+            let fg = unsafe { GetForegroundWindow() };
+            let is_mirror = is_mirror_window(fg) || is_mirror_window(hwnd_under_cursor);
+            if is_mirror || is_game_or_dashboard_active() || is_dtsync_window(hwnd_under_cursor) {
+                dispatch_hook_action(HookAction::Quick(qa));
+                return 1;
+            }
+        }
 
         let cycle_vk = get_cycle_hotkey_vk();
         let is_cycle = cycle_vk > 0 && (vk == cycle_vk || (cycle_vk == 0xDE && vk == 0xC0));

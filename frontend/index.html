@@ -359,6 +359,7 @@
     window.updateMouseInfo = function(m) { _syncMouseBoxCompat(m); _dtsyncQueueOrCall('updateMouseInfo', arguments); };
     window.updateAccountState = function() { _dtsyncQueueOrCall('updateAccountState', arguments); };
     window.updateLiveFps = function() { _dtsyncQueueOrCall('updateLiveFps', arguments); };
+    window.updateActiveWindows = function() { _dtsyncQueueOrCall('updateActiveWindows', arguments); };
     window.updateAutoRotationState = updateAutoRotationState;
     window.initAppSettings = function() { _dtsyncQueueOrCall('initAppSettings', arguments); };
     window.appendLog = function() { _dtsyncQueueOrCall('appendLog', arguments); };

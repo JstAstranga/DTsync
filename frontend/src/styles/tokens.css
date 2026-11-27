@@ -87,6 +87,27 @@
   --status-ok: #00F076;
 }
 
+[data-theme="ambre-nuit"] {
+  --bg-base: #121012;
+  --bg-panel: #181519;
+  --bg-card: #211D22;
+  --bg-card-hover: #2A252C;
+  --bg-inset: #0E0C0E;
+  --border-subtle: #352F37;
+  --border-strong: #4A424D;
+  --accent: #E5A95E;
+  --accent-hover: #F0BC7A;
+  --accent-muted: rgba(229, 169, 94, 0.14);
+  --accent-border: rgba(229, 169, 94, 0.42);
+  --cta-bg: #E5A95E;
+  --cta-text: #121012;
+  --cta-bg-hover: #F0BC7A;
+  --text-primary: #F5EFE8;
+  --text-secondary: #D0C5BA;
+  --text-muted: #A69A8E;
+  --status-ok: #4ADE80;
+}
+
 /* Legacy Themes (Selectable from secondary header dropdown) */
 [data-theme="amakna"] {
   --bg-base: #12100E;
@@ -199,8 +220,8 @@
   --bg-card: #3B4252;
   --bg-card-hover: #434C5E;
   --bg-inset: #20242D;
-  --border-subtle: #434C5E;
-  --border-strong: #4C566A;
+  --border-subtle: #4C566A;
+  --border-strong: #5E6A82;
   --accent: #88C0D0;
   --accent-hover: #8FBCBB;
   --accent-muted: rgba(136, 192, 208, 0.14);
@@ -282,8 +303,22 @@ html, body, #root {
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
-  user-select: none;
   -webkit-font-smoothing: antialiased;
+}
+
+button,
+[role="tab"],
+.switch-row,
+.footer-resizer {
+  user-select: none;
+}
+
+.selectable-text,
+code,
+pre,
+#log-drawer .font-mono,
+.modal-body-content p {
+  user-select: text;
 }
 
 ::-webkit-scrollbar {

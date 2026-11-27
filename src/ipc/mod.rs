@@ -74,6 +74,9 @@ pub enum UserEvent {
     DiagnosticResult(String),
     UsbDebugStatus(String),
     UpdateAvailable(String),
+    ActiveWindows(String),
+    QuickScreenshotClipboard,
+    TrayCommand(crate::window::TrayCommand),
 }
 
 #[derive(serde::Deserialize, Clone, Debug)]

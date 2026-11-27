@@ -2,17 +2,29 @@
 
 All notable changes to **DTSync** are documented in this file.
 
-## [0.1.1] - 2026-11-26
+## [1.1.0] - 2026-11-27
 
 ### Fixed
 - Fixed **`turn_screen_off`** IPC handling from **Confort Session**, plus per-device screen-off tracking, mirror `Alt+O` targeting, and reaper cleanup so one tablet never wakes or kills another tablet's screen-off state.
 - Fixed Windows mouse cursor lag on app close by cleanly unhooking `WH_MOUSE_LL` / `WH_KEYBOARD_LL` (`stop_global_input_hook`) before teardown, removing redundant `EnumWindows` / working-set trims on exit, and parallelizing per-device exit cleanup (`stop_all_on_exit`).
 - Fixed **`Couper Son`** (`toggle_mute`) desynchronization by deterministically setting/reading Android `STREAM_MUSIC` mute state (`set_media_muted` / `parse_music_audio_state`) and syncing real tablet mute state (`UserEvent::MuteState` -> `window.updateMuteState`) in the background poll loop.
+- Made **`Limite Charge 80%`** (`set_battery_protection_80`) idempotent with immediate vitals sync and clarified copy across FR/EN/ES/docs (caps charging when plugged into USB/charger; no effect on battery-only Wi-Fi).
+- Fixed Mirror 30-second sleep/lock timeout (`--stay-awake` in `build_mirror_args` and `svc power stayon true` in `turn_tablet_screen_on`) and added automatic `adb reconnect offline` recovery plus full ADB server restart fallback on **Redétecter USB**.
+- Aligned package version to **`1.1.0`** across `Cargo.toml`, `frontend/package.json`, `CHANGELOG.md`, and portable packaging, sanitized test fixtures against real hardware serials/local paths, and placed **Focus Audio Intelligent** + **Protéger le jeu si scrcpy ferme** inside the **Système** tab.
 - Fixed multi-tablet targeting (`device_serial` / `apply_all`), global sequential **`F1`-`F8`** slot assignment, cross-device `restart_game` display isolation, `delete_clone` cross-device safety, and per-device window placement memory (`dev_<serial>__user_<uid>`).
 - Added dedicated background focus worker for global `WH_KEYBOARD_LL` / `WH_MOUSE_LL` hooks (`F1`-`F8` + `²`/`Shift+²`), bundled portable mini-JRE (`tools/jre/`) resolution in `cloner` (`find_java_executable`) + Java **17+** major version check, Second Space (`User 11/12`) exclusion, Xiaomi/OEM Bypass 80% guard, `dtsync1..3` package resolution, and mDNS retry on Wi-Fi pairing.
 - Completed FR/EN/ES I18n parity, modal & drawer keyboard `Tab` focus traps, client IPv4/port Wi-Fi validation, offline Almanax retry in the right panel, and optimistic team-preset checkbox state.
 
+- Fixed Mirror reconnect loop (`stop_mirror("")` tracking + bounded backoff) and eliminated screen flashes during crash recovery (`src/scrcpy/mirror.rs`).
+- Separated Mirror ports (`27220:27250`) from screen-off keeper ports (`27197..=27216`), captured early `screen_off` `scrcpy` stderr diagnostics, awaited clean `stayon false` / `power_off_tablet_async` teardown on exit, added graceful `WM_CLOSE` handling before recording stop fallback, serialized `window/placement.rs` disk writes, and stopped orphaned `scrcpy.exe` processes in `package_dtsync.ps1`.
+- Reduced 2s ADB/disk/socket overhead via single-pass `adb devices -l` parsing, sysfs battery fast-path + TTL-cached vitals/USB/Wi-Fi probes, memory-cached device names/OAuth package lists, exact-IP `saved_devices` matching, non-blocking `tokio::spawn` game launch, device-scoped `device_account_slots`, consumed `SavedDevice.auto_connect`, proactive `>= 41.5°C` thermal alerts, and cooler initial defaults (`1080p` / `Performance 60 FPS`).
+- Fixed UI state & accessibility issues (`#select-target-device` `"Tous"`, `${serial}:${uid}`-scoped `accountAliases`, single-action Almanax tab vs slide drawer, dynamic `DailyTasksTab` columns, `nord-frost` hover borders, selectable IP/serial/log text, WAI-ARIA `tablist`/labels, FR/EN/ES copy cleanup, and static non-flashing Mirror/REC indicators).
+
 ### Added
+- **Global Quick Hotkeys, Systray & Auto Codec Profile**: `Ctrl+Shift+P` (PiP toggle) and `Ctrl+Shift+S` (Clipboard PNG screenshot) active across Mirror and multi-account windows; Windows **System Tray** icon (`Afficher DTSync`, `Mode Mini-HUD`, `Quitter DTSync`) with optional **Réduire dans le Systray**; opt-in **Profil auto USB / Wi-Fi** (H.264 over USB, H.265 + IDR 1s over Wi-Fi); interactive `?` beginner tooltips across codecs and advanced stream options; and automatic Wi-Fi port update in `saved_devices.json` after mDNS rediscovery.
+- **Mode Miroir Zen** (`#zen-mirror-cockpit`) & **Mini-Barre HUD** (`#mini-hud-bar`) with live active window switching (`window.updateActiveWindows`), plus **Nuit Ambre Doux** (`ambre-nuit`) low-blue-light theme.
+- **Focus Audio Intelligent** (per-window COM `ISimpleAudioVolume` auto-ducking + opt-in `scrcpy` playback forwarding & Mirror `--audio-dup`), **AV1** codec, **IDR 1s** Wi-Fi recovery (`--video-codec-options=i-frame-interval=1`), Direct3D render driver, Mirror **crop / orientation lock / UHID gamepad**, `--no-vd-destroy-content`, Win11 colored active borders (`DwmSetWindowAttribute`), Always-on-Top **PiP**, and unplugged-monitor reachability fallback.
+- **Almanax 30-Day** parallel forecast with profession/bonus tags & filtering, manual client-side **Timers** (`00:00 UTC` reset + custom countdowns), per-display `--display-id` video recording, and 1-click **Clipboard PNG Screenshot** (`screenshot_clipboard`).
 - 1-click **15-Class Picker Popover** scoped per device/account (`${serial}:${uid}`) with badges across Accounts, Team Hub, Daily Tasks, and optional game window titles.
 - Dynamic **`Team xN`** Almanax multiplier tied to the active Team preset, 1-click **Almanax Team** check, and `XP+` / `Craft+` / `Drop+` / `Éco+` highlight badges.
 - Per-Team quick **scratchpad** note bar and **Auto-Tile on Launch** toggle, plus `cargo build --release` CI verification.

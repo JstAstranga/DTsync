@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+static CACHED_DEVICE_NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 pub fn get_aliases_path() -> PathBuf {
     if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
@@ -106,15 +109,28 @@ pub fn get_device_names_path() -> PathBuf {
     }
 }
 
+pub fn invalidate_device_names_cache() {
+    *CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 pub fn load_device_names() -> HashMap<String, String> {
-    let path = get_device_names_path();
-    if path.exists()
-        && let Ok(content) = fs::read_to_string(&path)
-        && let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&content)
     {
-        return map;
+        let guard = CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref map) = *guard {
+            return map.clone();
+        }
     }
-    HashMap::new()
+    let path = get_device_names_path();
+    let map = if path.exists()
+        && let Ok(content) = fs::read_to_string(&path)
+        && let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(&content)
+    {
+        parsed
+    } else {
+        HashMap::new()
+    };
+    *CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map.clone());
+    map
 }
 
 pub fn save_device_name(serial: &str, custom_name: &str) -> anyhow::Result<()> {
@@ -128,6 +144,7 @@ pub fn save_device_name(serial: &str, custom_name: &str) -> anyhow::Result<()> {
     let path = get_device_names_path();
     let json = serde_json::to_string_pretty(&map)?;
     fs::write(path, json)?;
+    *CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     Ok(())
 }
 

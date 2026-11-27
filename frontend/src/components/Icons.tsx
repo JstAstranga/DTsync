@@ -255,6 +255,12 @@ export const IconHeart: React.FC<IconProps> = ({ size = 13, className }) => (
   </svg>
 );
 
+export const IconChevronDown: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg {...baseProps(size, className)}>
+    <polyline points="6 9 12 15 18 9" />
+  </svg>
+);
+
 export const IconDiscord: React.FC<IconProps> = ({ size = 14, className }) => (
   <svg
     width={size}
