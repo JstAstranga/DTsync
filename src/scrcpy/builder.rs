@@ -86,13 +86,21 @@ pub fn validate_capture_orientation(raw: &str) -> Option<String> {
     }
 }
 
-fn push_common_comfort_args(args: &mut Vec<String>, comfort: &ScrcpyComfortOptions, is_mirror: bool) {
-    if comfort.low_latency_idr {
+fn push_common_comfort_args(
+    args: &mut Vec<String>,
+    comfort: &ScrcpyComfortOptions,
+    is_mirror: bool,
+    serial: &str,
+) {
+    // Only apply 1s forced keyframes over Wi-Fi/network links; USB links never drop packets
+    // and remain smoother with the encoder's native GOP instead of periodic 1s IDR spikes.
+    if comfort.low_latency_idr && !crate::adb::AdbClient::is_usb_serial(serial) {
         args.push("--video-codec-options=i-frame-interval=1".to_string());
     }
     if comfort.render_driver_d3d11 {
-        // scrcpy 5.0.1 / SDL3 uses "direct3d" (Direct3D 11 backend on Windows)
-        args.push("--render-driver=direct3d".to_string());
+        // scrcpy 5.0.1 / SDL3 requires "direct3d11" for D3D11VA zero-copy hardware interop
+        // ("direct3d" selects legacy D3D9 and disables D3D11VA interop).
+        args.push("--render-driver=direct3d11".to_string());
     }
     if comfort.gamepad_uhid {
         args.push("--gamepad=uhid".to_string());
@@ -343,7 +351,7 @@ pub fn build_instance_args_with_options(
     args.push(fps_arg.to_string());
     args.push(bitrate_arg.to_string());
     args.push(codec_arg);
-    push_common_comfort_args(&mut args, comfort, false);
+    push_common_comfort_args(&mut args, comfort, false, serial);
     args.push("--keep-active".to_string());
     let keyboard_arg = if physical_keyboard { "--keyboard=uhid" } else { "--keyboard=sdk" };
     args.push(keyboard_arg.to_string());
@@ -493,7 +501,7 @@ pub fn build_mirror_args_with_options(
     args.push("--mouse-bind=b---:bhsn".to_string());
     args.push("--no-mouse-hover".to_string());
     args.push("--legacy-paste".to_string());
-    push_common_comfort_args(&mut args, comfort, true);
+    push_common_comfort_args(&mut args, comfort, true, serial);
     args.push("--print-fps".to_string());
     args.push("--port=27220:27250".to_string());
 

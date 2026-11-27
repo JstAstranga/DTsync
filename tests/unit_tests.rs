@@ -4191,14 +4191,30 @@ fn test_scrcpy_comfort_options_and_av1_codec() {
         &comfort,
     );
     assert!(inst_args.contains(&"--video-codec=av1".to_string()));
-    assert!(inst_args.contains(&"--video-codec-options=i-frame-interval=1".to_string()));
-    assert!(inst_args.contains(&"--render-driver=direct3d".to_string()));
+    assert!(!inst_args.contains(&"--video-codec-options=i-frame-interval=1".to_string()), "USB sessions must not force 1s IDR keyframes");
+    assert!(inst_args.contains(&"--render-driver=direct3d11".to_string()));
     assert!(inst_args.contains(&"--gamepad=uhid".to_string()));
     assert!(inst_args.contains(&"--no-vd-destroy-content".to_string()));
     assert!(inst_args.contains(&"--audio-source=playback".to_string()));
     assert!(inst_args.contains(&"--audio-buffer=30".to_string()));
     assert!(!inst_args.contains(&"--no-audio".to_string()));
     assert!(!inst_args.contains(&"--audio-dup".to_string()));
+
+    let wifi_inst_args = build_instance_args_with_options(
+        "192.168.1.50:5555",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "h265",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort,
+    );
+    assert!(wifi_inst_args.contains(&"--video-codec-options=i-frame-interval=1".to_string()), "Wi-Fi sessions must apply 1s IDR anti-drop keyframes");
+    assert!(wifi_inst_args.contains(&"--render-driver=direct3d11".to_string()));
 
     let mirror_args = build_mirror_args_with_options(
         "SER_1",
@@ -4209,6 +4225,8 @@ fn test_scrcpy_comfort_options_and_av1_codec() {
         false,
         &comfort,
     );
+    assert!(mirror_args.contains(&"--render-driver=direct3d11".to_string()));
+    assert!(!mirror_args.contains(&"--video-codec-options=i-frame-interval=1".to_string()));
     assert!(mirror_args.contains(&"--audio-source=playback".to_string()));
     assert!(mirror_args.contains(&"--audio-dup".to_string()));
     assert!(mirror_args.contains(&"--crop=1920:1080:10:20".to_string()));

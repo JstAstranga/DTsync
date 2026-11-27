@@ -761,7 +761,7 @@ export const SettingsPanel: React.FC = () => {
                 helpId="low-latency-idr"
                 helpText={t(
                   'tip_low_latency_idr',
-                  'Envoie une image complète chaque seconde. En cas de micro-coupure Wi-Fi, l’image redevient nette en 1 s au lieu de rester figée.',
+                  'En Wi-Fi uniquement, envoie une image complète chaque seconde pour éviter les images figées après micro-coupure (ignoré sur câble USB pour une fluidité maximale).',
                 )}
                 openHelpId={openHelpId}
                 onToggleHelp={toggleHelpTip}
@@ -779,7 +779,7 @@ export const SettingsPanel: React.FC = () => {
                 helpId="render-d3d11"
                 helpText={t(
                   'tip_render_d3d11',
-                  'Utilise directement la carte graphique Windows (Direct3D) pour un affichage plus fluide. Laissez activé sauf écran noir sur ancien PC.',
+                  'Active Direct3D 11 + décodage matériel D3D11VA zéro-copie sous Windows pour une fluidité optimale. Laissez activé sauf écran noir sur ancien PC.',
                 )}
                 openHelpId={openHelpId}
                 onToggleHelp={toggleHelpTip}
