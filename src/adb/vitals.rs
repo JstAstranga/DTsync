@@ -11,11 +11,13 @@ static WIFI_LATENCY_CACHE: Mutex<Option<HashMap<String, (std::time::Instant, u32
 struct CachedStaticVitals {
     fetched_at: std::time::Instant,
     sdk: Option<u32>,
+    target_protect_val: &'static str,
     is_battery_protected_80: bool,
     usb_speed: Option<String>,
 }
 
 static VITALS_STATIC_CACHE: Mutex<Option<HashMap<String, CachedStaticVitals>>> = Mutex::new(None);
+static LEARNED_MAX_PROTECT_VALUE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
 
 pub fn invalidate_vitals_cache(serial: &str) {
     if let Ok(mut g) = VITALS_STATIC_CACHE.lock()
@@ -160,22 +162,80 @@ pub fn parse_usb_speed(speed_output: &str) -> Option<String> {
     }
 }
 
-pub fn is_battery_protection_active(raw: &str, sdk: Option<u32>) -> bool {
-    let trimmed = raw.trim();
-    if sdk.is_some_and(|v| v >= 34) {
-        // Samsung One UI 6.1+ (Android 14+): "3" = Maximum (80%), "1" = Basic (95-100%)
-        trimmed == "3"
-    } else {
-        trimmed == "1" || trimmed == "3"
-    }
-}
-
-pub fn battery_protection_target_value(sdk: Option<u32>) -> &'static str {
-    if sdk.is_some_and(|v| v >= 34) {
+pub fn detect_maximum_protect_value(
+    sdk: Option<u32>,
+    oneui: Option<u32>,
+    default_val: Option<&str>,
+) -> &'static str {
+    // On One UI 7/8/9 (SDK >= 35, oneui >= 70000, or battery_protection_default_value == "3"),
+    // Samsung swapped the Basic/Maximum enum values:
+    // "1" = Maximum (80% OPTION), "2" = Adaptive, "3"/"4" = Basic (100% / recharge 95%).
+    // On One UI 6.1 (SDK 34 without default_val == "3"), "3" = Maximum and "1" = Basic.
+    // On One UI <= 6.0 (SDK <= 33), "1" = Protect battery (85%).
+    if default_val.is_some_and(|v| v.trim() == "3")
+        || oneui.is_some_and(|v| v >= 70000)
+        || sdk.is_some_and(|v| v >= 35)
+    {
+        "1"
+    } else if sdk == Some(34) {
         "3"
     } else {
         "1"
     }
+}
+
+pub fn battery_protection_target_value(sdk: Option<u32>) -> &'static str {
+    detect_maximum_protect_value(sdk, None, None)
+}
+
+pub fn is_battery_protection_active_with_target(raw: &str, expected_max: &str) -> bool {
+    raw.trim() == expected_max
+}
+
+pub fn is_battery_protection_active(raw: &str, sdk: Option<u32>) -> bool {
+    let target = battery_protection_target_value(sdk);
+    is_battery_protection_active_with_target(raw, target)
+}
+
+/// Checks whether Samsung's `dumpsys battery` [EventLogBuffer] shows that the just-applied
+/// threshold was rejected because `tested_mode` is NOT the firmware's MaximumMode.
+pub fn is_maximum_mode_rejected(dumpsys_out: &str, tested_mode: &str) -> bool {
+    let mut in_event_buf = false;
+    let mut last_event_line: Option<&str> = None;
+    for line in dumpsys_out.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[EventLogBuffer]" {
+            in_event_buf = true;
+            continue;
+        }
+        if in_event_buf {
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                break;
+            }
+            if !trimmed.is_empty() {
+                last_event_line = Some(trimmed);
+            }
+        }
+    }
+    let marker = format!("when not MaximumMode:{}", tested_mode.trim());
+    last_event_line.is_some_and(|line| line.contains(&marker))
+}
+
+fn learned_max_protect_for(serial: &str) -> Option<&'static str> {
+    LEARNED_MAX_PROTECT_VALUE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(serial).copied())
+}
+
+fn record_learned_max_protect(serial: &str, val: &'static str) {
+    let mut guard = LEARNED_MAX_PROTECT_VALUE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(serial.to_string(), val);
 }
 
 impl AdbClient {
@@ -210,7 +270,9 @@ impl AdbClient {
             batch_cmd.push_str(
                 "; echo '===DTSYNC_V==='; settings get global protect_battery 2>/dev/null; \
                  echo '===DTSYNC_V==='; getprop ro.build.version.sdk 2>/dev/null; \
-                 echo '===DTSYNC_V==='; cat /sys/class/android_usb/android0/speed 2>/dev/null",
+                 echo '===DTSYNC_V==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; \
+                 echo '===DTSYNC_V==='; getprop ro.build.version.oneui 2>/dev/null; \
+                 echo '===DTSYNC_V==='; settings get global battery_protection_default_value 2>/dev/null",
             );
         }
         batch_cmd.push_str("; true");
@@ -222,12 +284,17 @@ impl AdbClient {
         let stat_res: Result<String> = Ok(sections.get(2).copied().unwrap_or_default().to_string());
         let gpu_res: Result<String> = Ok(sections.get(3).copied().unwrap_or_default().to_string());
         let (sdk_opt, is_protected_80, usb_speed_opt) = if let Some(ref c) = cached_static {
+            let _ = c.target_protect_val;
             (c.sdk, c.is_battery_protected_80, c.usb_speed.clone())
         } else {
             let prot_raw = sections.get(4).copied().unwrap_or_default();
             let sdk = sections.get(5).and_then(|s| s.trim().parse::<u32>().ok());
-            let protected = is_battery_protection_active(prot_raw, sdk);
             let usb_spd = parse_usb_speed(sections.get(6).copied().unwrap_or_default());
+            let oneui = sections.get(7).and_then(|s| s.trim().parse::<u32>().ok());
+            let def_val = sections.get(8).copied();
+            let target_val = learned_max_protect_for(serial)
+                .unwrap_or_else(|| detect_maximum_protect_value(sdk, oneui, def_val));
+            let protected = is_battery_protection_active_with_target(prot_raw, target_val);
             if !batch_out.is_empty() {
                 let mut guard = VITALS_STATIC_CACHE.lock().unwrap_or_else(|p| p.into_inner());
                 guard.get_or_insert_with(HashMap::new).insert(
@@ -235,6 +302,7 @@ impl AdbClient {
                     CachedStaticVitals {
                         fetched_at: std::time::Instant::now(),
                         sdk,
+                        target_protect_val: target_val,
                         is_battery_protected_80: protected,
                         usb_speed: usb_spd.clone(),
                     },
@@ -416,32 +484,75 @@ impl AdbClient {
         vitals
     }
 
+    async fn read_battery_protection_profile(
+        &self,
+        serial: &str,
+    ) -> (String, Option<u32>, &'static str, String, String) {
+        let cmd = "getprop ro.product.manufacturer 2>/dev/null; echo '===P==='; \
+                   getprop ro.build.version.sdk 2>/dev/null; echo '===P==='; \
+                   getprop ro.build.version.oneui 2>/dev/null; echo '===P==='; \
+                   settings get global battery_protection_default_value 2>/dev/null; echo '===P==='; \
+                   settings get global protect_battery 2>/dev/null; echo '===P==='; \
+                   settings get global battery_protection_threshold 2>/dev/null";
+        let raw = self.shell_async(serial, &[cmd]).await.unwrap_or_default();
+        let parts: Vec<&str> = raw.split("===P===").collect();
+        let mfg = parts.first().map(|s| s.trim().to_string()).unwrap_or_default();
+        let sdk = parts.get(1).and_then(|s| s.trim().parse::<u32>().ok());
+        let oneui = parts.get(2).and_then(|s| s.trim().parse::<u32>().ok());
+        let def_val = parts.get(3).copied();
+        let cur_prot = parts.get(4).map(|s| s.trim().to_string()).unwrap_or_default();
+        let cur_thresh = parts.get(5).map(|s| s.trim().to_string()).unwrap_or_default();
+        let max_target = learned_max_protect_for(serial)
+            .unwrap_or_else(|| detect_maximum_protect_value(sdk, oneui, def_val));
+        (mfg, sdk, max_target, cur_prot, cur_thresh)
+    }
+
     pub async fn set_battery_protection_80(&self, serial: &str, enabled: bool) -> Result<bool> {
-        let mfg = self
-            .shell_async(serial, &["getprop", "ro.product.manufacturer"])
-            .await
-            .unwrap_or_default();
-        let mfg_trim = mfg.trim();
+        let (mfg_trim, _sdk, max_target, cur_prot, cur_thresh) =
+            self.read_battery_protection_profile(serial).await;
         if !mfg_trim.is_empty() && !mfg_trim.to_lowercase().contains("samsung") {
             anyhow::bail!(
                 "La Limite Charge 80% est réservée aux appareils Samsung One UI ({} détecté). Utilisez la limite de charge dans les paramètres batterie de votre tablette.",
                 mfg_trim
             );
         }
-        let sdk = self
-            .shell_async(serial, &["getprop", "ro.build.version.sdk"])
-            .await
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok());
-        let new_val = if enabled {
-            battery_protection_target_value(sdk)
+
+        if enabled {
+            // Strict idempotency: never rewrite protect_battery if already in Maximum 80% mode
+            if cur_prot == max_target && cur_thresh == "80" {
+                invalidate_vitals_cache(serial);
+                return Ok(true);
+            }
+            self.shell_async(serial, &["settings", "put", "global", "protect_battery", max_target]).await?;
+            let _ = self
+                .shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
+                .await;
+
+            // Single hardware proof check: if BatteryService rejects threshold because tested_mode != MaximumMode,
+            // auto-flip once between "1" and "3" and cache the verified value for this device.
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            if let Ok(dumpsys_out) = self.shell_async(serial, &["dumpsys", "battery"]).await
+                && is_maximum_mode_rejected(&dumpsys_out, max_target)
+            {
+                let fallback = if max_target == "1" { "3" } else { "1" };
+                record_learned_max_protect(serial, fallback);
+                self.shell_async(serial, &["settings", "put", "global", "protect_battery", fallback]).await?;
+                let _ = self
+                    .shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
+                    .await;
+            }
         } else {
-            "0"
-        };
-        self.shell_async(serial, &["settings", "put", "global", "protect_battery", new_val]).await?;
-        let _ = self.shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"]).await;
+            if cur_prot == "0" {
+                invalidate_vitals_cache(serial);
+                return Ok(false);
+            }
+            self.shell_async(serial, &["settings", "put", "global", "protect_battery", "0"]).await?;
+        }
+
         invalidate_vitals_cache(serial);
-        Ok(self.get_battery_protection(serial).await)
+        let (_, _, verified_target, new_prot, _) = self.read_battery_protection_profile(serial).await;
+        let active_target = learned_max_protect_for(serial).unwrap_or(verified_target);
+        Ok(is_battery_protection_active_with_target(&new_prot, active_target))
     }
 
     pub async fn toggle_battery_protection_80(&self, serial: &str) -> Result<bool> {
@@ -450,14 +561,7 @@ impl AdbClient {
     }
 
     pub async fn get_battery_protection(&self, serial: &str) -> bool {
-        let sdk = self
-            .shell_async(serial, &["getprop", "ro.build.version.sdk"])
-            .await
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok());
-        if let Ok(out) = self.shell_async(serial, &["settings", "get", "global", "protect_battery"]).await {
-            return is_battery_protection_active(&out, sdk);
-        }
-        false
+        let (_, _, max_target, cur_prot, _) = self.read_battery_protection_profile(serial).await;
+        is_battery_protection_active_with_target(&cur_prot, max_target)
     }
 }

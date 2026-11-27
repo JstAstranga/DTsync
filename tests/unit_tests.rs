@@ -3638,14 +3638,34 @@ fn test_almanax_utf8_truncation_entities_and_offline_reconstruction() {
 #[test]
 fn test_samsung_oneui_61_and_legacy_battery_protection_mapping() {
     use dtsync::adb::vitals::{
-        battery_protection_target_value, is_battery_protection_active, parse_battery_temperature, parse_usb_speed,
+        battery_protection_target_value, detect_maximum_protect_value, is_battery_protection_active,
+        is_maximum_mode_rejected, parse_battery_temperature, parse_usb_speed,
     };
 
-    assert_eq!(battery_protection_target_value(Some(35)), "3");
+    // One UI 6.1 (SDK 34, without default_value=3) uses "3" for Maximum 80%
+    assert_eq!(battery_protection_target_value(Some(34)), "3");
+    assert!(is_battery_protection_active("3", Some(34)));
+    assert!(!is_battery_protection_active("1", Some(34)));
+
+    // One UI 7 / 8 / 9 (SDK 35+ or oneui >= 70000 or battery_protection_default_value=3) uses "1" for Maximum 80%
+    assert_eq!(battery_protection_target_value(Some(35)), "1");
+    assert_eq!(detect_maximum_protect_value(Some(34), Some(70000), None), "1");
+    assert_eq!(detect_maximum_protect_value(Some(34), None, Some("3")), "1");
+    assert!(is_battery_protection_active("1", Some(35)));
+    assert!(!is_battery_protection_active("3", Some(35)), "One UI 7+ '3' is Basic (100% / 95% recharge), not 80% Limit");
+
+    // Legacy One UI <= 6.0 (SDK <= 33) uses "1"
     assert_eq!(battery_protection_target_value(Some(33)), "1");
-    assert!(is_battery_protection_active("3", Some(35)));
-    assert!(!is_battery_protection_active("1", Some(35)), "One UI 6.1+ '1' is Basic (95-100%), not 80% Limit");
     assert!(is_battery_protection_active("1", Some(33)));
+
+    // Verify dumpsys EventLogBuffer fallback detection for non-MaximumMode rejection
+    let rejected_dumpsys = "[EventLogBuffer]\n11-27 16:28:55.838  80 => 80\n11-27 16:28:55.838  fail -protectionThreshold cannot be delivered when not MaximumMode:3\n[SleepChargingLogBuffer]\n";
+    assert!(is_maximum_mode_rejected(rejected_dumpsys, "3"));
+    assert!(!is_maximum_mode_rejected(rejected_dumpsys, "1"));
+
+    let accepted_dumpsys = "[EventLogBuffer]\n11-27 16:28:55.838  fail -protectionThreshold cannot be delivered when not MaximumMode:3\n11-27 17:31:00.100  80 => 80\n[SleepChargingLogBuffer]\n";
+    assert!(!is_maximum_mode_rejected(accepted_dumpsys, "1"));
+
     assert_eq!(parse_battery_temperature("temperature: 750"), Some(75.0));
     assert_eq!(parse_usb_speed("high-speed\n"), Some("USB 2.0".to_string()));
 }
@@ -3906,11 +3926,12 @@ fn test_parse_music_audio_state_and_media_session_volume() {
 
 #[test]
 fn test_sdk37_battery_protection_and_version_alignment() {
-    use dtsync::adb::vitals::{battery_protection_target_value, is_battery_protection_active};
+    use dtsync::adb::vitals::{battery_protection_target_value, detect_maximum_protect_value, is_battery_protection_active};
 
-    assert_eq!(battery_protection_target_value(Some(37)), "3");
-    assert!(is_battery_protection_active("3", Some(37)));
-    assert!(!is_battery_protection_active("1", Some(37)));
+    assert_eq!(battery_protection_target_value(Some(37)), "1");
+    assert_eq!(detect_maximum_protect_value(Some(37), Some(90000), Some("3")), "1");
+    assert!(is_battery_protection_active("1", Some(37)));
+    assert!(!is_battery_protection_active("3", Some(37)));
     assert!(!is_battery_protection_active("0", Some(37)));
 
     let cargo_toml = include_str!("../Cargo.toml");
