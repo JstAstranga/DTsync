@@ -395,6 +395,18 @@ function parseLogEntry(id: number, raw: string): LogEntry {
   const time = now.toLocaleTimeString('fr-FR', { hour12: false });
   const upper = raw.toUpperCase();
 
+  if (upper.includes('[CODEC-AUTO]') || upper.includes('NE SUPPORTE PAS LE CODEC') || upper.includes('BASCULE AUTOMATIQUE VERS H.264')) {
+    return {
+      id,
+      time,
+      tag: 'CODEC',
+      tagClass: 'bg-violet-500/20 text-violet-300 border border-violet-500/40',
+      lineClass: 'text-violet-200 font-medium',
+      text: raw,
+      categories: ['all', 'system', 'alert'],
+      lastLineColor: '#A78BFA',
+    };
+  }
   if (upper.includes('INITIATIVE')) {
     return {
       id,

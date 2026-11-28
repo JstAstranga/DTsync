@@ -7,7 +7,7 @@ import type { LogCategory } from '../types/dtsync';
 function formatLogForBeginner(text: string): string {
   return text
     .replace(
-      /^(?:\[(?:SUCCESS|INFO|WARN|ERROR|ACTION|DISCONNECT|TEAM|SCRCPY|AFFICHAGE|OAUTH|QR-CODE|AUTO-CONNECT|INITIATIVE|DTSync|mirror-err|scrcpy-err|mirror|scrcpy)\]\s*)+(?:ERROR:\s*)?/i,
+      /^(?:\[(?:SUCCESS|INFO|WARN|ERROR|ACTION|DISCONNECT|TEAM|SCRCPY|AFFICHAGE|OAUTH|QR-CODE|AUTO-CONNECT|INITIATIVE|CODEC-AUTO|DTSync|mirror-err|scrcpy-err|mirror|scrcpy)\]\s*)+(?:ERROR:\s*)?/i,
       '',
     )
     .trim();

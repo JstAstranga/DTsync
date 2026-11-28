@@ -307,6 +307,17 @@ describe('DTSync App rendered UI & accessibility', () => {
         device_serial: 'USB_S10',
         serial: 'USB_S10',
       });
+
+      // Highlighted CODEC fallback badge in log drawer
+      act(() => {
+        const logWin = window as unknown as { appendLog?: (msg: string) => void };
+        logWin.appendLog?.(
+          '[CODEC-AUTO] Cette tablette (SM-T220) ne supporte pas le codec H.265 (HEVC). Bascule automatique vers H.264...',
+        );
+      });
+      const logDrawer = container.querySelector('#log-drawer');
+      expect(logDrawer?.textContent).toContain('CODEC');
+      expect(logDrawer?.textContent).toContain('ne supporte pas le codec H.265');
     } finally {
       win.chrome = prevChrome;
     }

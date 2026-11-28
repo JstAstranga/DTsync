@@ -291,7 +291,7 @@ impl ScrcpyManager {
             let bad_label = if bad_codec == "h265" { "H.265 (HEVC)" } else { "AV1" };
             let _ = tx
                 .send(format!(
-                    "[INFO] Cette tablette ({}) ne supporte pas le codec {} : utilisation automatique de H.264.",
+                    "[CODEC-AUTO] Cette tablette ({}) ne supporte pas le codec {} : utilisation automatique de H.264.",
                     dev_label, bad_label
                 ))
                 .await;
