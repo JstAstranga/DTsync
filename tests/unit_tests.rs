@@ -4313,6 +4313,57 @@ fn test_quick_shortcuts_and_tray_setting() {
     assert!(!is_minimize_to_tray_enabled());
 }
 
+#[test]
+fn test_unsupported_encoder_detection_and_per_device_h264_fallback() {
+    use dtsync::adb::AdbClient;
+    use dtsync::scrcpy::ScrcpyManager;
+
+    assert_eq!(
+        ScrcpyManager::detect_unsupported_video_encoder(
+            "[server] ERROR: Could not create default video encoder for h265"
+        ),
+        Some("h265")
+    );
+    assert_eq!(
+        ScrcpyManager::detect_unsupported_video_encoder(
+            "java.lang.IllegalArgumentException: Failed to initialize video/hevc, error 0xfffffffe (NAME_NOT_FOUND)"
+        ),
+        Some("h265")
+    );
+    assert_eq!(
+        ScrcpyManager::detect_unsupported_video_encoder(
+            "[server] ERROR: Could not create default video encoder for av1"
+        ),
+        Some("av1")
+    );
+    assert_eq!(
+        ScrcpyManager::detect_unsupported_video_encoder("[server] INFO: Device connected"),
+        None
+    );
+
+    let adb = AdbClient::discover().expect("ADB discoverable");
+    let mgr = ScrcpyManager::new(adb).expect("ScrcpyManager init");
+
+    assert_eq!(mgr.resolve_codec_for_device("192.168.1.52:43877", "h265"), ("h265", None));
+    assert!(mgr.mark_device_codec_unsupported("192.168.1.52:43877", "h265"));
+    assert!(!mgr.mark_device_codec_unsupported("192.168.1.52:43877", "h265"));
+
+    // SM-T220 (same Wi-Fi IP even across port change) falls back to h264, while another tablet keeps h265
+    assert_eq!(
+        mgr.resolve_codec_for_device("192.168.1.52:39000", "h265"),
+        ("h264", Some("h265"))
+    );
+    assert_eq!(
+        mgr.resolve_codec_for_device("USBSERIAL01", "h265"),
+        ("h265", None)
+    );
+    // AV1 remains selectable unless AV1 itself fails on that device
+    assert_eq!(
+        mgr.resolve_codec_for_device("192.168.1.52:39000", "av1"),
+        ("av1", None)
+    );
+}
+
 
 
 

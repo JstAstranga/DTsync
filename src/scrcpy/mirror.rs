@@ -96,7 +96,21 @@ impl ScrcpyManager {
 
         let preset = *self.preset.lock().unwrap_or_else(|p| p.into_inner());
         let display_preset = *self.display_preset.lock().unwrap_or_else(|p| p.into_inner());
-        let video_codec = self.get_video_codec();
+        let requested_codec = self.get_video_codec();
+        let (effective_codec, fallback_from) = self.resolve_codec_for_device(&target_serial, &requested_codec);
+        let video_codec = effective_codec.to_string();
+        if let Some(bad_codec) = fallback_from
+            && let Some(ref tx) = log_tx
+        {
+            let dev_label = if target_serial.is_empty() { "Tablette" } else { &target_serial };
+            let bad_label = if bad_codec == "h265" { "H.265 (HEVC)" } else { "AV1" };
+            let _ = tx
+                .send(format!(
+                    "[INFO] Cette tablette ({}) ne supporte pas le codec {} : utilisation automatique de H.264.",
+                    dev_label, bad_label
+                ))
+                .await;
+        }
         let physical_keyboard = self.is_physical_keyboard_enabled();
         let comfort = self.get_comfort_options();
 
@@ -158,7 +172,11 @@ impl ScrcpyManager {
             QualityPreset::Eco => 30,
         };
         let res_label = if display_preset == DisplayModePreset::Tablet2K { "2K (Tablette Haut de Gamme)" } else if display_preset == DisplayModePreset::Tablet1080p { "Full HD 1080p" } else if display_preset == DisplayModePreset::Tablet4_3 { "16:10" } else if display_preset == DisplayModePreset::Phone900p { "900p" } else if display_preset == DisplayModePreset::Phone720p { "720p" } else { "1080p" };
-        let codec_display = if video_codec == "h265" { "H.265" } else { "H.264" };
+        let codec_display = match video_codec.as_str() {
+            "h265" => "H.265",
+            "av1" => "AV1",
+            _ => "H.264",
+        };
         let dev_label = if target_serial.is_empty() { "Tablette".to_string() } else { target_serial.clone() };
 
         if let Some(ref tx) = log_tx {
@@ -222,13 +240,24 @@ impl ScrcpyManager {
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        let encoder_unsupported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let log_tx_err = log_tx.clone();
         let log_tx_out = log_tx.clone();
+        let mgr_err = self.clone();
+        let ser_err = target_serial.clone();
+        let enc_flag_err = encoder_unsupported.clone();
 
         if let Some(err) = stderr {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(err).lines();
                 while let Ok(Some(line)) = reader.next_line().await {
+                    if mgr_err
+                        .check_and_mark_unsupported_encoder(&line, &ser_err, &log_tx_err)
+                        .await
+                        .is_some()
+                    {
+                        enc_flag_err.store(true, std::sync::atomic::Ordering::Release);
+                    }
                     let is_fps = line.contains(" fps") || line.contains("fps=");
                     if is_fps {
                         if let Some(fps_val) = extract_fps_value(&line)
@@ -269,6 +298,8 @@ impl ScrcpyManager {
         let log_tx_watcher = log_tx.clone();
         let scrcpy_mgr_watcher = self.clone();
         let serial_watcher = target_serial.clone();
+        let codec_watcher = video_codec.clone();
+        let enc_flag_watch = encoder_unsupported;
 
         tokio::spawn(async move {
             let status = child.wait().await;
@@ -281,6 +312,32 @@ impl ScrcpyManager {
             let was_user_stopped = scrcpy_mgr_watcher.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             let exit_code = status.as_ref().ok().and_then(|s| s.code());
             let is_clean_exit = was_user_stopped || exit_code == Some(0);
+
+            if !is_clean_exit && codec_watcher != "h264" {
+                tokio::time::sleep(tokio::time::Duration::from_millis(80)).await;
+                if enc_flag_watch.load(std::sync::atomic::Ordering::Acquire) {
+                    scrcpy_mgr_watcher
+                        .mirror_retry_state
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&serial_watcher);
+                    let still_connected = serial_watcher.is_empty()
+                        || scrcpy_mgr_watcher
+                            .adb
+                            .list_devices_async()
+                            .await
+                            .map(|devs| devs.iter().any(|d| d.serial == serial_watcher))
+                            .unwrap_or(false);
+                    if still_connected
+                        && let Ok(()) = Box::pin(
+                            scrcpy_mgr_watcher.launch_mirror(&serial_watcher, log_tx_watcher.clone()),
+                        )
+                        .await
+                    {
+                        return;
+                    }
+                }
+            }
 
             let backoff_ms = if !is_clean_exit {
                 scrcpy_mgr_watcher

@@ -47,6 +47,7 @@ pub struct ScrcpyManager {
     pub oauth_registry: Arc<Mutex<crate::adb::oauth::OAuthRouterRegistry>>,
     pub auto_connect_cooldown_until: Arc<Mutex<Option<std::time::Instant>>>,
     pub comfort_options: Arc<Mutex<ScrcpyComfortOptions>>,
+    pub device_unsupported_codecs: Arc<Mutex<HashMap<String, std::collections::HashSet<String>>>>,
 }
 
 impl ScrcpyManager {
@@ -165,7 +166,81 @@ impl ScrcpyManager {
             oauth_registry: Arc::new(Mutex::new(HashMap::new())),
             auto_connect_cooldown_until: Arc::new(Mutex::new(None)),
             comfort_options: Arc::new(Mutex::new(ScrcpyComfortOptions::default())),
+            device_unsupported_codecs: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    fn device_codec_cache_key(serial: &str) -> String {
+        let trimmed = serial.trim();
+        if trimmed.contains(':') && let Some((ip, _)) = trimmed.split_once(':') {
+            return ip.trim().to_string();
+        }
+        trimmed.to_string()
+    }
+
+    pub fn detect_unsupported_video_encoder(line: &str) -> Option<&'static str> {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("could not create default video encoder for h265")
+            || lower.contains("could not create default video encoder for hevc")
+            || lower.contains("failed to initialize video/hevc")
+        {
+            return Some("h265");
+        }
+        if lower.contains("could not create default video encoder for av1")
+            || lower.contains("failed to initialize video/av01")
+        {
+            return Some("av1");
+        }
+        None
+    }
+
+    pub fn mark_device_codec_unsupported(&self, serial: &str, codec: &str) -> bool {
+        let norm = builder::normalize_video_codec(codec);
+        if norm == "h264" {
+            return false;
+        }
+        let key = Self::device_codec_cache_key(serial);
+        let mut map = self.device_unsupported_codecs.lock().unwrap_or_else(|p| p.into_inner());
+        map.entry(key).or_default().insert(norm.to_string())
+    }
+
+    pub fn resolve_codec_for_device(&self, serial: &str, requested: &str) -> (&'static str, Option<&'static str>) {
+        let norm = builder::normalize_video_codec(requested);
+        if norm == "h264" {
+            return ("h264", None);
+        }
+        let key = Self::device_codec_cache_key(serial);
+        let map = self.device_unsupported_codecs.lock().unwrap_or_else(|p| p.into_inner());
+        let is_unsupported = map
+            .get(&key)
+            .or_else(|| map.get(serial.trim()))
+            .is_some_and(|set| set.contains(norm));
+        if is_unsupported {
+            ("h264", Some(norm))
+        } else {
+            (norm, None)
+        }
+    }
+
+    pub(crate) async fn check_and_mark_unsupported_encoder(
+        &self,
+        line: &str,
+        serial: &str,
+        tx: &Option<mpsc::Sender<String>>,
+    ) -> Option<&'static str> {
+        let bad = Self::detect_unsupported_video_encoder(line)?;
+        let newly_marked = self.mark_device_codec_unsupported(serial, bad);
+        if newly_marked && let Some(t) = tx {
+            let dev_label = if serial.is_empty() { "Tablette" } else { serial };
+            let codec_label = if bad == "h265" { "H.265 (HEVC)" } else { "AV1" };
+            let _ = t
+                .send(format!(
+                    "[WARN] Cette tablette ({}) ne supporte pas le codec {}. Bascule automatique vers H.264...",
+                    dev_label, codec_label
+                ))
+                .await;
+        }
+        Some(bad)
     }
 
     pub fn set_preset(&self, preset: QualityPreset) { *self.preset.lock().unwrap_or_else(|p| p.into_inner()) = preset; }

@@ -195,14 +195,15 @@ impl ScrcpyManager {
         self.launch_instance_with_slot(serial, user_id, account_name, slot, log_tx).await
     }
 
-    pub async fn launch_instance_with_slot(
-        &self,
-        serial: &str,
+    pub fn launch_instance_with_slot<'a>(
+        &'a self,
+        serial: &'a str,
         user_id: u32,
-        account_name: &str,
+        account_name: &'a str,
         slot: u8,
         log_tx: Option<mpsc::Sender<String>>,
-    ) -> Result<()> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
         let instance_key = (serial.to_string(), user_id);
         let already_running = {
             let mut dev_procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
@@ -275,12 +276,26 @@ impl ScrcpyManager {
         *self.default_serial.lock().unwrap_or_else(|p| p.into_inner()) = Some(serial.to_string());
 
         let preset = *self.preset.lock().unwrap_or_else(|p| p.into_inner());
-        let video_codec = self.get_video_codec();
+        let requested_codec = self.get_video_codec();
+        let (effective_codec, fallback_from) = self.resolve_codec_for_device(serial, &requested_codec);
+        let video_codec = effective_codec.to_string();
         let codec_display = match video_codec.as_str() {
             "h265" => "H.265",
             "av1" => "AV1",
             _ => "H.264",
         };
+        if let Some(bad_codec) = fallback_from
+            && let Some(ref tx) = log_tx
+        {
+            let dev_label = if serial.is_empty() { "Tablette" } else { serial };
+            let bad_label = if bad_codec == "h265" { "H.265 (HEVC)" } else { "AV1" };
+            let _ = tx
+                .send(format!(
+                    "[INFO] Cette tablette ({}) ne supporte pas le codec {} : utilisation automatique de H.264.",
+                    dev_label, bad_label
+                ))
+                .await;
+        }
         let display_preset = *self.display_preset.lock().unwrap_or_else(|p| p.into_inner());
         let camera_zoom = *self.camera_zoom.lock().unwrap_or_else(|p| p.into_inner());
         let physical_keyboard = self.is_physical_keyboard_enabled();
@@ -428,6 +443,7 @@ impl ScrcpyManager {
 
         let stdout = child.stdout.take().context("Failed to capture scrcpy stdout")?;
         let stderr = child.stderr.take();
+        let encoder_unsupported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         // Process watcher task
         let dev_act_watch = self.active_device_processes.clone();
@@ -435,6 +451,9 @@ impl ScrcpyManager {
         let tx_watch = log_tx.clone();
         let mgr_watch = self.clone();
         let ser_watch = serial.to_string();
+        let acc_watch = account_name.to_string();
+        let codec_watch = video_codec.clone();
+        let enc_flag_watch = encoder_unsupported.clone();
         tokio::spawn(async move {
             let status = child.wait().await;
             if let Some(pid) = child_pid_for_exit {
@@ -442,6 +461,34 @@ impl ScrcpyManager {
             }
             dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
             dev_disp_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
+
+            let exit_code = status.as_ref().ok().and_then(|s| s.code());
+            if exit_code != Some(0) && codec_watch != "h264" {
+                // Allow stderr reader a brief moment to process the MediaCodec failure line
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                if enc_flag_watch.load(std::sync::atomic::Ordering::Acquire) {
+                    let still_connected = ser_watch.is_empty()
+                        || mgr_watch
+                            .adb
+                            .list_devices_async()
+                            .await
+                            .map(|devs| devs.iter().any(|d| d.serial == ser_watch))
+                            .unwrap_or(false);
+                    if still_connected
+                        && let Ok(()) = Box::pin(mgr_watch.launch_instance_with_slot(
+                            &ser_watch,
+                            user_id,
+                            &acc_watch,
+                            slot,
+                            tx_watch.clone(),
+                        ))
+                        .await
+                    {
+                        return;
+                    }
+                }
+            }
+
             if let Some(ref tx) = tx_watch {
                 if !ser_watch.is_empty() {
                     let _ = tx.send(format!("[DEVICE_ACCOUNT_STATE] {} {} false", ser_watch, user_id)).await;
@@ -464,10 +511,18 @@ impl ScrcpyManager {
         let mgr_err = self.clone();
         let ser_err = serial.to_string();
         let tx_err = log_tx.clone();
+        let enc_flag_err = encoder_unsupported;
         if let Some(err) = stderr {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(err).lines();
                 while let Ok(Some(line)) = reader.next_line().await {
+                    if mgr_err
+                        .check_and_mark_unsupported_encoder(&line, &ser_err, &tx_err)
+                        .await
+                        .is_some()
+                    {
+                        enc_flag_err.store(true, std::sync::atomic::Ordering::Release);
+                    }
                     mgr_err.handle_scrcpy_output_line(&line, user_id, &ser_err, codec_display, &tx_err, true).await;
                 }
             });
@@ -484,5 +539,6 @@ impl ScrcpyManager {
         });
 
         Ok(())
+        })
     }
 }

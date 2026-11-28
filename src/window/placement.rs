@@ -110,10 +110,10 @@ pub fn is_auto_maximize_enabled() -> bool {
 }
 
 pub fn set_auto_maximize_enabled(enabled: bool) {
-    AUTO_MAXIMIZE_ENABLED.store(enabled, Ordering::Relaxed);
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut data = load_placements();
     data.auto_maximize = enabled;
+    AUTO_MAXIMIZE_ENABLED.store(enabled, Ordering::Relaxed);
     let _ = save_placements(&data);
 }
 
@@ -124,10 +124,10 @@ pub fn toggle_auto_maximize() -> bool {
 }
 
 pub fn set_layout_persistence_enabled(enabled: bool) {
-    LAYOUT_PERSISTENCE_ENABLED.store(enabled, Ordering::Relaxed);
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut data = load_placements();
     data.enabled = enabled;
+    LAYOUT_PERSISTENCE_ENABLED.store(enabled, Ordering::Relaxed);
     let _ = save_placements(&data);
 }
 
