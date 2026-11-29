@@ -238,7 +238,7 @@ describe('DTSync App rendered UI & accessibility', () => {
     fireEvent.click(detailBtn);
     const detailModal = container.querySelector('#almanax-detail-modal');
     expect(detailModal).not.toBeNull();
-    expect(detailModal?.parentElement?.classList.contains('modal-backdrop-clear')).toBe(true);
+    expect(detailModal?.parentElement?.classList.contains('modal-backdrop')).toBe(true);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(container.querySelector('#almanax-detail-modal')).toBeNull();
 
