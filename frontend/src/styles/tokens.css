@@ -458,7 +458,8 @@ pre,
 .almanax-drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(3, 5, 10, 0.55);
+  background: transparent;
+  backdrop-filter: none;
   z-index: 1000;
   opacity: 0;
   pointer-events: none;
@@ -529,6 +530,11 @@ pre,
   justify-content: center;
   z-index: 1050;
   padding: 20px;
+}
+
+.modal-backdrop.modal-backdrop-clear {
+  background: rgba(4, 6, 12, 0.25);
+  backdrop-filter: none;
 }
 
 .modal-panel {

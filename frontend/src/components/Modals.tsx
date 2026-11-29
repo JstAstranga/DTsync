@@ -1728,7 +1728,7 @@ export const Modals: React.FC = () => {
 
       {/* 9. Almanax Day Detail Modal */}
       {activeModal === 'almanax-detail' && selectedAlmanaxDay && (
-        <div className="modal-backdrop" onClick={closeModal}>
+        <div className="modal-backdrop modal-backdrop-clear" onClick={closeModal}>
           <div
             id="almanax-detail-modal"
             role="dialog"

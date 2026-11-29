@@ -234,6 +234,13 @@ describe('DTSync App rendered UI & accessibility', () => {
     const searchInput = container.querySelector('#almanax-tab-search') as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: 'Laine' } });
     expect(container.querySelector('#almanax-forecast-container')?.textContent).toContain('Laine');
+    const detailBtn = container.querySelector('#almanax-forecast-container button') as HTMLButtonElement;
+    fireEvent.click(detailBtn);
+    const detailModal = container.querySelector('#almanax-detail-modal');
+    expect(detailModal).not.toBeNull();
+    expect(detailModal?.parentElement?.classList.contains('modal-backdrop-clear')).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(container.querySelector('#almanax-detail-modal')).toBeNull();
 
     // 6. Manual timers in Daily tab
     fireEvent.click(container.querySelector('#tab-btn-daily') as HTMLButtonElement);
