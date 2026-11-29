@@ -5,6 +5,9 @@ import { classifyAlmanaxBonus, resolveAccountAlias, resolveAccountClass } from '
 
 afterEach(() => {
   cleanup();
+  window.localStorage?.removeItem('dtsync_lang');
+  if (window.inMemoryStorage) delete window.inMemoryStorage.dtsync_lang;
+  if (window.__INITIAL_APP_SETTINGS__) delete window.__INITIAL_APP_SETTINGS__.dtsync_lang;
 });
 
 describe('DTSync App rendered UI & accessibility', () => {
@@ -308,7 +311,7 @@ describe('DTSync App rendered UI & accessibility', () => {
         serial: 'USB_S10',
       });
 
-      // Highlighted CODEC fallback badge in log drawer
+      // Highlighted CODEC fallback badge in log drawer + live language switch + persistence
       act(() => {
         const logWin = window as unknown as { appendLog?: (msg: string) => void };
         logWin.appendLog?.(
@@ -318,6 +321,33 @@ describe('DTSync App rendered UI & accessibility', () => {
       const logDrawer = container.querySelector('#log-drawer');
       expect(logDrawer?.textContent).toContain('CODEC');
       expect(logDrawer?.textContent).toContain('ne supporte pas le codec H.265');
+
+      // Switch to EN: existing log translates immediately AND newly appended logs arrive in EN
+      posted.length = 0;
+      fireEvent.click(container.querySelector('#btn-lang-en') as HTMLButtonElement);
+      expect(posted).toContainEqual({
+        action: 'save_app_setting',
+        key: 'dtsync_lang',
+        value: 'en',
+      });
+      expect(logDrawer?.textContent).toContain('does not support H.265 (HEVC) codec');
+
+      act(() => {
+        const logWin = window as unknown as { appendLog?: (msg: string) => void };
+        logWin.appendLog?.(
+          '[SUCCESS] Dofus Touch lancé avec succès pour Compte 1 (com.ankama.dofustouch) sur affichage 113 !',
+        );
+      });
+      expect(logDrawer?.textContent).toContain(
+        'DOFUS Touch launched successfully for Account 1 (com.ankama.dofustouch) on display 113!',
+      );
+
+      // Switch to ES: all logs update live
+      fireEvent.click(container.querySelector('#btn-lang-es') as HTMLButtonElement);
+      expect(logDrawer?.textContent).toContain('no admite el códec H.265 (HEVC)');
+      expect(logDrawer?.textContent).toContain(
+        'DOFUS Touch iniciado con éxito para Cuenta 1 (com.ankama.dofustouch) en pantalla 113.',
+      );
     } finally {
       win.chrome = prevChrome;
     }

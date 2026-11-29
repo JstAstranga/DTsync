@@ -1,20 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
+import { translateLogMessage } from '../i18n/logTranslator';
 import { useDtsyncLogs } from '../hooks/useDtsyncIpc';
 import { IconCopy, IconDownload, IconSearch, IconTrash } from './Icons';
 import type { LogCategory } from '../types/dtsync';
 
-function formatLogForBeginner(text: string): string {
-  return text
-    .replace(
-      /^(?:\[(?:SUCCESS|INFO|WARN|ERROR|ACTION|DISCONNECT|TEAM|SCRCPY|AFFICHAGE|OAUTH|QR-CODE|AUTO-CONNECT|INITIATIVE|CODEC-AUTO|DTSync|mirror-err|scrcpy-err|mirror|scrcpy)\]\s*)+(?:ERROR:\s*)?/i,
-      '',
-    )
-    .trim();
-}
-
 export const FooterJournal: React.FC = () => {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const {
     logs,
     isLogsOpen,
@@ -65,25 +57,31 @@ export const FooterJournal: React.FC = () => {
   }, [setLogsHeight]);
 
   const handleCopyLogs = async () => {
-    const text = visibleLogs.map((l) => `[${l.time}] [${l.tag}] ${l.text}`).join('\n');
+    const text = visibleLogs
+      .map((l) => `[${l.time}] [${l.tag}] ${translateLogMessage(l.text, lang, technicalMode)}`)
+      .join('\n');
     try {
       await navigator.clipboard.writeText(text);
-      showToast('Journal copié dans le presse-papiers', 'success');
+      showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
     } catch {
-      showToast('Impossible de copier les logs', 'warn');
+      showToast(t('toast_log_copy_fail', 'Impossible de copier les logs'), 'warn');
     }
   };
 
   const handleExportLogs = () => {
-    const text = visibleLogs.map((l) => `[${l.time}] [${l.tag}] ${l.text}`).join('\n');
-    const blob = new Blob([text || 'Aucun événement'], { type: 'text/plain;charset=utf-8' });
+    const text = visibleLogs
+      .map((l) => `[${l.time}] [${l.tag}] ${translateLogMessage(l.text, lang, technicalMode)}`)
+      .join('\n');
+    const blob = new Blob([text || t('log_no_events', 'Aucun événement')], {
+      type: 'text/plain;charset=utf-8',
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `dtsync-journal-${new Date().toISOString().slice(0, 10)}.log`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Fichier journal téléchargé.', 'success');
+    showToast(t('toast_log_exported', 'Fichier journal téléchargé.'), 'success');
   };
 
   return (
@@ -171,7 +169,7 @@ export const FooterJournal: React.FC = () => {
                   ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
                   : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
-              title="Afficher les détails techniques ADB / scrcpy"
+              title={t('log_tech_title', 'Afficher les détails techniques ADB / scrcpy')}
             >
               {t('log_tech_btn', 'Technique')}
             </button>
@@ -190,7 +188,7 @@ export const FooterJournal: React.FC = () => {
               type="button"
               onClick={handleExportLogs}
               className="h-6 px-2 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center gap-1 cursor-pointer"
-              title="Exporter le journal au format .log"
+              title={t('log_export_title', 'Exporter le journal au format .log')}
             >
               <IconDownload size={11} />
               <span>.log</span>
@@ -222,7 +220,7 @@ export const FooterJournal: React.FC = () => {
                   {entry.tag}
                 </span>
                 <span className={`${entry.lineClass} break-words min-w-0`}>
-                  {technicalMode ? entry.text : formatLogForBeginner(entry.text)}
+                  {translateLogMessage(entry.text, lang, technicalMode)}
                 </span>
               </div>
             ))
@@ -247,7 +245,7 @@ export const FooterJournal: React.FC = () => {
           </span>
           <span className="selectable-text text-[var(--text-secondary)] truncate font-mono text-[11px]">
             {lastLog
-              ? `[${lastLog.time}] ${technicalMode ? lastLog.text : formatLogForBeginner(lastLog.text)}`
+              ? `[${lastLog.time}] ${translateLogMessage(lastLog.text, lang, technicalMode)}`
               : t('log_ready_msg', 'Prêt : en attente d’événements')}
           </span>
         </button>

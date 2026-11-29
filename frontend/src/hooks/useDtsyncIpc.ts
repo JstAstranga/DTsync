@@ -39,6 +39,7 @@ import type {
   VideoCodecId,
 } from '../types/dtsync';
 import { postIpcAction, safeGetStorage, safeSetStorage } from '../utils/storage';
+import { useI18n } from '../components/I18nProvider';
 
 export type ActiveModalId =
   | null
@@ -563,6 +564,9 @@ function readInitialScopedAliases(): Record<string, string> {
 }
 
 export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [activeRightTab, setActiveRightTabState] = useState<RightTabId>('quality');
   const [isAlmanaxDrawerOpen, setAlmanaxDrawerOpen] = useState(false);
   const [almanaxMultiplier, setAlmanaxMultiplier] = useState<number>(1);
@@ -1272,7 +1276,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? { device_serial: explicitSerial, serial: explicitSerial }
         : getTargetPayload();
       postIpcAction('screenshot_clipboard', payload);
-      showToast('Capture PNG copiée dans le presse-papier', 'success');
+      showToast(tRef.current('toast_png_copied', 'Capture PNG copiée dans le presse-papier'), 'success');
     },
     [getTargetPayload, showToast],
   );
@@ -1457,7 +1461,13 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       postIpcAction('set_background_throttling', { enabled: true });
     }
     postIpcAction('turn_screen_off', targetPayload);
-    showToast('Mode Confort Session activé (Écran OFF · Charge 80% · Éco FPS).', 'success');
+    showToast(
+      tRef.current(
+        'toast_comfort_enabled',
+        'Mode Confort Session activé (Écran OFF · Charge 80% · Éco FPS).',
+      ),
+      'success',
+    );
   }, [getTargetPayload, showToast]);
 
   const triggerPowerButton = useCallback(() => {
@@ -1466,12 +1476,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const triggerPurgeCache = useCallback(() => {
     postIpcAction('purge_cache', getTargetPayload());
-    showToast('Cache en cours de purge...', 'info');
+    showToast(tRef.current('toast_cache_purging', 'Cache en cours de purge...'), 'info');
   }, [getTargetPayload, showToast]);
 
   const triggerResetAdb = useCallback(() => {
     postIpcAction('reset_adb');
-    showToast('Serveur ADB réinitialisé', 'info');
+    showToast(tRef.current('toast_adb_reset', 'Serveur ADB réinitialisé'), 'info');
   }, [showToast]);
 
   const tileWindows = useCallback((mode: 'grid' | 'focus' = 'grid') => {
@@ -1480,7 +1490,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const resetPlacements = useCallback(() => {
     postIpcAction('reset_window_placements');
-    showToast('Positions mémorisées réinitialisées', 'success');
+    showToast(tRef.current('toast_placements_reset', 'Positions mémorisées réinitialisées'), 'success');
   }, [showToast]);
 
   const takeScreenshot = useCallback(
@@ -1976,7 +1986,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setDailyPlanner(next);
     safeSetStorage('dtsync_daily_planner', JSON.stringify(next));
-    showToast('Planificateur journalier réinitialisé', 'info');
+    showToast(tRef.current('toast_planner_reset', 'Planificateur journalier réinitialisé'), 'info');
   }, [showToast]);
 
   // Register global window.* callbacks ONCE on mount using stable callbacks + liveRef
@@ -1992,9 +2002,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (themeVal && typeof win.setAppTheme === 'function') {
         (win.setAppTheme as (t: string) => void)(themeVal);
       }
-      const langVal = settings.dtsync_lang || settings.krosmosync_lang || 'fr';
-      if (typeof win.setLanguage === 'function') {
-        (win.setLanguage as (l: LangCode) => void)(langVal as LangCode);
+      const langVal = settings.dtsync_lang || settings.krosmosync_lang;
+      if ((langVal === 'fr' || langVal === 'en' || langVal === 'es') && typeof win.setLanguage === 'function') {
+        (win.setLanguage as (l: LangCode) => void)(langVal);
       }
       const codecVal = settings.dtsync_video_codec || settings.dtsync_codec;
       if (codecVal === 'h264' || codecVal === 'h265' || codecVal === 'av1') setVideoCodec(codecVal);
@@ -2167,13 +2177,13 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (payload) {
         setCaptureStatus((prev) => {
           if (payload.last_screenshot_file && payload.last_screenshot_file !== prev.last_screenshot_file) {
-            showToast('Capture enregistrée.', 'success', 4800, [
-              { label: 'Ouvrir', onClick: () => postIpcAction('open_capture_file') },
-              { label: 'Dossier', onClick: () => postIpcAction('open_capture_dir') },
+            showToast(tRef.current('toast_capture_saved', 'Capture enregistrée.'), 'success', 4800, [
+              { label: tRef.current('btn_open', 'Ouvrir'), onClick: () => postIpcAction('open_capture_file') },
+              { label: tRef.current('btn_folder', 'Dossier'), onClick: () => postIpcAction('open_capture_dir') },
             ]);
           } else if (prev.is_recording && !payload.is_recording) {
-            showToast('Vidéo enregistrée avec succès.', 'success', 4800, [
-              { label: 'Dossier', onClick: () => postIpcAction('open_capture_dir') },
+            showToast(tRef.current('toast_video_saved', 'Vidéo enregistrée avec succès.'), 'success', 4800, [
+              { label: tRef.current('btn_folder', 'Dossier'), onClick: () => postIpcAction('open_capture_dir') },
             ]);
           }
           return payload;
@@ -2303,7 +2313,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     win.updateQrPairingStatus = (status: QrPairingStatus) => {
       setQrStatus(status || 'waiting');
       if (status === 'success') {
-        showToast('Appairage Wi-Fi QR réussi !', 'success');
+        showToast(tRef.current('toast_wifi_qr_ok', 'Appairage Wi-Fi QR réussi !'), 'success');
       }
     };
     win.updateLayoutPersistence = (enabled: boolean) => setIsLayoutPersistent(Boolean(enabled));

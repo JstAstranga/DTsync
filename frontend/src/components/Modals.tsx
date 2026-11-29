@@ -748,11 +748,11 @@ export const Modals: React.FC = () => {
                       type="button"
                       onClick={() => {
                         sendAction('clear_oauth_defaults');
-                        showToast('Préférences ADB réinitialisées', 'success');
+                        showToast(t('toast_adb_prefs_reset', 'Préférences ADB réinitialisées'), 'success');
                       }}
                       className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer shrink-0"
                     >
-                      Réinitialiser via ADB
+                      {t('btn_reset_adb_prefs', 'Réinitialiser via ADB')}
                     </button>
                   </div>
                   <p className="text-[12px] text-[var(--text-secondary)] leading-[1.55]">
@@ -1900,7 +1900,10 @@ export const Modals: React.FC = () => {
                   type="button"
                   onClick={() => {
                     sendAction('clear_oauth_defaults');
-                    showToast('Préférences Android réinitialisées via ADB', 'success');
+                    showToast(
+                      t('toast_android_prefs_reset', 'Préférences Android réinitialisées via ADB'),
+                      'success',
+                    );
                   }}
                   className="px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer flex items-center gap-1.5"
                 >
@@ -1908,7 +1911,7 @@ export const Modals: React.FC = () => {
                     <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
                     <path d="M3 3v5h5" />
                   </svg>
-                  <span>Réinitialiser via ADB</span>
+                  <span>{t('btn_reset_adb_prefs', 'Réinitialiser via ADB')}</span>
                 </button>
                 <button
                   type="button"
