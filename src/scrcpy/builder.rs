@@ -294,7 +294,8 @@ pub fn build_instance_args_with_options(
 
     let (display_arg, def_w_arg, def_h_arg) = match (display_preset, camera_zoom) {
         (DisplayModePreset::Tablet2K, CameraZoomMode::WideBlackBars) => {
-            ("--new-display=2960x1848/260", "--window-width=1600", "--window-height=1000")
+            // 315 DPI (~1503x939 dp): max dezoom within DOFUS Touch's ~1400x957 dp stage cap, eliminating 4-sided black borders
+            ("--new-display=2960x1848/315", "--window-width=1600", "--window-height=1000")
         }
         (DisplayModePreset::Tablet2K, CameraZoomMode::Normal) => {
             ("--new-display=2960x1848/340", "--window-width=1600", "--window-height=1000")

@@ -4364,6 +4364,40 @@ fn test_unsupported_encoder_detection_and_per_device_h264_fallback() {
     );
 }
 
+#[test]
+fn test_tablet2k_wide_black_bars_dpi_avoids_four_sided_letterboxing() {
+    use dtsync::scrcpy::builder::{build_instance_args, CameraZoomMode, DisplayModePreset, QualityPreset};
+
+    let args = build_instance_args(
+        "DEMO_USB_SERIAL_01",
+        0,
+        "Compte 1",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet2K,
+        CameraZoomMode::WideBlackBars,
+        true,
+    );
+    let disp = args
+        .iter()
+        .find(|a| a.starts_with("--new-display="))
+        .expect("must emit --new-display");
+    assert_eq!(disp, "--new-display=2960x1848/315");
+
+    // Verify logical dp height stays <= 960 dp (preventing DOFUS Touch top/bottom/side excess black borders)
+    let spec = disp.trim_start_matches("--new-display=");
+    let (res, dpi_str) = spec.split_once('/').unwrap();
+    let (_, h_str) = res.split_once('x').unwrap();
+    let height_px: f64 = h_str.parse().unwrap();
+    let dpi: f64 = dpi_str.parse().unwrap();
+    let logical_height_dp = height_px / (dpi / 160.0);
+    assert!(
+        logical_height_dp <= 950.0,
+        "Expected logical height <= 950 dp to avoid excess borders, got {:.1}",
+        logical_height_dp
+    );
+}
+
 
 
 
