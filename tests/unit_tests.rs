@@ -4702,7 +4702,7 @@ fn test_storage_atomic_write_and_archive_corrupt() {
 fn test_wave1_security_hardening_invariants() {
     let polling_src = include_str!("../src/polling.rs");
     let cap_src = include_str!("../src/capture/mod.rs");
-    let pkg_src = include_str!("../src/adb/packages.rs");
+    let pkg_src = include_str!("../src/adb/packages.rs").replace("\r\n", "\n");
     let oauth_src = include_str!("../src/adb/oauth.rs");
 
     assert!(polling_src.contains("resolve_system32_curl()"));
