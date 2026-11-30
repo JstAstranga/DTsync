@@ -39,11 +39,7 @@ pub fn record_pending_oauth_restore(serial: &str, paused_packages: &[String]) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-            let _ = std::fs::write(&path, &json);
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let _ = crate::storage::atomic_write_str(&path, &json);
     }
 }
 
@@ -63,12 +59,29 @@ pub fn clear_pending_oauth_restore(serial: &str) {
         if map.is_empty() {
             let _ = std::fs::remove_file(&path);
         } else if let Ok(json) = serde_json::to_string_pretty(&map) {
-            let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-                let _ = std::fs::write(&path, &json);
-                let _ = std::fs::remove_file(&tmp);
-            }
+            let _ = crate::storage::atomic_write_str(&path, &json);
         }
+    }
+}
+
+fn replace_pending_oauth_restore(serial: &str, remaining: &[String]) {
+    let Some(path) = pending_oauth_restore_path() else {
+        return;
+    };
+    let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map: HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if remaining.is_empty() {
+        map.remove(serial);
+    } else {
+        map.insert(serial.to_string(), remaining.to_vec());
+    }
+    if map.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    } else if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let _ = crate::storage::atomic_write_str(&path, &json);
     }
 }
 
@@ -456,11 +469,16 @@ impl AdbClient {
             return;
         }
         if let Ok(out) = self.shell(serial, &["pm", "list", "packages", "-d", "--user", "0"]) {
+            let mut all_ok = true;
             for pkg in parse_disabled_dofus_packages(&out) {
-                let _ = self.shell(serial, &["pm", "enable", "--user", "0", &pkg]);
+                if self.shell(serial, &["pm", "enable", "--user", "0", &pkg]).is_err() {
+                    all_ok = false;
+                }
+            }
+            if all_ok {
+                clear_pending_oauth_restore(serial);
             }
         }
-        clear_pending_oauth_restore(serial);
     }
 
     pub async fn recover_pending_oauth(&self, serial: &str) -> Vec<String> {
@@ -482,12 +500,19 @@ impl AdbClient {
             return Vec::new();
         }
         let mut restored = Vec::new();
+        let mut remaining = Vec::new();
         for pkg in pkgs {
             if self.set_package_enabled_user0(serial, &pkg, true).await.is_ok() {
                 restored.push(pkg);
+            } else {
+                remaining.push(pkg);
             }
         }
-        clear_pending_oauth_restore(serial);
+        if remaining.is_empty() {
+            clear_pending_oauth_restore(serial);
+        } else {
+            replace_pending_oauth_restore(serial, &remaining);
+        }
         restored
     }
 }

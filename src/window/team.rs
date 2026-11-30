@@ -7,15 +7,7 @@ use std::sync::Mutex;
 static TEAM_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 fn atomic_write_team_file(path: &std::path::Path, content: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content)?;
-    if fs::rename(&tmp, path).is_err() {
-        fs::write(path, content)?;
-        let _ = fs::remove_file(&tmp);
-    }
+    crate::storage::atomic_write_str(path, content)?;
     Ok(())
 }
 

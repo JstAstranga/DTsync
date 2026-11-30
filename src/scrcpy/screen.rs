@@ -260,21 +260,18 @@ impl ScrcpyManager {
         let adb_path = self.adb.adb_path.clone();
         let run_wake = move || {
             let mut c = std::process::Command::new(&adb_path);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(CREATE_NO_WINDOW);
-            }
-            c.stdin(std::process::Stdio::null());
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
-            let _ = c
-                .args([
-                    "shell",
-                    "svc power stayon true && input keyevent 224 && wm dismiss-keyguard",
-                ])
-                .output();
+            c.args([
+                "shell",
+                "svc power stayon true && input keyevent 224 && wm dismiss-keyguard",
+            ]);
+            let _ = crate::storage::run_sync_command_with_timeout(
+                &mut c,
+                std::time::Duration::from_secs(6),
+                false,
+            );
         };
 
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -319,16 +316,15 @@ impl ScrcpyManager {
                 terminate_process_gracefully(pid, 150);
             }
             let mut c = std::process::Command::new(&adb_path);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(CREATE_NO_WINDOW);
-            }
-            c.stdin(std::process::Stdio::null());
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
-            let _ = c.args(["shell", "svc power stayon false && input keyevent 223"]).output();
+            c.args(["shell", "svc power stayon false && input keyevent 223"]);
+            let _ = crate::storage::run_sync_command_with_timeout(
+                &mut c,
+                std::time::Duration::from_secs(6),
+                false,
+            );
         }
     }
 

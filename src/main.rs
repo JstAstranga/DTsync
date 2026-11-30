@@ -1115,7 +1115,7 @@ fn main() -> anyhow::Result<()> {
     let update_proxy = proxy.clone();
     rt_handle.spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let mut cmd = tokio::process::Command::new("curl.exe");
+        let mut cmd = tokio::process::Command::new(dtsync::storage::resolve_system32_curl());
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
         cmd.stdin(std::process::Stdio::null());
@@ -1124,6 +1124,10 @@ fn main() -> anyhow::Result<()> {
             "-fsSL",
             "--max-time",
             "5",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",

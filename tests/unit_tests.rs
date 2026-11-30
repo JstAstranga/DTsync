@@ -4662,3 +4662,57 @@ fn test_usb_notify_flag_and_event_driven_hooks_wired() {
     );
 }
 
+#[test]
+fn test_delete_saved_device_rejects_empty_target() {
+    use dtsync::adb::wifi::delete_saved_device;
+    assert!(!delete_saved_device(""));
+    assert!(!delete_saved_device("   "));
+    assert!(!delete_saved_device(":5555"));
+}
+
+#[test]
+fn test_parse_raw_users_handles_brace_before_userinfo() {
+    use dtsync::adb::users::parse_raw_users;
+    let parsed = parse_raw_users("garbage } header UserInfo{10:Clone Acc:30} running");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].id, 10);
+    assert_eq!(parsed[0].raw_name, "Clone Acc");
+    assert_eq!(parsed[0].flags, 0x30);
+    assert!(parsed[0].is_running);
+}
+
+#[test]
+fn test_storage_atomic_write_and_archive_corrupt() {
+    use dtsync::storage::{archive_corrupt_file, atomic_write_str, resolve_system32_curl};
+    let dir = std::env::temp_dir().join(format!("dtsync_storage_test_{}", std::process::id()));
+    let json_path = dir.join("nested").join("cfg.json");
+    atomic_write_str(&json_path, r#"{"ok":true}"#).expect("atomic_write_str must succeed");
+    assert_eq!(
+        std::fs::read_to_string(&json_path).expect("read written json"),
+        r#"{"ok":true}"#
+    );
+    archive_corrupt_file(&json_path);
+    assert!(!json_path.exists());
+    assert!(json_path.with_extension("json.corrupt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!resolve_system32_curl().as_os_str().is_empty());
+}
+
+#[test]
+fn test_wave1_security_hardening_invariants() {
+    let main_src = include_str!("../src/main.rs");
+    let cap_src = include_str!("../src/capture/mod.rs");
+    let pkg_src = include_str!("../src/adb/packages.rs");
+    let oauth_src = include_str!("../src/adb/oauth.rs");
+
+    assert!(main_src.contains("resolve_system32_curl()"));
+    assert!(main_src.contains("\"--proto-redir\""));
+    assert!(cap_src.contains("0x0000_0008"));
+    assert!(cap_src.contains("GdiCaptureGuard"));
+    assert!(cap_src.contains("ComUninitGuard"));
+    assert!(cap_src.contains("starting_recording"));
+    assert!(pkg_src.contains("if ok1 && ok2 {\n                        clear_pending_play_protect(&ser);"));
+    assert!(oauth_src.contains("replace_pending_oauth_restore"));
+}
+
+

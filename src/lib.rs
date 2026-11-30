@@ -4,5 +4,6 @@ pub mod capture;
 pub mod cloner;
 pub mod ipc;
 pub mod scrcpy;
+pub mod storage;
 pub mod ui;
 pub mod window;

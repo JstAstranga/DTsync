@@ -47,11 +47,7 @@ fn record_pending_play_protect(serial: &str, prev_verify: Option<&str>, prev_con
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-            let _ = std::fs::write(&path, &json);
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let _ = crate::storage::atomic_write_str(&path, &json);
     }
 }
 
@@ -71,11 +67,7 @@ fn clear_pending_play_protect(serial: &str) {
         if map.is_empty() {
             let _ = std::fs::remove_file(&path);
         } else if let Ok(json) = serde_json::to_string_pretty(&map) {
-            let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-                let _ = std::fs::write(&path, &json);
-                let _ = std::fs::remove_file(&tmp);
-            }
+            let _ = crate::storage::atomic_write_str(&path, &json);
         }
     }
 }
@@ -311,31 +303,25 @@ impl AdbClient {
                 let pv = self.prev_verify.clone();
                 let pc = self.prev_consent.clone();
                 let restore = move || {
-                    let run_setting = |key: &str, val: Option<&str>| {
+                    let run_setting = |key: &str, val: Option<&str>| -> bool {
                         let mut c = std::process::Command::new(&adb);
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::process::CommandExt;
-                            c.creation_flags(0x08000000);
-                        }
                         if !ser.is_empty() {
                             c.args(["-s", &ser]);
                         }
-                        match val {
-                            Some("null") | None | Some("") => {
-                                let _ = c.args(["shell", "settings", "delete", "global", key]).output();
-                            }
-                            Some(v) if v.chars().all(|ch| ch.is_ascii_digit() || ch == '-') => {
-                                let _ = c.args(["shell", "settings", "put", "global", key, v]).output();
-                            }
-                            _ => {
-                                let _ = c.args(["shell", "settings", "put", "global", key, "1"]).output();
-                            }
-                        }
+                        c.arg("shell");
+                        c.args(play_protect_restore_args(key, val));
+                        crate::storage::run_sync_command_with_timeout(
+                            &mut c,
+                            std::time::Duration::from_secs(8),
+                            false,
+                        )
+                        .is_ok_and(|o| o.status.success())
                     };
-                    run_setting("verifier_verify_adb_installs", pv.as_deref());
-                    run_setting("package_verifier_user_consent", pc.as_deref());
-                    clear_pending_play_protect(&ser);
+                    let ok1 = run_setting("verifier_verify_adb_installs", pv.as_deref());
+                    let ok2 = run_setting("package_verifier_user_consent", pc.as_deref());
+                    if ok1 && ok2 {
+                        clear_pending_play_protect(&ser);
+                    }
                 };
                 if tokio::runtime::Handle::try_current().is_ok() {
                     tokio::task::spawn_blocking(restore);
@@ -361,29 +347,33 @@ impl AdbClient {
         pp_guard.armed = false;
 
         // Always restore Android Play Protect ADB verifier settings regardless of install outcome
-        self.restore_play_protect_settings(serial, prev_verify.as_deref(), prev_consent.as_deref()).await;
-        clear_pending_play_protect(serial);
+        if self
+            .restore_play_protect_settings(serial, prev_verify.as_deref(), prev_consent.as_deref())
+            .await
+        {
+            clear_pending_play_protect(serial);
+        }
 
         install_res
     }
 
-    async fn restore_play_protect_settings(&self, serial: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
+    async fn restore_play_protect_settings(
+        &self,
+        serial: &str,
+        prev_verify: Option<&str>,
+        prev_consent: Option<&str>,
+    ) -> bool {
+        let mut all_ok = true;
         for (key, prev) in [
             ("verifier_verify_adb_installs", prev_verify),
             ("package_verifier_user_consent", prev_consent),
         ] {
-            match prev {
-                Some("null") | None | Some("") => {
-                    let _ = self.shell_async(serial, &["settings", "delete", "global", key]).await;
-                }
-                Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
-                    let _ = self.shell_async(serial, &["settings", "put", "global", key, v]).await;
-                }
-                _ => {
-                    let _ = self.shell_async(serial, &["settings", "put", "global", key, "1"]).await;
-                }
+            let args = play_protect_restore_args(key, prev);
+            if self.shell_async(serial, &args).await.is_err() {
+                all_ok = false;
             }
         }
+        all_ok
     }
 
     pub async fn recover_pending_play_protect(&self, serial: &str) -> bool {
@@ -401,14 +391,17 @@ impl AdbClient {
                 .and_then(|mut map| map.remove(serial))
         };
         if let Some(st) = pending {
-            self.restore_play_protect_settings(
-                serial,
-                st.prev_verify.as_deref(),
-                st.prev_consent.as_deref(),
-            )
-            .await;
-            clear_pending_play_protect(serial);
-            return true;
+            let ok = self
+                .restore_play_protect_settings(
+                    serial,
+                    st.prev_verify.as_deref(),
+                    st.prev_consent.as_deref(),
+                )
+                .await;
+            if ok {
+                clear_pending_play_protect(serial);
+            }
+            return ok;
         }
         false
     }
@@ -613,6 +606,16 @@ impl AdbClient {
 
 /// Returns true only when falling back from `pm uninstall --user` to bare `pm uninstall`
 /// cannot accidentally remove the official Play Store app on User 0.
+fn play_protect_restore_args<'a>(key: &'a str, val: Option<&'a str>) -> Vec<&'a str> {
+    match val {
+        Some("null") | None | Some("") => vec!["settings", "delete", "global", key],
+        Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
+            vec!["settings", "put", "global", key, v]
+        }
+        _ => vec!["settings", "put", "global", key, "1"],
+    }
+}
+
 pub fn should_allow_bare_uninstall_fallback(user_id: u32, package: &str) -> bool {
     user_id == 0 && !package.eq_ignore_ascii_case("com.ankama.dofustouch")
 }

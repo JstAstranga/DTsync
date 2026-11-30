@@ -108,7 +108,7 @@ pub fn get_placement_for_device_user(serial: &str, user_id: u32) -> Option<Windo
 
 pub fn init_layout_persistence() -> bool {
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let placements = load_placements();
+    let placements = load_placements_unlocked();
     LAYOUT_PERSISTENCE_ENABLED.store(placements.enabled, Ordering::Relaxed);
     AUTO_MAXIMIZE_ENABLED.store(placements.auto_maximize, Ordering::Relaxed);
     placements.enabled
@@ -124,10 +124,10 @@ pub fn is_auto_maximize_enabled() -> bool {
 
 pub fn set_auto_maximize_enabled(enabled: bool) {
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut data = load_placements();
+    let mut data = load_placements_unlocked();
     data.auto_maximize = enabled;
     AUTO_MAXIMIZE_ENABLED.store(enabled, Ordering::Relaxed);
-    let _ = save_placements(&data);
+    let _ = save_placements_unlocked(&data);
 }
 
 pub fn toggle_auto_maximize() -> bool {
@@ -138,10 +138,10 @@ pub fn toggle_auto_maximize() -> bool {
 
 pub fn set_layout_persistence_enabled(enabled: bool) {
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut data = load_placements();
+    let mut data = load_placements_unlocked();
     data.enabled = enabled;
     LAYOUT_PERSISTENCE_ENABLED.store(enabled, Ordering::Relaxed);
-    let _ = save_placements(&data);
+    let _ = save_placements_unlocked(&data);
 }
 
 pub fn toggle_layout_persistence() -> bool {
@@ -154,9 +154,9 @@ pub fn reset_window_placements() -> Result<()> {
     let res = {
         let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         RESET_COOLDOWN.store(true, Ordering::Relaxed);
-        let mut data = load_placements();
+        let mut data = load_placements_unlocked();
         data.placements.clear();
-        save_placements(&data)
+        save_placements_unlocked(&data)
     };
 
     // Reposition any currently open game windows to clean standard 1600x900 defaults!
@@ -430,12 +430,23 @@ pub fn purge_corrupted_placements() -> usize {
     }
 
     if purged > 0 {
-        let _ = save_placements(&data);
+        let _ = save_placements_unlocked(&data);
     }
     purged
 }
 
 pub fn load_placements() -> WindowPlacements {
+    {
+        let guard = CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
+    }
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    load_placements_unlocked()
+}
+
+fn load_placements_unlocked() -> WindowPlacements {
     {
         let guard = CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(ref cached) = *guard {
@@ -456,8 +467,7 @@ pub fn load_placements() -> WindowPlacements {
     let mut data: WindowPlacements = match serde_json::from_str(&content) {
         Ok(parsed) => parsed,
         Err(_) => {
-            let bak = path.with_extension("json.corrupt");
-            let _ = fs::rename(&path, bak);
+            crate::storage::archive_corrupt_file(&path);
             WindowPlacements::default()
         }
     };
@@ -479,7 +489,7 @@ pub fn load_placements() -> WindowPlacements {
         }
     }
     if modified {
-        let _ = save_placements(&data);
+        let _ = save_placements_unlocked(&data);
     } else {
         *CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner()) = Some(data.clone());
     }
@@ -487,18 +497,15 @@ pub fn load_placements() -> WindowPlacements {
 }
 
 pub fn save_placements(placements: &WindowPlacements) -> Result<()> {
-    *CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner()) = Some(placements.clone());
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    save_placements_unlocked(placements)
+}
+
+fn save_placements_unlocked(placements: &WindowPlacements) -> Result<()> {
     let path = get_placements_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
     let json = serde_json::to_string_pretty(placements)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, &json)?;
-    if fs::rename(&tmp, &path).is_err() {
-        fs::write(&path, &json)?;
-        let _ = fs::remove_file(&tmp);
-    }
+    crate::storage::atomic_write_str(&path, &json)?;
+    *CACHED_PLACEMENTS.lock().unwrap_or_else(|p| p.into_inner()) = Some(placements.clone());
     Ok(())
 }
 
@@ -529,12 +536,12 @@ pub fn save_placement_for_account(account_key: &str, placement: WindowPlacement)
     let work_area = get_work_area();
     let sanitized = sanitize_placement(placement, work_area);
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut placements = load_placements();
+    let mut placements = load_placements_unlocked();
     if placements.placements.get(account_key) == Some(&sanitized) {
         return Ok(());
     }
     placements.placements.insert(account_key.to_string(), sanitized);
-    save_placements(&placements)
+    save_placements_unlocked(&placements)
 }
 
 #[cfg(windows)]
@@ -650,7 +657,7 @@ pub fn record_all_open_game_windows() {
         // Cooldown after reset: skip this tick under write lock to let restored windows settle
         return;
     }
-    let mut placements = load_placements();
+    let mut placements = load_placements_unlocked();
     let mut changed = false;
 
     for (hwnd, title) in windows {
@@ -709,7 +716,7 @@ pub fn record_all_open_game_windows() {
     }
 
     if changed {
-        let _ = save_placements(&placements);
+        let _ = save_placements_unlocked(&placements);
     }
 }
 

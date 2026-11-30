@@ -3,9 +3,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
-#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub mod commands;
@@ -49,8 +46,6 @@ impl AdbClient {
     #[allow(dead_code)]
     pub fn shell(&self, serial: &str, args: &[&str]) -> Result<String> {
         let mut cmd = Command::new(&self.adb_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
         if !serial.is_empty() {
             cmd.arg("-s").arg(serial);
         }
@@ -58,8 +53,25 @@ impl AdbClient {
         for a in args {
             cmd.arg(a);
         }
-        let output = cmd.output().with_context(|| format!("Failed to execute adb shell for serial {}", serial))?;
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        let output = crate::storage::run_sync_command_with_timeout(
+            &mut cmd,
+            std::time::Duration::from_secs(15),
+            true,
+        )
+        .with_context(|| format!("Failed to execute adb shell for serial {}", serial))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let msg = if !stderr.trim().is_empty() {
+                stderr.trim().to_string()
+            } else if !stdout.trim().is_empty() {
+                stdout.trim().to_string()
+            } else {
+                format!("Exit code: {:?}", output.status.code())
+            };
+            anyhow::bail!("adb shell failed: {}", msg);
+        }
+        Ok(stdout)
     }
 
     pub async fn shell_async(&self, serial: &str, args: &[&str]) -> Result<String> {

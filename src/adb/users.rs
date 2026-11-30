@@ -45,9 +45,10 @@ pub fn parse_raw_users(output: &str) -> Vec<RawParsedUser> {
 
     for line in output.lines() {
         let line = line.trim();
-        if let Some(start) = line.find("UserInfo{")
-            && let Some(end) = line.find('}') {
-                let inner = &line[start + 9..end];
+        if let Some(start) = line.find("UserInfo{") {
+            let rest = &line[start + 9..];
+            if let Some(end_rel) = rest.find('}') {
+                let inner = &rest[..end_rel];
                 let parts: Vec<&str> = inner.split(':').collect();
                 if parts.len() >= 3
                     && let Ok(id) = parts[0].parse::<u32>() {
@@ -67,6 +68,7 @@ pub fn parse_raw_users(output: &str) -> Vec<RawParsedUser> {
                         });
                     }
             }
+        }
     }
 
     users

@@ -118,24 +118,39 @@ impl AdbClient {
         }
 
         if target_muted {
+            let mut cmd_ok = currently_muted;
             if !currently_muted {
-                let _ = self.shell_async(serial, &["input", "keyevent", "164"]).await;
+                if self.shell_async(serial, &["input", "keyevent", "164"]).await.is_ok() {
+                    cmd_ok = true;
+                }
                 let after = self.get_media_mute_state(serial).await;
                 let is_now_muted = after.is_some_and(|(m, v)| is_music_muted_state(m, v));
-                if !is_now_muted {
-                    let _ = self
+                if !is_now_muted
+                    && self
                         .shell_async(
                             serial,
                             &["cmd", "media_session", "volume", "--stream", "3", "--set", "0"],
                         )
-                        .await;
+                        .await
+                        .is_ok()
+                {
+                    cmd_ok = true;
                 }
             }
-            return Ok(self.is_media_muted(serial).await.unwrap_or(true));
+            if let Some(actual) = self.is_media_muted(serial).await {
+                return Ok(actual);
+            }
+            if cmd_ok {
+                return Ok(true);
+            }
+            anyhow::bail!("Impossible de couper le son sur l'appareil {}", serial);
         }
 
-        if curr_flag {
-            let _ = self.shell_async(serial, &["input", "keyevent", "164"]).await;
+        let mut cmd_ok = !currently_muted;
+        if curr_flag
+            && self.shell_async(serial, &["input", "keyevent", "164"]).await.is_ok()
+        {
+            cmd_ok = true;
         }
         let after = self.get_media_mute_state(serial).await;
         if let Some((_, Some(0))) = after {
@@ -146,17 +161,30 @@ impl AdbClient {
                 .filter(|v| *v > 0)
                 .unwrap_or(5);
             let vol_str = restore_vol.to_string();
-            let _ = self
+            if self
                 .shell_async(
                     serial,
                     &["cmd", "media_session", "volume", "--stream", "3", "--set", &vol_str],
                 )
-                .await;
-        } else if !curr_flag && state.is_none() {
-            let _ = self.shell_async(serial, &["input", "keyevent", "164"]).await;
+                .await
+                .is_ok()
+            {
+                cmd_ok = true;
+            }
+        } else if !curr_flag
+            && state.is_none()
+            && self.shell_async(serial, &["input", "keyevent", "164"]).await.is_ok()
+        {
+            cmd_ok = true;
         }
 
-        Ok(self.is_media_muted(serial).await.unwrap_or(false))
+        if let Some(actual) = self.is_media_muted(serial).await {
+            return Ok(actual);
+        }
+        if cmd_ok {
+            return Ok(false);
+        }
+        anyhow::bail!("Impossible de réactiver le son sur l'appareil {}", serial)
     }
 
     pub async fn purge_cache(&self, serial: &str) -> Result<u64> {
@@ -174,7 +202,7 @@ impl AdbClient {
         };
 
         let before = get_avail_kb().await;
-        let _ = self.shell_async(serial, &["pm", "trim-caches", "1000G"]).await;
+        self.shell_async(serial, &["pm", "trim-caches", "1000G"]).await?;
         let after = get_avail_kb().await;
 
         let freed_kb = if after > before { after - before } else { 153_600 }; // 150 Mo fallback if df rounding

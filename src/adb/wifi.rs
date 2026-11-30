@@ -1,7 +1,10 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 use tokio::time::{sleep, Duration};
 use super::AdbClient;
+
+static SAVED_DEVICES_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -372,16 +375,27 @@ pub fn get_saved_devices_file_path() -> Option<std::path::PathBuf> {
 }
 
 pub fn load_saved_devices() -> Vec<SavedDevice> {
+    let _guard = SAVED_DEVICES_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    load_saved_devices_unlocked()
+}
+
+fn load_saved_devices_unlocked() -> Vec<SavedDevice> {
     let mut devices = Vec::new();
     let mut file_existed = false;
     if let Some(p) = get_saved_devices_file_path()
-        && p.exists() {
-            file_existed = true;
-            if let Ok(content) = std::fs::read_to_string(&p)
-                && let Ok(loaded) = serde_json::from_str::<Vec<SavedDevice>>(&content) {
-                    devices = loaded;
+        && p.exists()
+    {
+        file_existed = true;
+        if let Ok(content) = std::fs::read_to_string(&p) {
+            match serde_json::from_str::<Vec<SavedDevice>>(&content) {
+                Ok(loaded) => devices = loaded,
+                Err(_) if !content.trim().is_empty() => {
+                    crate::storage::archive_corrupt_file(&p);
                 }
+                Err(_) => {}
+            }
         }
+    }
 
     // Auto-migration & enrichissement automatique UNIQUEMENT lors du tout premier démarrage
     // quand saved_devices.json n'existait pas encore sur le disque.
@@ -442,33 +456,35 @@ pub fn load_saved_devices() -> Vec<SavedDevice> {
             }
 
         if modified {
-            persist_saved_devices(&devices);
+            persist_saved_devices_unlocked(&devices);
         }
     }
 
     let (deduped, needed_dedup) = deduplicate_saved_devices(devices);
 
     if needed_dedup {
-        persist_saved_devices(&deduped);
+        persist_saved_devices_unlocked(&deduped);
     }
 
     deduped
 }
 
 pub fn save_or_update_device(dev: SavedDevice) {
-    let mut devices = load_saved_devices();
+    let _guard = SAVED_DEVICES_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut devices = load_saved_devices_unlocked();
     if let Some(existing) = devices.iter_mut().find(|d| is_same_saved_device(d, &dev)) {
         merge_saved_device(existing, dev);
     } else {
         devices.push(dev);
     }
-    persist_saved_devices(&devices);
+    persist_saved_devices_unlocked(&devices);
 }
 
 /// Met à jour le nom et modèle d'un appareil UNIQUEMENT s'il existe déjà dans la liste mémorisée.
 /// Ne réinsère JAMAIS un appareil supprimé par l'utilisateur !
 pub fn update_existing_saved_device_model(ip: &str, real_name: &str, real_model: &str) -> bool {
-    let mut devices = load_saved_devices();
+    let _guard = SAVED_DEVICES_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut devices = load_saved_devices_unlocked();
     let mut changed = false;
     for d in devices.iter_mut() {
         let id_host = d.id.split(':').next().unwrap_or(&d.id).trim();
@@ -484,13 +500,14 @@ pub fn update_existing_saved_device_model(ip: &str, real_name: &str, real_model:
         }
     }
     if changed {
-        persist_saved_devices(&devices);
+        persist_saved_devices_unlocked(&devices);
     }
     changed
 }
 
 pub fn set_device_auto_connect(id_or_ip: &str, auto_connect: bool) -> bool {
-    let mut devices = load_saved_devices();
+    let _guard = SAVED_DEVICES_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut devices = load_saved_devices_unlocked();
     let mut found = false;
     for d in devices.iter_mut() {
         if d.id == id_or_ip || d.ip == id_or_ip || format!("{}:{}", d.ip, d.port) == id_or_ip {
@@ -499,16 +516,23 @@ pub fn set_device_auto_connect(id_or_ip: &str, auto_connect: bool) -> bool {
         }
     }
     if found {
-        persist_saved_devices(&devices);
+        persist_saved_devices_unlocked(&devices);
     }
     found
 }
 
 pub fn delete_saved_device(id_or_ip: &str) -> bool {
-    let mut devices = load_saved_devices();
-    let initial_len = devices.len();
     let target_trimmed = id_or_ip.trim();
+    if target_trimmed.is_empty() {
+        return false;
+    }
+    let _guard = SAVED_DEVICES_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut devices = load_saved_devices_unlocked();
+    let initial_len = devices.len();
     let bare_ip = target_trimmed.split(':').next().unwrap_or(target_trimmed).trim();
+    if bare_ip.is_empty() {
+        return false;
+    }
 
     devices.retain(|d| {
         let d_bare = d.ip.split(':').next().unwrap_or(&d.ip).trim();
@@ -526,7 +550,7 @@ pub fn delete_saved_device(id_or_ip: &str) -> bool {
         !matches
     });
     // Persister systématiquement la nouvelle liste, même vide, pour que saved_devices.json existe toujours
-    persist_saved_devices(&devices);
+    persist_saved_devices_unlocked(&devices);
 
     // Supprimer également de device_names.json pour empêcher toute résurrection fantôme
     if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
@@ -547,7 +571,7 @@ pub fn delete_saved_device(id_or_ip: &str) -> bool {
                 });
                 if changed
                     && let Ok(new_json) = serde_json::to_string_pretty(&map) {
-                        let _ = std::fs::write(&dev_names_path, new_json);
+                        let _ = crate::storage::atomic_write_str(&dev_names_path, &new_json);
                         crate::window::aliases::invalidate_device_names_cache();
                     }
             }
@@ -567,18 +591,16 @@ pub fn delete_saved_device(id_or_ip: &str) -> bool {
 }
 
 pub fn persist_saved_devices(devices: &[SavedDevice]) {
+    let _guard = SAVED_DEVICES_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    persist_saved_devices_unlocked(devices);
+}
+
+fn persist_saved_devices_unlocked(devices: &[SavedDevice]) {
     if let Some(p) = get_saved_devices_file_path()
-        && let Ok(json) = serde_json::to_string_pretty(devices) {
-            let tmp = p.with_extension("tmp");
-            if std::fs::write(&tmp, &json).is_ok() {
-                if std::fs::rename(&tmp, &p).is_err() {
-                    let _ = std::fs::write(&p, &json);
-                    let _ = std::fs::remove_file(&tmp);
-                }
-            } else {
-                let _ = std::fs::write(&p, &json);
-            }
-        }
+        && let Ok(json) = serde_json::to_string_pretty(devices)
+    {
+        let _ = crate::storage::atomic_write_str(&p, &json);
+    }
 }
 
 pub fn load_last_wifi_ip() -> Option<String> {

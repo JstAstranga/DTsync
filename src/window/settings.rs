@@ -5,10 +5,12 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 static CACHED_SETTINGS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TEST_SETTINGS_PATH_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 #[doc(hidden)]
 pub fn set_test_settings_path_override(path: Option<PathBuf>) {
+    let _wg = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     *TEST_SETTINGS_PATH_OVERRIDE
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = path;
@@ -32,16 +34,8 @@ pub fn get_settings_path() -> PathBuf {
     }
 }
 
-fn atomic_write_settings(path: &PathBuf, json: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp_path = path.with_extension("json.tmp");
-    fs::write(&tmp_path, json)?;
-    if fs::rename(&tmp_path, path).is_err() {
-        fs::write(path, json)?;
-        let _ = fs::remove_file(&tmp_path);
-    }
+fn atomic_write_settings(path: &std::path::Path, json: &str) -> Result<()> {
+    crate::storage::atomic_write_str(path, json)?;
     Ok(())
 }
 
@@ -52,8 +46,7 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
             Ok(s) => match serde_json::from_str::<HashMap<String, String>>(&s) {
                 Ok(parsed) => parsed,
                 Err(_) => {
-                    let bak = path.with_extension("json.corrupt");
-                    let _ = fs::rename(&path, bak);
+                    crate::storage::archive_corrupt_file(&path);
                     HashMap::new()
                 }
             },
@@ -91,6 +84,13 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
 }
 
 pub fn load_app_settings() -> HashMap<String, String> {
+    {
+        let guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref map) = *guard {
+            return map.clone();
+        }
+    }
+    let _wg = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(ref map) = *guard {
         return map.clone();
@@ -101,36 +101,40 @@ pub fn load_app_settings() -> HashMap<String, String> {
 }
 
 pub fn save_app_setting(key: &str, value: &str) -> Result<()> {
-    let mut guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map = match guard.take() {
-        Some(m) => m,
-        None => load_app_settings_unlocked(),
+    let _wg = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map = {
+        let guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            Some(m) => m.clone(),
+            None => load_app_settings_unlocked(),
+        }
     };
     map.insert(key.to_string(), value.to_string());
-    *guard = Some(map.clone());
-    drop(guard);
 
     let path = get_settings_path();
     let json = serde_json::to_string_pretty(&map)?;
     atomic_write_settings(&path, &json)?;
+    *CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     Ok(())
 }
 
 pub fn save_app_settings_bulk(updates: &HashMap<String, String>) -> Result<()> {
-    let mut guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map = match guard.take() {
-        Some(m) => m,
-        None => load_app_settings_unlocked(),
+    let _wg = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map = {
+        let guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            Some(m) => m.clone(),
+            None => load_app_settings_unlocked(),
+        }
     };
     for (k, v) in updates {
         map.insert(k.clone(), v.clone());
     }
-    *guard = Some(map.clone());
-    drop(guard);
 
     let path = get_settings_path();
     let json = serde_json::to_string_pretty(&map)?;
     atomic_write_settings(&path, &json)?;
+    *CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     Ok(())
 }
 

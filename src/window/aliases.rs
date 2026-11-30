@@ -7,20 +7,11 @@ static CACHED_DEVICE_NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(
 static ALIAS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 fn archive_corrupt_file(path: &std::path::Path) {
-    let bak = path.with_extension("json.corrupt");
-    let _ = fs::rename(path, bak);
+    crate::storage::archive_corrupt_file(path);
 }
 
 fn atomic_write_json(path: &std::path::Path, json: &str) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json)?;
-    if fs::rename(&tmp, path).is_err() {
-        fs::write(path, json)?;
-        let _ = fs::remove_file(&tmp);
-    }
+    crate::storage::atomic_write_str(path, json)?;
     Ok(())
 }
 

@@ -140,25 +140,63 @@ pub fn patch_axml(
     if root_type != 0x0003 {
         anyhow::bail!("Invalid AXML root chunk type: 0x{:04x}", root_type);
     }
+    let sp_start = root_header_size as usize;
+    if sp_start < 8 || sp_start + 28 > data.len() {
+        anyhow::bail!("Invalid AXML root header size: {}", root_header_size);
+    }
 
-    let sp_type = u16::from_le_bytes([data[8], data[9]]);
-    let sp_header_size = u16::from_le_bytes([data[10], data[11]]);
-    let sp_chunk_size = u32::from_le_bytes([data[12], data[13], data[14], data[15]]) as usize;
+    let sp_type = u16::from_le_bytes([data[sp_start], data[sp_start + 1]]);
+    let sp_header_size = u16::from_le_bytes([data[sp_start + 2], data[sp_start + 3]]);
+    let sp_header = sp_header_size as usize;
+    let sp_chunk_size = u32::from_le_bytes([
+        data[sp_start + 4],
+        data[sp_start + 5],
+        data[sp_start + 6],
+        data[sp_start + 7],
+    ]) as usize;
     if sp_type != 0x0001 {
         anyhow::bail!("Invalid StringPool chunk type: 0x{:04x}", sp_type);
     }
+    if sp_header < 28 || sp_start + sp_header > data.len() {
+        anyhow::bail!("Invalid StringPool header size: {}", sp_header_size);
+    }
 
-    let string_count = u32::from_le_bytes([data[16], data[17], data[18], data[19]]) as usize;
-    let style_count = u32::from_le_bytes([data[20], data[21], data[22], data[23]]) as usize;
-    let flags = u32::from_le_bytes([data[24], data[25], data[26], data[27]]);
-    let strings_start = u32::from_le_bytes([data[28], data[29], data[30], data[31]]) as usize;
-    let styles_start = u32::from_le_bytes([data[32], data[33], data[34], data[35]]) as usize;
+    let string_count = u32::from_le_bytes([
+        data[sp_start + 8],
+        data[sp_start + 9],
+        data[sp_start + 10],
+        data[sp_start + 11],
+    ]) as usize;
+    let style_count = u32::from_le_bytes([
+        data[sp_start + 12],
+        data[sp_start + 13],
+        data[sp_start + 14],
+        data[sp_start + 15],
+    ]) as usize;
+    let flags = u32::from_le_bytes([
+        data[sp_start + 16],
+        data[sp_start + 17],
+        data[sp_start + 18],
+        data[sp_start + 19],
+    ]);
+    let strings_start = u32::from_le_bytes([
+        data[sp_start + 20],
+        data[sp_start + 21],
+        data[sp_start + 22],
+        data[sp_start + 23],
+    ]) as usize;
+    let styles_start = u32::from_le_bytes([
+        data[sp_start + 24],
+        data[sp_start + 25],
+        data[sp_start + 26],
+        data[sp_start + 27],
+    ]) as usize;
 
     let is_utf8 = (flags & (1 << 8)) != 0;
 
     let mut offsets = Vec::with_capacity(string_count);
     for i in 0..string_count {
-        let off_pos = 36 + i * 4;
+        let off_pos = sp_start + sp_header + i * 4;
         if off_pos + 4 > data.len() {
             anyhow::bail!("Unexpected EOF reading string offsets at index {}", i);
         }
@@ -166,13 +204,13 @@ pub fn patch_axml(
         offsets.push(off);
     }
 
-    let pool_raw_start = 8 + strings_start;
-    let pool_raw_end = 8 + sp_chunk_size;
-    if strings_start < 28 || pool_raw_start > pool_raw_end || pool_raw_end > data.len() {
+    let pool_raw_start = sp_start + strings_start;
+    let pool_raw_end = sp_start + sp_chunk_size;
+    if strings_start < sp_header || pool_raw_start > pool_raw_end || pool_raw_end > data.len() {
         anyhow::bail!("Invalid AXML StringPool bounds (strings_start={}, chunk_size={}, len={})", strings_start, sp_chunk_size, data.len());
     }
     let style_payload_end = if style_count > 0 && styles_start > strings_start && styles_start <= sp_chunk_size {
-        8 + styles_start
+        sp_start + styles_start
     } else {
         pool_raw_end
     };
@@ -273,7 +311,7 @@ pub fn patch_axml(
         new_pool_data.push(0);
     }
 
-    let style_offsets_start = 36 + string_count * 4;
+    let style_offsets_start = sp_start + sp_header + string_count * 4;
     let style_offsets_len = style_count * 4;
     let has_styles = style_count > 0
         && styles_start > strings_start
@@ -286,12 +324,12 @@ pub fn patch_axml(
         &[]
     };
     let style_payload_bytes: &[u8] = if has_styles {
-        &data[8 + styles_start..pool_raw_end]
+        &data[sp_start + styles_start..pool_raw_end]
     } else {
         &[]
     };
     let effective_style_count = if has_styles { style_count } else { 0 };
-    let new_strings_start = 28 + (new_offsets.len() * 4) + style_offsets_bytes.len();
+    let new_strings_start = sp_header + (new_offsets.len() * 4) + style_offsets_bytes.len();
     let new_styles_start = if has_styles {
         new_strings_start + new_pool_data.len()
     } else {
@@ -308,6 +346,9 @@ pub fn patch_axml(
     new_sp.extend_from_slice(&flags.to_le_bytes());
     new_sp.extend_from_slice(&(new_strings_start as u32).to_le_bytes());
     new_sp.extend_from_slice(&(new_styles_start as u32).to_le_bytes());
+    if sp_header > 28 {
+        new_sp.extend_from_slice(&data[sp_start + 28..sp_start + sp_header]);
+    }
 
     for off in new_offsets {
         new_sp.extend_from_slice(&off.to_le_bytes());
@@ -316,13 +357,16 @@ pub fn patch_axml(
     new_sp.extend_from_slice(&new_pool_data);
     new_sp.extend_from_slice(style_payload_bytes);
 
-    let remainder = &data[8 + sp_chunk_size..];
-    let new_file_size = 8 + new_sp.len() + remainder.len();
+    let remainder = &data[sp_start + sp_chunk_size..];
+    let new_file_size = sp_start + new_sp.len() + remainder.len();
 
     let mut result = Vec::with_capacity(new_file_size);
     result.extend_from_slice(&root_type.to_le_bytes());
     result.extend_from_slice(&root_header_size.to_le_bytes());
     result.extend_from_slice(&(new_file_size as u32).to_le_bytes());
+    if sp_start > 8 {
+        result.extend_from_slice(&data[8..sp_start]);
+    }
     result.extend_from_slice(&new_sp);
     result.extend_from_slice(remainder);
 

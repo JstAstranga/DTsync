@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::process::Command;
 
@@ -33,6 +34,7 @@ struct ActiveRecording {
 #[derive(Clone, Debug, Default)]
 pub struct CaptureManager {
     active_recording: Arc<Mutex<Option<ActiveRecording>>>,
+    starting_recording: Arc<AtomicBool>,
     last_screenshot_file: Arc<Mutex<Option<String>>>,
 }
 
@@ -198,9 +200,22 @@ impl CaptureManager {
         display_id: Option<u32>,
         with_audio: bool,
     ) -> Result<Option<PathBuf>> {
-        if self.is_recording() {
+        if self.is_recording()
+            || self
+                .starting_recording
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
             anyhow::bail!("Un enregistrement est déjà en cours.");
         }
+        struct RecordingStartReset(Arc<AtomicBool>);
+        impl Drop for RecordingStartReset {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _start_guard = RecordingStartReset(self.starting_recording.clone());
+
         if serial.is_empty() {
             anyhow::bail!("Aucun appareil connecté à enregistrer.");
         }
@@ -208,6 +223,9 @@ impl CaptureManager {
         let Some(dir) = self.ensure_capture_dir(ask_new_folder).await? else {
             return Ok(None);
         };
+        if self.is_recording() {
+            anyhow::bail!("Un enregistrement est déjà en cours.");
+        }
 
         let stamp = format_timestamp();
         let safe_serial: String = serial
@@ -648,13 +666,57 @@ fn capture_hwnd_client_png(hwnd_val: isize) -> Result<Vec<u8>> {
     }
 
     unsafe {
+        struct GdiCaptureGuard {
+            hwnd: HWND,
+            hdc_screen: windows_sys::Win32::Graphics::Gdi::HDC,
+            hdc_mem: windows_sys::Win32::Graphics::Gdi::HDC,
+            hbitmap: windows_sys::Win32::Graphics::Gdi::HBITMAP,
+            old: windows_sys::Win32::Graphics::Gdi::HGDIOBJ,
+        }
+        impl Drop for GdiCaptureGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    if !self.hdc_mem.is_null() && !self.old.is_null() {
+                        SelectObject(self.hdc_mem, self.old);
+                    }
+                    if !self.hbitmap.is_null() {
+                        DeleteObject(self.hbitmap);
+                    }
+                    if !self.hdc_mem.is_null() {
+                        DeleteDC(self.hdc_mem);
+                    }
+                    if !self.hdc_screen.is_null() {
+                        ReleaseDC(self.hwnd, self.hdc_screen);
+                    }
+                }
+            }
+        }
+
         let hdc_screen = GetDC(hwnd);
         if hdc_screen.is_null() {
             anyhow::bail!("GetDC a échoué");
         }
+        let mut gdi = GdiCaptureGuard {
+            hwnd,
+            hdc_screen,
+            hdc_mem: std::ptr::null_mut(),
+            hbitmap: std::ptr::null_mut(),
+            old: std::ptr::null_mut(),
+        };
         let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem.is_null() {
+            anyhow::bail!("CreateCompatibleDC a échoué");
+        }
+        gdi.hdc_mem = hdc_mem;
+
         let hbitmap = CreateCompatibleBitmap(hdc_screen, width as i32, height as i32);
+        if hbitmap.is_null() {
+            anyhow::bail!("CreateCompatibleBitmap a échoué");
+        }
+        gdi.hbitmap = hbitmap;
+
         let old = SelectObject(hdc_mem, hbitmap);
+        gdi.old = old;
 
         // PW_CLIENTONLY (1) | PW_RENDERFULLCONTENT (2) captures SDL/Direct3D windows cleanly
         let ok_pw = PrintWindow(hwnd, hdc_mem, 1 | 2);
@@ -691,10 +753,7 @@ fn capture_hwnd_client_png(hwnd_val: isize) -> Result<Vec<u8>> {
             DIB_RGB_COLORS,
         );
 
-        SelectObject(hdc_mem, old);
-        DeleteObject(hbitmap);
-        DeleteDC(hdc_mem);
-        ReleaseDC(hwnd, hdc_screen);
+        drop(gdi);
 
         if lines == 0 {
             anyhow::bail!("GetDIBits a échoué");
@@ -752,7 +811,20 @@ pub fn pick_folder_dialog(initial_dir: Option<&str>, title: &str) -> Option<Stri
     let mut display_buf = [0u16; 260];
 
     unsafe {
-        let _ = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let hr = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let should_uninit = hr == 0 || hr == 1; // S_OK or S_FALSE
+        struct ComUninitGuard(bool);
+        impl Drop for ComUninitGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe {
+                        CoUninitialize();
+                    }
+                }
+            }
+        }
+        let _com_guard = ComUninitGuard(should_uninit);
+
         let mut bi: BROWSEINFOW = std::mem::zeroed();
         bi.pszDisplayName = display_buf.as_mut_ptr();
         bi.lpszTitle = title_w.as_ptr();
@@ -765,25 +837,18 @@ pub fn pick_folder_dialog(initial_dir: Option<&str>, title: &str) -> Option<Stri
         let _ = &mut title_w;
 
         let pidl = SHBrowseForFolderW(&bi);
-        let res = if !pidl.is_null() {
+        if !pidl.is_null() {
             let mut path_buf = [0u16; 1024];
             let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr());
             CoTaskMemFree(pidl as *const core::ffi::c_void);
             if ok != 0 {
                 let len = path_buf.iter().position(|&c| c == 0).unwrap_or(0);
                 if len > 0 {
-                    Some(OsString::from_wide(&path_buf[..len]).to_string_lossy().to_string())
-                } else {
-                    None
+                    return Some(OsString::from_wide(&path_buf[..len]).to_string_lossy().to_string());
                 }
-            } else {
-                None
             }
-        } else {
-            None
-        };
-        CoUninitialize();
-        res
+        }
+        None
     }
 }
 
@@ -821,7 +886,7 @@ pub fn pick_save_json_dialog(default_name: &str) -> Option<String> {
         ofn.nMaxFile = file_buf.len() as u32;
         ofn.lpstrTitle = title.as_ptr();
         ofn.lpstrDefExt = def_ext.as_ptr();
-        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | 0x0000_0008; // OFN_NOCHANGEDIR
         if GetSaveFileNameW(&mut ofn) != 0 {
             let len = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
             if len > 0 {
@@ -861,7 +926,7 @@ pub fn pick_open_json_dialog() -> Option<String> {
         ofn.lpstrFile = file_buf.as_mut_ptr();
         ofn.nMaxFile = file_buf.len() as u32;
         ofn.lpstrTitle = title.as_ptr();
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | 0x0000_0008; // OFN_NOCHANGEDIR
         if GetOpenFileNameW(&mut ofn) != 0 {
             let len = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
             if len > 0 {
