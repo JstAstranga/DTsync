@@ -172,7 +172,6 @@ export interface DtsyncContextValue {
   removeDailyTask: (taskId: string) => void;
   resetDailyPlanner: () => void;
 
-  toasts: ToastMessage[];
   showToast: (
     message: string,
     type?: ToastMessage['type'],
@@ -541,6 +540,11 @@ export interface DtsyncTelemetryContextValue {
   liveFps: string;
 }
 
+export interface DtsyncToastsContextValue {
+  toasts: ToastMessage[];
+  dismissToast: (id: number) => void;
+}
+
 const DEFAULT_CAPTURE_STATUS: CaptureStatusPayload = {
   capture_dir: '',
   is_recording: false,
@@ -552,6 +556,7 @@ const DEFAULT_CAPTURE_STATUS: CaptureStatusPayload = {
 
 const DtsyncLogsContext = createContext<DtsyncLogsContextValue | null>(null);
 const DtsyncTelemetryContext = createContext<DtsyncTelemetryContextValue | null>(null);
+const DtsyncToastsContext = createContext<DtsyncToastsContextValue | null>(null);
 const DtsyncContext = createContext<DtsyncContextValue | null>(null);
 
 function readInitialScopedAliases(): Record<string, string> {
@@ -799,6 +804,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const multiDevicesArrivedRef = useRef(false);
   const pendingSavedAutoConnectRef = useRef<SavedDevice[] | null>(null);
   const startupAutoConnectTimerRef = useRef<number | null>(null);
+  const pendingMultiDevicesRef = useRef<MultiDeviceItem[] | null>(null);
+  const applyConfigAllTimerRef = useRef<number | null>(null);
+  const pendingApplyConfigPayloadRef = useRef<Record<string, unknown> | null>(null);
   const lastFocusedBeforeModalRef = useRef<HTMLElement | null>(null);
   const wasDialogOpenRef = useRef(false);
 
@@ -835,6 +843,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deviceInfo,
     accountsDetected,
     accountOrder,
+    cycleHotkey,
     slotHotkeys,
   });
   liveRef.current = {
@@ -869,6 +878,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deviceInfo,
     accountsDetected,
     accountOrder,
+    cycleHotkey,
     slotHotkeys,
   };
 
@@ -1054,8 +1064,36 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setRebindingSlot(null);
         return;
       }
+      if (
+        e.key === 'Shift' ||
+        e.key === 'Control' ||
+        e.key === 'Alt' ||
+        e.key === 'Meta' ||
+        e.key === 'AltGraph'
+      ) {
+        showToast(
+          tRef.current(
+            'toast_hotkey_invalid_mod',
+            'Choisissez une touche principale (pas Ctrl/Alt/Shift seul).',
+          ),
+          'warn',
+        );
+        return;
+      }
       const { vk, label } = keyEventToVk(e);
+      if (vk === 0) return;
+      const upperLabel = label.toUpperCase();
       if (rebindingCycle) {
+        const dupSlot = Object.entries(liveRef.current.slotHotkeys).find(
+          ([, v]) => String(v).toUpperCase() === upperLabel,
+        );
+        if (dupSlot) {
+          showToast(
+            tRef.current('toast_hotkey_dup', 'Cette touche est déjà utilisée par un autre raccourci.'),
+            'warn',
+          );
+          return;
+        }
         setCycleHotkey(label);
         safeSetStorage('dtsync_cycle_hotkey', JSON.stringify({ vk, name: label }));
         postIpcAction('set_cycle_hotkey', { vk, key_name: label });
@@ -1063,6 +1101,17 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast(`Raccourci cycle: ${label}`, 'success');
       } else if (rebindingSlot !== null) {
         const slot = rebindingSlot;
+        const dupCycle = liveRef.current.cycleHotkey.toUpperCase() === upperLabel;
+        const dupOtherSlot = Object.entries(liveRef.current.slotHotkeys).find(
+          ([s, v]) => Number(s) !== slot && String(v).toUpperCase() === upperLabel,
+        );
+        if (dupCycle || dupOtherSlot) {
+          showToast(
+            tRef.current('toast_hotkey_dup', 'Cette touche est déjà utilisée par un autre raccourci.'),
+            'warn',
+          );
+          return;
+        }
         setSlotHotkeys((prev) => ({ ...prev, [slot]: label }));
         safeSetStorage(`dtsync_slot_hotkey_${slot}`, JSON.stringify({ vk, name: label }));
         postIpcAction('set_slot_hotkey', { slot, vk, key_name: label });
@@ -1552,13 +1601,28 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('import_config');
   }, []);
 
+  const scheduleApplyConfigAll = useCallback((payload: Record<string, unknown>) => {
+    pendingApplyConfigPayloadRef.current = payload;
+    if (applyConfigAllTimerRef.current !== null) {
+      window.clearTimeout(applyConfigAllTimerRef.current);
+    }
+    applyConfigAllTimerRef.current = window.setTimeout(() => {
+      applyConfigAllTimerRef.current = null;
+      const latest = pendingApplyConfigPayloadRef.current;
+      pendingApplyConfigPayloadRef.current = null;
+      if (latest) {
+        postIpcAction('apply_config_all_devices', latest);
+      }
+    }, 16);
+  }, []);
+
   const setCameraZoom = useCallback(
     (zoom: CameraZoomId) => {
       setCameraZoomState(zoom);
       safeSetStorage('dtsync_camera_zoom', zoom);
       sendAction('set_camera_zoom', { zoom });
       if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
-        postIpcAction('apply_config_all_devices', {
+        scheduleApplyConfigAll({
           codec: liveRef.current.videoCodec,
           preset: liveRef.current.qualityPreset,
           mode: liveRef.current.displayMode,
@@ -1566,7 +1630,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length],
+    [sendAction, multiDevices.length, scheduleApplyConfigAll],
   );
 
   const selectCodec = useCallback(
@@ -1575,7 +1639,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       safeSetStorage('dtsync_video_codec', codec);
       sendAction('set_video_codec', { codec });
       if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
-        postIpcAction('apply_config_all_devices', {
+        scheduleApplyConfigAll({
           codec,
           preset: liveRef.current.qualityPreset,
           mode: liveRef.current.displayMode,
@@ -1583,7 +1647,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length],
+    [sendAction, multiDevices.length, scheduleApplyConfigAll],
   );
 
   const selectPreset = useCallback(
@@ -1592,7 +1656,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       safeSetStorage('dtsync_quality_preset', preset);
       sendAction('set_preset', { preset });
       if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
-        postIpcAction('apply_config_all_devices', {
+        scheduleApplyConfigAll({
           codec: liveRef.current.videoCodec,
           preset,
           mode: liveRef.current.displayMode,
@@ -1600,7 +1664,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length],
+    [sendAction, multiDevices.length, scheduleApplyConfigAll],
   );
 
   const selectDisplayMode = useCallback(
@@ -1609,7 +1673,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       safeSetStorage('dtsync_display_mode', mode);
       sendAction('set_display_mode', { mode });
       if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
-        postIpcAction('apply_config_all_devices', {
+        scheduleApplyConfigAll({
           codec: liveRef.current.videoCodec,
           preset: liveRef.current.qualityPreset,
           mode,
@@ -1617,7 +1681,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length],
+    [sendAction, multiDevices.length, scheduleApplyConfigAll],
   );
 
   const lastAutoCodecConnRef = useRef<'usb' | 'wifi' | null>(null);
@@ -1679,7 +1743,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           sendAction('set_video_codec', { codec: builtIn.codec });
         }
         if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
-          postIpcAction('apply_config_all_devices', {
+          scheduleApplyConfigAll({
             codec: builtIn.codec || liveRef.current.videoCodec,
             preset: builtIn.preset,
             mode: liveRef.current.displayMode,
@@ -1708,7 +1772,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sendAction('set_display_mode', { mode: nextMode });
       if (data.zoom) sendAction('set_camera_zoom', { zoom: nextZoom });
       if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
-        postIpcAction('apply_config_all_devices', {
+        scheduleApplyConfigAll({
           codec: nextCodec,
           preset: nextPreset,
           mode: nextMode,
@@ -1717,7 +1781,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast(`Profil "${name}" appliqué`, 'success');
     },
-    [customPresets, multiDevices.length, sendAction, showToast],
+    [customPresets, multiDevices.length, sendAction, showToast, scheduleApplyConfigAll],
   );
 
   const saveCustomPreset = useCallback(
@@ -2307,10 +2371,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     };
 
-    win.updateMultiDevices = (list: MultiDeviceItem[]) => {
-      if ((win._isEditingDeviceName as boolean) === true) {
-        return;
-      }
+    const applyMultiDevicesPayload = (list: MultiDeviceItem[]) => {
       const arr = Array.isArray(list) ? list : [];
       multiDevicesArrivedRef.current = true;
       setMultiDevices(arr);
@@ -2348,6 +2409,24 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         return prev;
       });
+    };
+
+    win.flushPendingMultiDevices = () => {
+      if ((win._isEditingDeviceName as boolean) === true) return;
+      const queued = pendingMultiDevicesRef.current;
+      if (queued) {
+        pendingMultiDevicesRef.current = null;
+        applyMultiDevicesPayload(queued);
+      }
+    };
+
+    win.updateMultiDevices = (list: MultiDeviceItem[]) => {
+      if ((win._isEditingDeviceName as boolean) === true) {
+        pendingMultiDevicesRef.current = Array.isArray(list) ? list : [];
+        return;
+      }
+      pendingMultiDevicesRef.current = null;
+      applyMultiDevicesPayload(list);
     };
     win.updateCustomPresets = (presets: Record<string, CustomPresetData>) => {
       setCustomPresets(presets || {});
@@ -2579,6 +2658,10 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (startupAutoConnectTimerRef.current !== null) {
         window.clearTimeout(startupAutoConnectTimerRef.current);
         startupAutoConnectTimerRef.current = null;
+      }
+      if (applyConfigAllTimerRef.current !== null) {
+        window.clearTimeout(applyConfigAllTimerRef.current);
+        applyConfigAllTimerRef.current = null;
       }
     };
   }, [
@@ -2874,7 +2957,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addDailyTask,
       removeDailyTask,
       resetDailyPlanner,
-      toasts,
       showToast,
       dismissToast,
       updateAvailable,
@@ -3072,7 +3154,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addDailyTask,
       removeDailyTask,
       resetDailyPlanner,
-      toasts,
       showToast,
       dismissToast,
       updateAvailable,
@@ -3193,16 +3274,36 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ],
   );
 
+  const toastsValue = useMemo<DtsyncToastsContextValue>(
+    () => ({
+      toasts,
+      dismissToast,
+    }),
+    [toasts, dismissToast],
+  );
+
   return React.createElement(
     DtsyncLogsContext.Provider,
     { value: logsValue },
     React.createElement(
       DtsyncTelemetryContext.Provider,
       { value: telemetryValue },
-      React.createElement(DtsyncContext.Provider, { value: mainValue }, children),
+      React.createElement(
+        DtsyncToastsContext.Provider,
+        { value: toastsValue },
+        React.createElement(DtsyncContext.Provider, { value: mainValue }, children),
+      ),
     ),
   );
 };
+
+export function useDtsyncToasts(): DtsyncToastsContextValue {
+  const ctx = useContext(DtsyncToastsContext);
+  if (!ctx) {
+    throw new Error('useDtsyncToasts must be used inside <DtsyncProvider>');
+  }
+  return ctx;
+}
 
 export function useDtsyncLogs(): DtsyncLogsContextValue {
   const ctx = useContext(DtsyncLogsContext);

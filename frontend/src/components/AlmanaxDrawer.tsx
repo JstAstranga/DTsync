@@ -135,11 +135,9 @@ export const AlmanaxDrawer: React.FC = () => {
       document.body.removeChild(ta);
     }
     showToast(
-      lang === 'en'
-        ? '7-day shopping list copied!'
-        : lang === 'es'
-          ? '¡Lista de 7 días copiada!'
-          : 'Liste de courses 7 jours copiée !',
+      t('toast_almanax_copied', 'Liste de courses {days}j copiée ({count} lignes) !')
+        .replace('{days}', String(horizonDays))
+        .replace('{count}', String(lines.length)),
       'success',
     );
   };

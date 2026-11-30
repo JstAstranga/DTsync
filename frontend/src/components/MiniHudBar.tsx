@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
+import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
 import { IconCamera, IconMonitor } from './Icons';
 
 export const MiniHudBar: React.FC = () => {
@@ -15,9 +16,17 @@ export const MiniHudBar: React.FC = () => {
     toggleTabletScreen,
     takeScreenshotClipboard,
     togglePip,
+    tileWindows,
+    activateComfortMode,
     activeGameWindows,
     refreshActiveWindows,
     focusAccount,
+    multiDevices,
+    deviceInfo,
+    accountsDetected,
+    accountAliases,
+    accountClasses,
+    accountOrder,
   } = useDtsync();
 
   useEffect(() => {
@@ -26,6 +35,51 @@ export const MiniHudBar: React.FC = () => {
     const timer = window.setInterval(refreshActiveWindows, 2500);
     return () => window.clearInterval(timer);
   }, [isMiniHudMode, refreshActiveWindows]);
+
+  const slotMetaMap = useMemo(() => {
+    const map = new Map<number, { alias: string; color?: string; className?: string }>();
+    const devs =
+      multiDevices.length > 0
+        ? multiDevices
+        : deviceInfo.is_connected
+          ? [{ serial: deviceInfo.serial || 'primary', accounts: accountsDetected }]
+          : [];
+    let globalIdx = 1;
+    for (const dev of devs) {
+      const ready = [...(dev.accounts || [])].filter(
+        (a) => a.state === 'Ready' || a.action_type === 'launch',
+      );
+      if (accountOrder.length > 0) {
+        ready.sort((a, b) => {
+          const uidA = a.user_id ?? (a.slot - 1) * 10;
+          const uidB = b.user_id ?? (b.slot - 1) * 10;
+          const ia = accountOrder.indexOf(uidA);
+          const ib = accountOrder.indexOf(uidB);
+          if (ia === -1 && ib === -1) return a.slot - b.slot;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        });
+      }
+      for (const acc of ready) {
+        const uid = acc.user_id ?? (acc.slot - 1) * 10;
+        const alias = resolveAccountAlias(
+          accountAliases,
+          dev.serial,
+          uid,
+          `${t('account_prefix', 'Compte')} ${acc.slot}`,
+        );
+        const classMeta = resolveAccountClass(accountClasses, dev.serial, uid);
+        map.set(globalIdx, {
+          alias,
+          color: classMeta?.color,
+          className: classMeta?.name,
+        });
+        globalIdx += 1;
+      }
+    }
+    return map;
+  }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses, accountOrder, t]);
 
   if (!isMiniHudMode) return null;
 
@@ -120,6 +174,33 @@ export const MiniHudBar: React.FC = () => {
           </button>
 
           <button
+            type="button"
+            onClick={() => tileWindows('grid')}
+            className="h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+            title={t('tile_grid_title', 'Agencer toutes les fenêtres en grille')}
+          >
+            {t('btn_grid_short', 'Grille')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => tileWindows('focus')}
+            className="h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+            title={t('tile_focus_title', 'Mettre le compte principal en grand + vignettes')}
+          >
+            {t('btn_focus_short', 'Focus')}
+          </button>
+
+          <button
+            type="button"
+            onClick={activateComfortMode}
+            className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-[var(--accent-muted)] hover:opacity-90 border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer transition-opacity"
+            title={t('comfort_session_title', 'Active en 1 clic : Écran tablette OFF + Charge limitée 80% + Éco FPS arrière-plan')}
+          >
+            {t('btn_comfort_short', 'Confort')}
+          </button>
+
+          <button
             id="btn-exit-mini-hud"
             type="button"
             onClick={() => setMiniHudMode(false)}
@@ -136,47 +217,61 @@ export const MiniHudBar: React.FC = () => {
             {t('mini_hud_no_windows', 'Aucune fenêtre de jeu ouverte')}
           </span>
         ) : (
-          activeGameWindows.map((win) => (
-            <div
-              key={win.hwnd}
-              className={`flex items-center rounded-md border overflow-hidden ${
-                win.is_foreground
-                  ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                  : 'bg-[var(--bg-card)] border-[var(--border-subtle)]'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (win.is_mirror) {
-                    toggleMirror();
-                  } else if (win.slot > 0) {
-                    focusAccount(win.slot, win.slot);
-                  }
-                }}
-                className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer bg-transparent border-0"
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    win.is_foreground ? 'bg-[var(--status-ok)]' : 'bg-[var(--text-muted)]'
-                  }`}
-                />
-                <span>{win.is_mirror ? t('btn_mirror_label', 'Miroir') : `F${win.slot}`}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => togglePip(win.is_mirror ? undefined : win.slot, !win.is_pip)}
-                className={`px-1.5 py-1 text-[10.5px] border-l border-[var(--border-subtle)] cursor-pointer ${
-                  win.is_pip
-                    ? 'bg-[var(--accent)] text-[var(--cta-text)] font-semibold'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+          activeGameWindows.map((win) => {
+            const slotMeta = !win.is_mirror && win.slot > 0 ? slotMetaMap.get(win.slot) : undefined;
+            const winLabel = win.is_mirror
+              ? t('btn_mirror_label', 'Miroir')
+              : slotMeta
+                ? `F${win.slot} · ${slotMeta.alias}`
+                : `F${win.slot}`;
+            return (
+              <div
+                key={win.hwnd}
+                className={`flex items-center rounded-md border overflow-hidden ${
+                  win.is_foreground
+                    ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                    : 'bg-[var(--bg-card)] border-[var(--border-subtle)]'
                 }`}
-                title={t('btn_pip_toggle_title', 'Épingler en PiP')}
               >
-                PiP
-              </button>
-            </div>
-          ))
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (win.is_mirror) {
+                      toggleMirror();
+                    } else if (win.slot > 0) {
+                      focusAccount(win.slot, win.slot);
+                    }
+                  }}
+                  title={slotMeta?.className ? `${winLabel} (${slotMeta.className})` : winLabel}
+                  className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer bg-transparent border-0 max-w-[180px]"
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: slotMeta?.color
+                        ? slotMeta.color
+                        : win.is_foreground
+                          ? 'var(--status-ok)'
+                          : 'var(--text-muted)',
+                    }}
+                  />
+                  <span className="truncate">{winLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => togglePip(win.is_mirror ? undefined : win.slot, !win.is_pip)}
+                  className={`px-1.5 py-1 text-[10.5px] border-l border-[var(--border-subtle)] cursor-pointer ${
+                    win.is_pip
+                      ? 'bg-[var(--accent)] text-[var(--cta-text)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                  title={t('btn_pip_toggle_title', 'Épingler en PiP')}
+                >
+                  PiP
+                </button>
+              </div>
+            );
+          })
         )}
       </div>
     </div>

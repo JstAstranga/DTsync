@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ThemeId } from '../types/dtsync';
 import { ALL_APP_THEMES, THEME_NAMES } from '../theme/themes';
 import { safeGetStorage, safeSetStorage } from '../utils/storage';
@@ -64,14 +64,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     win.applyTheme = (id: string) => setTheme(normalizeTheme(id));
   }, [setTheme]);
 
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      theme,
+      setTheme,
+      themeLabel: THEME_NAMES[theme] ?? theme,
+    }),
+    [theme, setTheme],
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        theme,
-        setTheme,
-        themeLabel: THEME_NAMES[theme] ?? theme,
-      }}
-    >
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

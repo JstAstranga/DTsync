@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
-import { useDtsync, useDtsyncLogs, type GuideBrand, type WifiTabMode } from '../hooks/useDtsyncIpc';
+import { useDtsync, useDtsyncLogs, useDtsyncToasts, type GuideBrand, type WifiTabMode } from '../hooks/useDtsyncIpc';
 import {
   IconAlertTriangle,
   IconBook,
@@ -364,8 +364,6 @@ export const Modals: React.FC = () => {
     dismissCloneTip,
     sendAction,
     showToast,
-    toasts,
-    dismissToast,
     diagnosticReport,
     isRunningDiagnostic,
     runHardwareDiagnostic,
@@ -378,12 +376,12 @@ export const Modals: React.FC = () => {
     slotHotkeys,
   } = useDtsync();
 
-  const { isLogsOpen, logsHeight } = useDtsyncLogs();
   const [teamName, setTeamName] = useState('');
   const [teamIcon, setTeamIcon] = useState('⚔️');
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [presetNameInput, setPresetNameInput] = useState('');
   const [showUsbTutoInModal, setShowUsbTutoInModal] = useState(false);
+  const usbTutoInitKeyRef = useRef<string>('');
 
   const effectiveUsbStatus: UsbDebugStatus = usbDebugStatus || {
     state: 'not_detected',
@@ -447,6 +445,20 @@ export const Modals: React.FC = () => {
   }, [activeModal]);
 
   useEffect(() => {
+    const contextKey =
+      activeModal === 'usb-guide'
+        ? 'usb-guide'
+        : activeModal === 'wifi'
+          ? `wifi:${wifiTabMode}`
+          : '';
+    if (!contextKey) {
+      usbTutoInitKeyRef.current = '';
+      return;
+    }
+    if (usbTutoInitKeyRef.current === contextKey) {
+      return;
+    }
+    usbTutoInitKeyRef.current = contextKey;
     if (activeModal === 'usb-guide') {
       const shouldExpand =
         effectiveUsbStatus.state !== 'usb_ready' && effectiveUsbStatus.state !== 'wifi_only';
@@ -1124,7 +1136,18 @@ export const Modals: React.FC = () => {
 
               {/* 3. Manual 6-digit Pairing Tab (Last, with step-by-step tutorial) */}
               {wifiTabMode === 'manual' && (
-                <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    pairWirelessDebugging(
+                      wifiPairIp,
+                      parseInt(wifiPairPort || '37000', 10),
+                      wifiPairCode,
+                      parseInt(wifiPort || '5555', 10),
+                    );
+                  }}
+                  className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3"
+                >
                   <div className="rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-3 flex flex-col gap-1.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
                     <div className="font-semibold text-[var(--text-primary)]">
                       Comment obtenir le code à 6 chiffres sur votre tablette ?
@@ -1207,15 +1230,7 @@ export const Modals: React.FC = () => {
                     </div>
 
                     <button
-                      type="button"
-                      onClick={() =>
-                        pairWirelessDebugging(
-                          wifiPairIp,
-                          parseInt(wifiPairPort || '37000', 10),
-                          wifiPairCode,
-                          parseInt(wifiPort || '5555', 10),
-                        )
-                      }
+                      type="submit"
                       className="ml-auto px-3 py-1.5 rounded-md text-[11.5px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] hover:bg-[var(--cta-bg-hover)] cursor-pointer"
                     >
                       {t('wifi_pair_connect_btn', 'Appairer & Connecter')}
@@ -1231,7 +1246,7 @@ export const Modals: React.FC = () => {
                       {t('wifi_direct_connect_btn', 'Connexion Directe')}
                     </button>
                   </div>
-                </div>
+                </form>
               )}
 
               {/* Saved Devices inside Modal */}
@@ -2095,57 +2110,66 @@ export const Modals: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom-Right Toasts (never overlapping top telemetry or expanded footer journal) */}
-      <div
-        id="toast-container"
-        aria-live="polite"
-        style={{ bottom: isLogsOpen ? `${Math.min(logsHeight + 52, 420)}px` : '44px' }}
-        className="fixed right-[18px] z-[1100] flex flex-col gap-2 pointer-events-none max-w-sm transition-[bottom] duration-150"
-      >
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            role="status"
-            className="pointer-events-auto rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] px-3 py-2 shadow-xl flex items-center gap-2 text-[11.5px] text-[var(--text-primary)]"
-          >
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                toast.type === 'success'
-                  ? 'bg-[var(--status-ok)]'
-                  : toast.type === 'warn'
-                    ? 'bg-[var(--status-warn)]'
-                    : 'bg-[var(--accent)]'
-              }`}
-            />
-            <span className="flex-1 min-w-0">{toast.message}</span>
-            {toast.actions && toast.actions.length > 0 && (
-              <div className="flex items-center gap-1 shrink-0">
-                {toast.actions.map((act) => (
-                  <button
-                    key={act.label}
-                    type="button"
-                    onClick={() => {
-                      act.onClick();
-                      dismissToast(toast.id);
-                    }}
-                    className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
-                  >
-                    {act.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => dismissToast(toast.id)}
-              aria-label={t('close_label', 'Fermer')}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer text-[11px] px-1 shrink-0"
-            >
-              ✕
-            </button>
-          </div>
-        ))}
-      </div>
+      <ToastOverlay />
     </>
+  );
+};
+
+const ToastOverlay: React.FC = () => {
+  const { t } = useI18n();
+  const { toasts, dismissToast } = useDtsyncToasts();
+  const { isLogsOpen, logsHeight } = useDtsyncLogs();
+
+  return (
+    <div
+      id="toast-container"
+      aria-live="polite"
+      style={{ bottom: isLogsOpen ? `${Math.min(logsHeight + 52, 420)}px` : '44px' }}
+      className="fixed right-[18px] z-[1100] flex flex-col gap-2 pointer-events-none max-w-sm transition-[bottom] duration-150"
+    >
+      {toasts.map((toast) => (
+        <div
+          key={toast.id}
+          role="status"
+          className="pointer-events-auto rounded-lg bg-[var(--bg-panel)] border border-[var(--border-strong)] px-3 py-2 shadow-xl flex items-center gap-2 text-[11.5px] text-[var(--text-primary)]"
+        >
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              toast.type === 'success'
+                ? 'bg-[var(--status-ok)]'
+                : toast.type === 'warn'
+                  ? 'bg-[var(--status-warn)]'
+                  : 'bg-[var(--accent)]'
+            }`}
+          />
+          <span className="flex-1 min-w-0">{toast.message}</span>
+          {toast.actions && toast.actions.length > 0 && (
+            <div className="flex items-center gap-1 shrink-0">
+              {toast.actions.map((act) => (
+                <button
+                  key={act.label}
+                  type="button"
+                  onClick={() => {
+                    act.onClick();
+                    dismissToast(toast.id);
+                  }}
+                  className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-border)] text-[var(--accent)] cursor-pointer"
+                >
+                  {act.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => dismissToast(toast.id)}
+            aria-label={t('close_label', 'Fermer')}
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer text-[11px] px-1 shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+    </div>
   );
 };

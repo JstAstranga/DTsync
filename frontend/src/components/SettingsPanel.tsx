@@ -292,7 +292,7 @@ export const SettingsPanel: React.FC = () => {
     videoCodec === 'av1' ? 'AV1' : videoCodec === 'h265' ? 'H.265' : 'H.264';
   const filteredForecastDays = React.useMemo(() => {
     const q = almanaxQuery.trim().toLowerCase();
-    return almanaxDays.slice(1, almanaxRange).filter((day) => {
+    return almanaxDays.slice(1, 1 + almanaxRange).filter((day) => {
       if (almanaxTagFilter !== 'Tous') {
         const hay = `${day.bonus_title} ${day.bonus_desc}`.toLowerCase();
         const hasTag = (day.tags || []).includes(almanaxTagFilter);
@@ -1634,7 +1634,7 @@ export const SettingsPanel: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1 flex-wrap">
-              {ALMANAX_FILTER_TAGS.slice(0, 10).map((tag) => (
+              {ALMANAX_FILTER_TAGS.map((tag) => (
                 <button
                   key={tag}
                   type="button"

@@ -91,9 +91,26 @@ export const DevicesSidebar: React.FC = () => {
     [savedDevices],
   );
   const [busyAccountKeys, setBusyAccountKeys] = useState<Record<string, boolean>>({});
+  const busyTimersRef = React.useRef<Record<string, number>>({});
+  React.useEffect(() => {
+    const timers = busyTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((tid) => window.clearTimeout(tid));
+    };
+  }, []);
+  React.useEffect(() => {
+    if (Object.keys(busyTimersRef.current).length === 0) return;
+    Object.values(busyTimersRef.current).forEach((tid) => window.clearTimeout(tid));
+    busyTimersRef.current = {};
+    setBusyAccountKeys({});
+  }, [multiDevices, accountsDetected]);
   const markAccountBusy = (key: string) => {
+    if (busyTimersRef.current[key]) {
+      window.clearTimeout(busyTimersRef.current[key]);
+    }
     setBusyAccountKeys((prev) => ({ ...prev, [key]: true }));
-    window.setTimeout(() => {
+    busyTimersRef.current[key] = window.setTimeout(() => {
+      delete busyTimersRef.current[key];
       setBusyAccountKeys((prev) => {
         if (!prev[key]) return prev;
         const copy = { ...prev };
@@ -231,18 +248,26 @@ export const DevicesSidebar: React.FC = () => {
   };
 
   const commitDeviceEdit = (dev: MultiDeviceItem) => {
-    (window as unknown as Record<string, unknown>)._isEditingDeviceName = false;
+    const win = window as unknown as Record<string, unknown>;
+    win._isEditingDeviceName = false;
     const original = dev.custom_name || dev.model || dev.serial;
     const next = editingDeviceText.trim();
     setEditingDeviceSerial(null);
     if (next && next !== original) {
       renameDevice(dev.serial, next);
     }
+    if (typeof win.flushPendingMultiDevices === 'function') {
+      (win.flushPendingMultiDevices as () => void)();
+    }
   };
 
   const cancelDeviceEdit = () => {
-    (window as unknown as Record<string, unknown>)._isEditingDeviceName = false;
+    const win = window as unknown as Record<string, unknown>;
+    win._isEditingDeviceName = false;
     setEditingDeviceSerial(null);
+    if (typeof win.flushPendingMultiDevices === 'function') {
+      (win.flushPendingMultiDevices as () => void)();
+    }
   };
 
   const beginAccountEdit = (scopedKey: string, currentTitle: string) => {

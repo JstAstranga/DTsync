@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { LangCode } from '../types/dtsync';
 import { I18N } from '../i18n/translations';
 import { safeGetStorage, safeSetStorage } from '../utils/storage';
@@ -49,8 +49,13 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [lang],
   );
 
+  const value = useMemo<I18nContextValue>(
+    () => ({ lang, setLang, t }),
+    [lang, setLang, t],
+  );
+
   return (
-    <I18nContext.Provider value={{ lang, setLang, t }}>
+    <I18nContext.Provider value={value}>
       {children}
     </I18nContext.Provider>
   );
