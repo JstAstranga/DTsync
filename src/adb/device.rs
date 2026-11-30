@@ -266,8 +266,46 @@ impl AdbClient {
 
     pub async fn recover_usb_and_preserve_wifi_async(&self, active_wifi_serials: &[String]) -> Result<()> {
         self.restart_adb_server_async().await?;
+        let mut tls_services: Vec<(String, String, u16)> = Vec::new();
+        let needs_mdns = active_wifi_serials.iter().any(|s| s.contains("_adb-tls-connect"));
+        if needs_mdns {
+            let mut mdns_cmd = tokio::process::Command::new(&self.adb_path);
+            #[cfg(windows)]
+            mdns_cmd.creation_flags(CREATE_NO_WINDOW);
+            mdns_cmd.stdin(std::process::Stdio::null());
+            mdns_cmd.kill_on_drop(true);
+            mdns_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
+            mdns_cmd.args(["mdns", "services"]);
+            if let Ok(Ok(out)) = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                mdns_cmd.output(),
+            )
+            .await
+            {
+                let txt = String::from_utf8_lossy(&out.stdout);
+                for line in txt.lines() {
+                    if line.contains("_adb-tls-connect") {
+                        let mut toks = line.split_whitespace();
+                        if let Some(svc_name) = toks.next() {
+                            for tok in toks {
+                                if let Some((ip, port_s)) = tok.split_once(':')
+                                    && let Ok(port) = port_s.parse::<u16>()
+                                {
+                                    tls_services.push((svc_name.to_string(), ip.to_string(), port));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for ser in active_wifi_serials {
-            if ser.contains(':') && !ser.contains("_adb-tls-connect") {
+            if ser.contains("_adb-tls-connect") {
+                if let Some((_, ip, port)) = tls_services.iter().find(|(svc, _, _)| ser.contains(svc.as_str())) {
+                    let ep = format!("{}:{}", ip, port);
+                    let _ = self.connect_wifi_endpoint(&ep).await;
+                }
+            } else if ser.contains(':') {
                 let _ = self.connect_wifi_endpoint(ser).await;
             }
         }
@@ -319,6 +357,7 @@ impl AdbClient {
         start_cmd.creation_flags(CREATE_NO_WINDOW);
         start_cmd.stdin(std::process::Stdio::null());
         start_cmd.kill_on_drop(true);
+        start_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(8),
             start_cmd.arg("start-server").output(),

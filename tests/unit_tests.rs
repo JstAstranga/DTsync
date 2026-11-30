@@ -4094,15 +4094,57 @@ fn test_parse_sysfs_battery_fast_path_and_invalid_fallback() {
     );
     assert_eq!(
         parse_sysfs_battery("SYSFS_BAT:80:280:Not charging"),
-        Some((Some(80), Some(28.0), true))
+        Some((Some(80), Some(28.0), false))
     );
     assert_eq!(
         parse_sysfs_battery("SYSFS_BAT:90:32500:Full"),
         Some((Some(90), Some(32.5), true))
     );
-    // Out-of-range / dumpsys fallback returns None
+    // Decoupled temp: missing/invalid sensor keeps battery % and charging state
+    assert_eq!(
+        parse_sysfs_battery("SYSFS_BAT:55:invalid:Charging"),
+        Some((Some(55), None, true))
+    );
+    // Out-of-range percentage / dumpsys fallback returns None
     assert_eq!(parse_sysfs_battery("Current Battery Service state:\n  level: 75"), None);
     assert_eq!(parse_sysfs_battery("SYSFS_BAT:120:295:Charging"), None);
+}
+
+#[test]
+fn test_empty_serial_never_receives_wifi_idr_interval() {
+    use dtsync::scrcpy::builder::{
+        build_instance_args_with_options, CameraZoomMode, DisplayModePreset, QualityPreset,
+        ScrcpyComfortOptions,
+    };
+
+    let comfort = ScrcpyComfortOptions {
+        audio_focus_mode: "active_only".to_string(),
+        mirror_audio_dup: false,
+        low_latency_idr: true,
+        render_driver_d3d11: true,
+        mirror_crop: None,
+        mirror_orientation: None,
+        gamepad_uhid: false,
+        keep_game_on_close: true,
+    };
+
+    let empty_serial_args = build_instance_args_with_options(
+        "",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort,
+    );
+    assert!(
+        !empty_serial_args.contains(&"--video-codec-options=i-frame-interval=1".to_string()),
+        "Empty serial must never be misclassified as Wi-Fi for 1s IDR keyframes"
+    );
 }
 
 #[test]

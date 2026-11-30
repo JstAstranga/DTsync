@@ -528,12 +528,18 @@ fn main() -> anyhow::Result<()> {
                             info.form_factor, info.model, info.android_version, info.connection_type
                         )));
 
-                        // Run OAuth self-heal asynchronously so UI displays the device & accounts immediately
+                        // Run OAuth & Play Protect self-heal asynchronously so UI displays the device & accounts immediately
                         let heal_adb = poll_adb.clone();
                         let heal_proxy = poll_proxy.clone();
                         let heal_serial = dev.serial.clone();
                         tokio::spawn(async move {
-                            let restored = heal_adb.ensure_all_dofus_packages_enabled(&heal_serial).await;
+                            let crash_oauth = heal_adb.recover_pending_oauth(&heal_serial).await;
+                            let mut restored = heal_adb.ensure_all_dofus_packages_enabled(&heal_serial).await;
+                            for p in crash_oauth {
+                                if !restored.contains(&p) {
+                                    restored.push(p);
+                                }
+                            }
                             if !restored.is_empty() {
                                 let _ = heal_proxy.send_event(UserEvent::Log(format!(
                                     "[OAUTH] Réactivation automatique au branchement : {}",
@@ -541,6 +547,12 @@ fn main() -> anyhow::Result<()> {
                                 )));
                             }
                             heal_adb.clear_dofus_preferred_activities(&heal_serial).await;
+                            if heal_adb.recover_pending_play_protect(&heal_serial).await {
+                                let _ = heal_proxy.send_event(UserEvent::Log(format!(
+                                    "[INFO] Vérification Play Protect restaurée sur {} après interruption.",
+                                    heal_serial
+                                )));
+                            }
                         });
                     }
                 }
@@ -796,6 +808,7 @@ fn main() -> anyhow::Result<()> {
                         };
                         match action {
                             dtsync::adb::oauth::OAuthAction::IsolateClone { clone_pkg, pause_packages } => {
+                                dtsync::adb::oauth::record_pending_oauth_restore(ser, &pause_packages);
                                 for p in &pause_packages {
                                     let _ = poll_adb.set_package_enabled_user0(ser, p, false).await;
                                 }
@@ -810,6 +823,7 @@ fn main() -> anyhow::Result<()> {
                                 for p in &packages {
                                     let _ = poll_adb.set_package_enabled_user0(ser, p, true).await;
                                 }
+                                dtsync::adb::oauth::clear_pending_oauth_restore(ser);
                                 let _ = poll_proxy.send_event(UserEvent::Log(format!(
                                     "[OAUTH] Packages DOFUS restaurés sur {} après connexion ({})",
                                     ser,

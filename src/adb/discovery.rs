@@ -27,21 +27,23 @@ pub fn discover_adb_path() -> Result<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("tools").join("adb.exe"));
         candidates.push(cwd.join("tools").join("platform-tools").join("adb.exe"));
-        candidates.push(cwd.join("adb.exe"));
         if let Some(parent) = cwd.parent() {
             candidates.push(parent.join("tools").join("adb.exe"));
         }
     }
 
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+    let local_fallback = if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
         let dtsync_base = PathBuf::from(&local_appdata).join("DTSync").join("tools");
         candidates.push(dtsync_base.join("adb.exe"));
         candidates.push(dtsync_base.join("platform-tools").join("adb.exe"));
-
-        let dthub_base = PathBuf::from(&local_appdata).join("DtHub").join("tools");
-        candidates.push(dthub_base.join("platform-tools-37.0.1").join("platform-tools").join("adb.exe"));
-        candidates.push(dthub_base.join("scrcpy-5.0.1").join("scrcpy-win64-v5.0.1").join("adb.exe"));
-    }
+        dtsync_base.join("adb.exe")
+    } else if let Ok(exe_path) = std::env::current_exe()
+        && let Some(dir) = exe_path.parent()
+    {
+        dir.join("tools").join("adb.exe")
+    } else {
+        PathBuf::from(r"C:\DTSync\tools\adb.exe")
+    };
 
     for c in &candidates {
         if c.exists() {
@@ -50,6 +52,6 @@ pub fn discover_adb_path() -> Result<PathBuf> {
         }
     }
 
-    // Fallback to absolute PATH resolution or adb.exe
-    Ok(PathBuf::from("adb.exe"))
+    // Never resolve bare "adb.exe" from ambient PATH/CWD; keep an isolated absolute path fallback.
+    Ok(local_fallback)
 }

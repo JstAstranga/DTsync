@@ -102,19 +102,22 @@ impl ScrcpyManager {
         if let Ok(cwd) = std::env::current_dir() {
             candidates.push(cwd.join("tools").join("scrcpy.exe"));
             candidates.push(cwd.join("tools").join("scrcpy-win64-v5.0.1").join("scrcpy.exe"));
-            candidates.push(cwd.join("scrcpy.exe"));
             if let Some(parent) = cwd.parent() {
                 candidates.push(parent.join("tools").join("scrcpy.exe"));
             }
         }
 
-        if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        let local_fallback = if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
             let dtsync_base = PathBuf::from(&local_appdata).join("DTSync").join("tools");
             candidates.push(dtsync_base.join("scrcpy.exe"));
-
-            let dthub_base = PathBuf::from(&local_appdata).join("DtHub").join("tools");
-            candidates.push(dthub_base.join("scrcpy-5.0.1").join("scrcpy-win64-v5.0.1").join("scrcpy.exe"));
-        }
+            dtsync_base.join("scrcpy.exe")
+        } else if let Ok(exe_path) = std::env::current_exe()
+            && let Some(dir) = exe_path.parent()
+        {
+            dir.join("tools").join("scrcpy.exe")
+        } else {
+            PathBuf::from(r"C:\DTSync\tools\scrcpy.exe")
+        };
 
         let found = candidates.into_iter().find(|c| c.exists()).map(|c| {
             c.canonicalize().map(|p| {
@@ -125,7 +128,7 @@ impl ScrcpyManager {
                     p
                 }
             }).unwrap_or(c)
-        }).unwrap_or_else(|| PathBuf::from("scrcpy.exe"));
+        }).unwrap_or(local_fallback);
         let job_handle = Arc::new(Mutex::new(process::init_job_object()));
 
         Ok(Self {
@@ -655,7 +658,8 @@ impl ScrcpyManager {
         crate::window::placement::record_all_open_game_windows();
         let key = (serial.to_string(), user_id);
         self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
-        if !serial.is_empty() {
+        let keep_game_on_close = self.get_comfort_options().keep_game_on_close;
+        if !serial.is_empty() && !keep_game_on_close {
             let adb = self.adb.clone();
             let ser = serial.to_string();
             let (target_uid, pkg) = self.resolve_account_target(&ser, user_id);
@@ -666,6 +670,7 @@ impl ScrcpyManager {
             }
         }
         if let Some(pid) = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&key) {
+            self.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
             process::spawn_terminate_pids_gracefully(vec![pid], 220);
         }
     }
@@ -707,14 +712,17 @@ impl ScrcpyManager {
             .clone()
             .unwrap_or_default();
 
+        let keep_game_on_close = self.get_comfort_options().keep_game_on_close;
         if matching_keys.is_empty() && !fallback_serial.is_empty() {
-            let adb = self.adb.clone();
-            let ser = fallback_serial.clone();
-            let (target_uid, pkg) = self.resolve_account_target(&ser, user_id);
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move { let _ = adb.stop_package(&ser, target_uid, &pkg).await; });
-            } else {
-                let _ = self.adb.stop_dofus_sync(&fallback_serial, target_uid);
+            if !keep_game_on_close {
+                let adb = self.adb.clone();
+                let ser = fallback_serial.clone();
+                let (target_uid, pkg) = self.resolve_account_target(&ser, user_id);
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move { let _ = adb.stop_package(&ser, target_uid, &pkg).await; });
+                } else {
+                    let _ = self.adb.stop_dofus_sync(&fallback_serial, target_uid);
+                }
             }
         } else {
             for (ser, uid) in matching_keys {
@@ -799,21 +807,24 @@ impl ScrcpyManager {
             .drain()
             .collect();
         let mut had_active_procs = false;
+        let keep_game_on_close = self.get_comfort_options().keep_game_on_close;
         for ((ser, uid), pid) in dev_procs {
             had_active_procs = true;
             crate::window::placement::unregister_pid_user(pid);
             pids_to_terminate.push(pid);
             if !ser.is_empty() {
                 all_serials.insert(ser.clone());
-                let (target_uid, pkg) = self.resolve_account_target(&ser, uid);
-                let adb = self.adb.clone();
-                let ser_clone = ser.clone();
-                if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    stop_handles.push(handle.spawn(async move {
-                        let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await;
-                    }));
-                } else {
-                    let _ = self.adb.stop_package_sync(&ser, target_uid, &pkg);
+                if !keep_game_on_close {
+                    let (target_uid, pkg) = self.resolve_account_target(&ser, uid);
+                    let adb = self.adb.clone();
+                    let ser_clone = ser.clone();
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        stop_handles.push(handle.spawn(async move {
+                            let _ = adb.stop_package(&ser_clone, target_uid, &pkg).await;
+                        }));
+                    } else {
+                        let _ = self.adb.stop_package_sync(&ser, target_uid, &pkg);
+                    }
                 }
             }
         }

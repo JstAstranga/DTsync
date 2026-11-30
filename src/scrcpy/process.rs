@@ -283,11 +283,15 @@ impl ScrcpyManager {
         let instance_key = (serial.to_string(), user_id);
         let already_running = {
             let mut dev_procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
+            let mut ports = self.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner());
+            dev_procs.retain(|_, &mut pid| pid != 0 && is_pid_alive(pid));
+            ports.retain(|k, _| dev_procs.contains_key(k));
             if let Some(&existing_pid) = dev_procs.get(&instance_key) {
                 if is_pid_alive(existing_pid) {
                     true
                 } else {
                     dev_procs.remove(&instance_key);
+                    ports.remove(&instance_key);
                     self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).remove(&instance_key);
                     false
                 }
@@ -559,6 +563,7 @@ impl ScrcpyManager {
                 crate::window::placement::unregister_pid_user(pid);
             }
             dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
+            mgr_watch.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
             dev_disp_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
 
             let exit_code = status.as_ref().ok().and_then(|s| s.code());

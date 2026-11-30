@@ -202,11 +202,16 @@ impl AdbClient {
         let mut tcpip_cmd = tokio::process::Command::new(&self.adb_path);
         #[cfg(windows)]
         tcpip_cmd.creation_flags(CREATE_NO_WINDOW);
+        tcpip_cmd.stdin(std::process::Stdio::null());
+        tcpip_cmd.kill_on_drop(true);
         if !target_serial.is_empty() {
             tcpip_cmd.arg("-s").arg(&target_serial);
         }
         tcpip_cmd.arg("tcpip").arg("5555");
-        let output = tcpip_cmd.output().await.context("Échec de la commande 'adb tcpip 5555'")?;
+        let output = tokio::time::timeout(Duration::from_secs(6), tcpip_cmd.output())
+            .await
+            .context("Timeout de la commande 'adb tcpip 5555'")?
+            .context("Échec de la commande 'adb tcpip 5555'")?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             anyhow::bail!("'adb tcpip 5555' a échoué: {}", err.trim());
@@ -220,8 +225,14 @@ impl AdbClient {
             let mut conn_cmd = tokio::process::Command::new(&self.adb_path);
             #[cfg(windows)]
             conn_cmd.creation_flags(CREATE_NO_WINDOW);
+            conn_cmd.stdin(std::process::Stdio::null());
+            conn_cmd.kill_on_drop(true);
+            conn_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
             conn_cmd.arg("connect").arg(&target_endpoint);
-            let conn_out = conn_cmd.output().await.context("Échec de la commande 'adb connect'")?;
+            let conn_out = tokio::time::timeout(Duration::from_secs(6), conn_cmd.output())
+                .await
+                .context("Timeout de la commande 'adb connect'")?
+                .context("Échec de la commande 'adb connect'")?;
 
             let stdout_str = String::from_utf8_lossy(&conn_out.stdout);
             let stderr_str = String::from_utf8_lossy(&conn_out.stderr);
@@ -560,7 +571,6 @@ pub fn persist_saved_devices(devices: &[SavedDevice]) {
         && let Ok(json) = serde_json::to_string_pretty(devices) {
             let tmp = p.with_extension("tmp");
             if std::fs::write(&tmp, &json).is_ok() {
-                let _ = std::fs::remove_file(&p);
                 if std::fs::rename(&tmp, &p).is_err() {
                     let _ = std::fs::write(&p, &json);
                     let _ = std::fs::remove_file(&tmp);
@@ -779,7 +789,7 @@ impl AdbClient {
     pub async fn detect_wifi_ip(&self, serial: &str) -> Option<String> {
         // 1. Si un appareil est déjà connecté (Wi-Fi ou USB)
         let target_serial = if serial.is_empty() {
-            let devs = self.list_devices().unwrap_or_default();
+            let devs = self.list_devices_async().await.unwrap_or_default();
             devs.first().map(|d| d.serial.clone()).unwrap_or_default()
         } else {
             serial.to_string()

@@ -1,8 +1,76 @@
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::AdbClient;
+
+static PENDING_OAUTH_LOCK: Mutex<()> = Mutex::new(());
+
+fn pending_oauth_restore_path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|d| PathBuf::from(d).join("DTSync").join("pending_oauth_restore.json"))
+}
+
+pub fn record_pending_oauth_restore(serial: &str, paused_packages: &[String]) {
+    if serial.is_empty() || paused_packages.is_empty() {
+        return;
+    }
+    let Some(path) = pending_oauth_restore_path() else {
+        return;
+    };
+    let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map: HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let entry = map.entry(serial.to_string()).or_default();
+    for pkg in paused_packages {
+        if !entry.contains(pkg) {
+            entry.push(pkg.clone());
+        }
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::write(&path, &json);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+pub fn clear_pending_oauth_restore(serial: &str) {
+    let Some(path) = pending_oauth_restore_path() else {
+        return;
+    };
+    let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if !path.exists() {
+        return;
+    }
+    let mut map: HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if map.remove(serial).is_some() {
+        if map.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else if let Ok(json) = serde_json::to_string_pretty(&map) {
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+                let _ = std::fs::write(&path, &json);
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResumedEntry {
@@ -392,6 +460,35 @@ impl AdbClient {
                 let _ = self.shell(serial, &["pm", "enable", "--user", "0", &pkg]);
             }
         }
+        clear_pending_oauth_restore(serial);
+    }
+
+    pub async fn recover_pending_oauth(&self, serial: &str) -> Vec<String> {
+        let Some(path) = pending_oauth_restore_path() else {
+            return Vec::new();
+        };
+        if !path.exists() {
+            return Vec::new();
+        }
+        let pkgs = {
+            let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<HashMap<String, Vec<String>>>(&s).ok())
+                .and_then(|mut map| map.remove(serial))
+                .unwrap_or_default()
+        };
+        if pkgs.is_empty() {
+            return Vec::new();
+        }
+        let mut restored = Vec::new();
+        for pkg in pkgs {
+            if self.set_package_enabled_user0(serial, &pkg, true).await.is_ok() {
+                restored.push(pkg);
+            }
+        }
+        clear_pending_oauth_restore(serial);
+        restored
     }
 }
 

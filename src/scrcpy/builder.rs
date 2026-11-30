@@ -102,7 +102,7 @@ fn push_common_comfort_args(
 ) {
     // Only apply 1s forced keyframes over Wi-Fi/network links; USB links never drop packets
     // and remain smoother with the encoder's native GOP instead of periodic 1s IDR spikes.
-    if comfort.low_latency_idr && !crate::adb::AdbClient::is_usb_serial(serial) {
+    if comfort.low_latency_idr && !serial.is_empty() && !crate::adb::AdbClient::is_usb_serial(serial) {
         args.push("--video-codec-options=i-frame-interval=1".to_string());
     }
     if comfort.render_driver_d3d11 {

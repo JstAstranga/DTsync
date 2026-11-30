@@ -41,6 +41,9 @@ pub fn parse_sysfs_battery(raw: &str) -> Option<(Option<u8>, Option<f32>, bool)>
     let status_str = parts.next().unwrap_or_default().trim();
 
     let pct = cap_str.parse::<u8>().ok().filter(|&v| v <= 100);
+    // Reject missing/out-of-range percentage so dumpsys fallback still runs on corrupt sysfs capacity.
+    pct?;
+
     let temp_c = temp_str.parse::<f32>().ok().and_then(|raw_temp| {
         let c = if raw_temp > 1000.0 {
             raw_temp / 1000.0
@@ -53,12 +56,9 @@ pub fn parse_sysfs_battery(raw: &str) -> Option<(Option<u8>, Option<f32>, bool)>
             None
         }
     });
-    if pct.is_none() || temp_c.is_none() {
-        return None;
-    }
 
     let s_lower = status_str.to_ascii_lowercase();
-    let is_charging = s_lower == "charging" || s_lower == "full" || s_lower == "not charging";
+    let is_charging = s_lower == "charging" || s_lower == "full";
     Some((pct, temp_c, is_charging))
 }
 
@@ -277,12 +277,30 @@ impl AdbClient {
         }
         batch_cmd.push_str("; true");
 
-        let batch_out = self.shell_async(serial, &[&batch_cmd]).await.unwrap_or_default();
+        let batch_res = self.shell_async(serial, &[&batch_cmd]).await;
+        let batch_ok = batch_res.is_ok();
+        let batch_out = batch_res.unwrap_or_default();
         let sections: Vec<&str> = batch_out.split("===DTSYNC_V===").collect();
-        let bat_res: Result<String> = Ok(sections.first().copied().unwrap_or_default().to_string());
-        let mem_res: Result<String> = Ok(sections.get(1).copied().unwrap_or_default().to_string());
-        let stat_res: Result<String> = Ok(sections.get(2).copied().unwrap_or_default().to_string());
-        let gpu_res: Result<String> = Ok(sections.get(3).copied().unwrap_or_default().to_string());
+        let bat_res: Result<String> = if batch_ok {
+            Ok(sections.first().copied().unwrap_or_default().to_string())
+        } else {
+            Err(anyhow::anyhow!("batch_cmd failed"))
+        };
+        let mem_res: Result<String> = if batch_ok {
+            Ok(sections.get(1).copied().unwrap_or_default().to_string())
+        } else {
+            Err(anyhow::anyhow!("batch_cmd failed"))
+        };
+        let stat_res: Result<String> = if batch_ok {
+            Ok(sections.get(2).copied().unwrap_or_default().to_string())
+        } else {
+            Err(anyhow::anyhow!("batch_cmd failed"))
+        };
+        let gpu_res: Result<String> = if batch_ok {
+            Ok(sections.get(3).copied().unwrap_or_default().to_string())
+        } else {
+            Err(anyhow::anyhow!("batch_cmd failed"))
+        };
         let (sdk_opt, is_protected_80, usb_speed_opt) = if let Some(ref c) = cached_static {
             let _ = c.target_protect_val;
             (c.sdk, c.is_battery_protected_80, c.usb_speed.clone())
@@ -295,7 +313,7 @@ impl AdbClient {
             let target_val = learned_max_protect_for(serial)
                 .unwrap_or_else(|| detect_maximum_protect_value(sdk, oneui, def_val));
             let protected = is_battery_protection_active_with_target(prot_raw, target_val);
-            if !batch_out.is_empty() {
+            if batch_ok && !batch_out.is_empty() {
                 let mut guard = VITALS_STATIC_CACHE.lock().unwrap_or_else(|p| p.into_inner());
                 guard.get_or_insert_with(HashMap::new).insert(
                     serial.to_string(),
@@ -311,6 +329,10 @@ impl AdbClient {
             (sdk, protected, usb_spd)
         };
         let _ = sdk_opt;
+
+        if !batch_ok {
+            return vitals;
+        }
 
         let is_wifi = serial.contains('.') || serial.contains(':');
         let mut conn_label = if is_wifi { "Wi-Fi".to_string() } else { "USB".to_string() };
@@ -420,8 +442,8 @@ impl AdbClient {
                         }
                     } else if let Some(val) = trimmed.strip_prefix("status:") {
                         let s = val.trim();
-                        // 2 = Charging, 4 = Not charging (Bypass 80%), 5 = Full
-                        vitals.is_charging = s == "2" || s == "4" || s == "5";
+                        // 2 = Charging, 4 = Not charging (e.g. Bypass 80% or paused), 5 = Full
+                        vitals.is_charging = s == "2" || s == "5";
                     }
                 }
 

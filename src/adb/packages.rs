@@ -1,8 +1,84 @@
 use anyhow::Result;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tokio::time::{sleep, Duration};
 use super::users::{parse_users, AndroidUserAccount, DetectedAccountStatus};
 use super::AdbClient;
+
+static PENDING_PP_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PendingPlayProtectState {
+    prev_verify: Option<String>,
+    prev_consent: Option<String>,
+}
+
+fn pending_play_protect_path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|d| PathBuf::from(d).join("DTSync").join("pending_play_protect.json"))
+}
+
+fn record_pending_play_protect(serial: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
+    if serial.is_empty() {
+        return;
+    }
+    let Some(path) = pending_play_protect_path() else {
+        return;
+    };
+    let _g = PENDING_PP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut map: HashMap<String, PendingPlayProtectState> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    map.insert(
+        serial.to_string(),
+        PendingPlayProtectState {
+            prev_verify: prev_verify.map(str::to_string),
+            prev_consent: prev_consent.map(str::to_string),
+        },
+    );
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::write(&path, &json);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+fn clear_pending_play_protect(serial: &str) {
+    let Some(path) = pending_play_protect_path() else {
+        return;
+    };
+    let _g = PENDING_PP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if !path.exists() {
+        return;
+    }
+    let mut map: HashMap<String, PendingPlayProtectState> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if map.remove(serial).is_some() {
+        if map.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else if let Ok(json) = serde_json::to_string_pretty(&map) {
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+                let _ = std::fs::write(&path, &json);
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+}
 
 impl AdbClient {
     pub async fn get_users(&self, serial: &str) -> Vec<AndroidUserAccount> {
@@ -214,6 +290,7 @@ impl AdbClient {
             .ok()
             .map(|s| s.trim().to_string());
 
+        record_pending_play_protect(serial, prev_verify.as_deref(), prev_consent.as_deref());
         let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", "0"]).await;
         let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", "-1"]).await;
 
@@ -258,6 +335,7 @@ impl AdbClient {
                     };
                     run_setting("verifier_verify_adb_installs", pv.as_deref());
                     run_setting("package_verifier_user_consent", pc.as_deref());
+                    clear_pending_play_protect(&ser);
                 };
                 if tokio::runtime::Handle::try_current().is_ok() {
                     tokio::task::spawn_blocking(restore);
@@ -283,30 +361,56 @@ impl AdbClient {
         pp_guard.armed = false;
 
         // Always restore Android Play Protect ADB verifier settings regardless of install outcome
-        match prev_verify.as_deref() {
-            Some("null") | None | Some("") => {
-                let _ = self.shell_async(serial, &["settings", "delete", "global", "verifier_verify_adb_installs"]).await;
-            }
-            Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
-                let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", v]).await;
-            }
-            _ => {
-                let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", "1"]).await;
-            }
-        }
-        match prev_consent.as_deref() {
-            Some("null") | None | Some("") => {
-                let _ = self.shell_async(serial, &["settings", "delete", "global", "package_verifier_user_consent"]).await;
-            }
-            Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
-                let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", v]).await;
-            }
-            _ => {
-                let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", "1"]).await;
-            }
-        }
+        self.restore_play_protect_settings(serial, prev_verify.as_deref(), prev_consent.as_deref()).await;
+        clear_pending_play_protect(serial);
 
         install_res
+    }
+
+    async fn restore_play_protect_settings(&self, serial: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
+        for (key, prev) in [
+            ("verifier_verify_adb_installs", prev_verify),
+            ("package_verifier_user_consent", prev_consent),
+        ] {
+            match prev {
+                Some("null") | None | Some("") => {
+                    let _ = self.shell_async(serial, &["settings", "delete", "global", key]).await;
+                }
+                Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
+                    let _ = self.shell_async(serial, &["settings", "put", "global", key, v]).await;
+                }
+                _ => {
+                    let _ = self.shell_async(serial, &["settings", "put", "global", key, "1"]).await;
+                }
+            }
+        }
+    }
+
+    pub async fn recover_pending_play_protect(&self, serial: &str) -> bool {
+        let Some(path) = pending_play_protect_path() else {
+            return false;
+        };
+        if !path.exists() {
+            return false;
+        }
+        let pending = {
+            let _g = PENDING_PP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<HashMap<String, PendingPlayProtectState>>(&s).ok())
+                .and_then(|mut map| map.remove(serial))
+        };
+        if let Some(st) = pending {
+            self.restore_play_protect_settings(
+                serial,
+                st.prev_verify.as_deref(),
+                st.prev_consent.as_deref(),
+            )
+            .await;
+            clear_pending_play_protect(serial);
+            return true;
+        }
+        false
     }
 
     pub async fn uninstall_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {

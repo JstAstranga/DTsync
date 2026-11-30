@@ -1399,22 +1399,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                         {
                             connected = devs.into_iter().find(|d| d.serial.contains(&ip_clean)).map(|d| d.serial);
                         }
-                        if let Some(mut wifi_serial) = connected {
-                            let orig_wifi_serial = wifi_serial.clone();
-                            let mut tcpip_cmd = tokio::process::Command::new(&adb_ref.adb_path);
-                            #[cfg(windows)]
-                            tcpip_cmd.creation_flags(0x08000000);
-                            tcpip_cmd.stdin(std::process::Stdio::null());
-                            tcpip_cmd.kill_on_drop(true);
-                            tcpip_cmd.arg("-s").arg(&wifi_serial).arg("tcpip").arg("5555");
-                            let _ = tokio::time::timeout(Duration::from_secs(4), tcpip_cmd.output()).await;
-                            tokio::time::sleep(Duration::from_millis(700)).await;
-                            let std_5555 = format!("{}:5555", ip_clean);
-                            if let Ok(ser_5555) = adb_ref.connect_wifi_endpoint(&std_5555).await {
-                                wifi_serial = ser_5555;
-                            } else if let Ok(re_ser) = adb_ref.connect_wifi_endpoint(&orig_wifi_serial).await {
-                                wifi_serial = re_ser;
-                            }
+                        if let Some(wifi_serial) = connected {
                             *serial_target.lock().unwrap_or_else(|p| p.into_inner()) =
                                 wifi_serial.clone();
                             let dev_info = adb_ref.get_device_info(&wifi_serial).await;
