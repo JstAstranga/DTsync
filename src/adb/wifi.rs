@@ -83,8 +83,8 @@ pub fn identify_vendor_from_mac(mac: &str) -> String {
     }
 
     if is_randomized_mac(&clean) {
-        // Adresse MAC privée / aléatoire générée par Android 11+ (ex: Samsung One UI)
-        return "Tablette Samsung".to_string();
+        // Adresse MAC privée / aléatoire générée par Android 10+ (tous constructeurs confondus)
+        return "Appareil Android (MAC privée)".to_string();
     }
     match prefix {
         "48-5c-2c" | "50-01-d9" | "bc-d1-d3" | "94-e6-f7" | "34-79-16" | "90-f1-aa"

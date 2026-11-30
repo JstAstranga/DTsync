@@ -3,7 +3,8 @@ import { useTheme } from './ThemeProvider';
 import { useI18n } from './I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
 import { LEGACY_THEME_OPTIONS } from '../theme/themes';
-import { IconActivity, IconBook, IconChevronDown, IconDiscord, IconHeart, IconShieldCheck, IconStop, IconWifi } from './Icons';
+import { IconActivity, IconBook, IconChevronDown, IconDiscord, IconHeart, IconShieldCheck, IconWifi } from './Icons';
+import { RecordingPill } from './RecordingPill';
 import { postIpcAction } from '../utils/storage';
 import brandIconUrl from '../assets/brand_icon.png';
 import type { LangCode, ThemeId } from '../types/dtsync';
@@ -11,14 +12,6 @@ import type { LangCode, ThemeId } from '../types/dtsync';
 const DISCORD_HANDLE = 'jstastranger';
 const PAYPAL_DONATE_URL =
   'https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=seinsi%40live.fr&item_name=Support%20DTSync&currency_code=EUR';
-
-function formatElapsed(startMs: number | null): string {
-  if (!startMs) return '00:00';
-  const secs = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
-  const mm = String(Math.floor(secs / 60)).padStart(2, '0');
-  const ss = String(secs % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
-}
 
 export const HeaderTelemetry: React.FC = () => {
   const { theme, setTheme } = useTheme();
@@ -92,13 +85,6 @@ export const HeaderTelemetry: React.FC = () => {
     );
   };
 
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (!captureStatus.is_recording) return;
-    const id = window.setInterval(() => setTick((n) => n + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [captureStatus.is_recording]);
-
   const tempVal = vitals.temperature_c;
   const tempColor =
     typeof tempVal === 'number'
@@ -137,8 +123,8 @@ export const HeaderTelemetry: React.FC = () => {
 
   return (
     <header className="shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] px-3 xl:px-4 py-2 flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2 xl:gap-3 min-w-0">
-        <div className="flex items-center gap-1.5 xl:gap-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 xl:gap-3 min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5 xl:gap-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0 pr-0.5 xl:pr-1">
             <img
               src={brandIconUrl}
@@ -217,19 +203,13 @@ export const HeaderTelemetry: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {captureStatus.is_recording && (
-            <button
-              type="button"
-              onClick={() => toggleRecording(false)}
-              className="h-8 px-2.5 rounded-md text-[12px] font-semibold bg-red-500/15 border border-red-500/50 text-red-300 flex items-center gap-1.5 cursor-pointer tabular-nums"
-              title={t('rec_stop_title', "Arrêter l'enregistrement vidéo")}
-            >
-              <span className="w-2 h-2 rounded-full bg-red-400" />
-              <span>REC {formatElapsed(captureStatus.recording_started_epoch_ms)}</span>
-              <IconStop size={11} />
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <RecordingPill
+            isRecording={captureStatus.is_recording}
+            startedEpochMs={captureStatus.recording_started_epoch_ms}
+            onStop={() => toggleRecording(false)}
+            title={t('rec_stop_title', "Arrêter l'enregistrement vidéo")}
+          />
 
           {isScreenOff && (
             <button

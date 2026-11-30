@@ -89,11 +89,11 @@ npm run build
 
 # 2. Vérifier Clippy et exécuter tous les tests unitaires
 cd ..
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 
 # 3. Compiler l'exécutable optimisé en Release (target/release/dtsync.exe ou DTSync.exe via package_dtsync.ps1)
-cargo build --release
+cargo build --locked --release
 ```
 
 ---

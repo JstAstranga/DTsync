@@ -74,11 +74,11 @@ npm run build
 
 # 2. Run Clippy & Rust unit tests
 cd ..
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 
 # 3. Build optimized Release executable
-cargo build --release
+cargo build --locked --release
 ```
 
 ---

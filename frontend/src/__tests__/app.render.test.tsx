@@ -434,4 +434,119 @@ describe('DTSync App rendered UI & accessibility', () => {
       delete win.__dtsyncQueue;
     }
   });
+
+  it('renders Dalle OFF header pill, Mini-HUD aliases/class dots & Grille/Focus/Confort actions, Almanax 7j/30j tags, and rejects bare/duplicate hotkeys', () => {
+    window.localStorage?.setItem('dtsync_account_classes', JSON.stringify({ 'TAB_A:0': 'iop' }));
+    const { container } = render(<App />);
+    const win = window as unknown as {
+      updateTabletScreenState?: (off: boolean) => void;
+      updateAccountAliases?: (aliases: Record<string, string>) => void;
+      updateMultiDevices?: (list: unknown[]) => void;
+      updateActiveWindows?: (list: unknown[]) => void;
+      updateAlmanaxData?: (days: unknown[]) => void;
+    };
+
+    try {
+      act(() => {
+        win.updateTabletScreenState?.(true);
+        win.updateAccountAliases?.({ 'TAB_A:0': 'MainIop' });
+        win.updateMultiDevices?.([
+          {
+            serial: 'TAB_A',
+            model: 'Galaxy Tab S9',
+            custom_name: '',
+            manufacturer: 'Samsung',
+            form_factor: 'tablet',
+            connection_type: 'USB',
+            is_connected: true,
+            is_mirror_active: false,
+            is_paused: false,
+            battery_percent: 90,
+            temperature_c: 32,
+            latency_ms: 4,
+            accounts: [
+              {
+                slot: 1,
+                user_id: 0,
+                package_name: 'com.ankama.dofustouch',
+                display_name: 'Compte 1',
+                state: 'Ready',
+                action_type: 'launch',
+                is_running: true,
+              },
+            ],
+          },
+        ]);
+        win.updateActiveWindows?.([
+          { hwnd: 101, slot: 1, title: 'MainIop', is_foreground: true, is_mirror: false },
+        ]);
+        win.updateAlmanaxData?.(
+          Array.from({ length: 12 }, (_, idx) => ({
+            date: `2026-12-${String(idx + 1).padStart(2, '0')}`,
+            day_offset: idx,
+            day_label: idx === 0 ? "Aujourd'hui" : `J+${idx}`,
+            meryde_name: `M${idx}`,
+            meryde_desc: '',
+            bonus_title: 'Craft Bricoleur',
+            bonus_desc: 'Economie 15%',
+            quest_name: `Q${idx}`,
+            item_name: `Bois ${idx}`,
+            item_quantity: 2,
+            item_icon_url: `https://example.com/${idx}.png`,
+            tags: ['Bricoleur'],
+          })),
+        );
+      });
+
+      expect(container.querySelector('#btn-header-screen-off')?.textContent).toContain('Dalle OFF');
+
+      // Mini-HUD checks: Grille, Focus, Confort + F1 · MainIop + class dot
+      fireEvent.click(container.querySelector('#btn-toggle-mini-hud') as HTMLButtonElement);
+      const hud = container.querySelector('#mini-hud-bar');
+      expect(hud).not.toBeNull();
+      expect(hud?.textContent).toContain('Grille');
+      expect(hud?.textContent).toContain('Focus');
+      expect(hud?.textContent).toContain('Confort');
+      expect(hud?.textContent).toContain('F1 · MainIop');
+      expect(hud?.querySelector('button[title="F1 · MainIop (Iop)"]')).not.toBeNull();
+      fireEvent.click(container.querySelector('#btn-exit-mini-hud') as HTMLButtonElement);
+
+      // Almanax Drawer checks: all 15 filter tags including Bricoleur + 7j / 30j copy toggle
+      fireEvent.click(container.querySelector('#tab-btn-almanax') as HTMLButtonElement);
+      const openDrawerBtn = Array.from(
+        container.querySelector('#right-tab-almanax')?.querySelectorAll('button') || [],
+      ).find((b) => b.textContent?.includes('Ouvrir volet')) as HTMLButtonElement;
+      expect(openDrawerBtn).toBeDefined();
+      fireEvent.click(openDrawerBtn);
+      const drawer = container.querySelector('#almanax-slide-drawer');
+      expect(drawer).not.toBeNull();
+      expect(drawer?.textContent).toContain('Bricoleur');
+      const copyBtn = container.querySelector('#btn-copy-almanax-list') as HTMLButtonElement;
+      expect(copyBtn?.textContent).toContain('Copier 30j');
+      const btn7j = Array.from(drawer?.querySelectorAll('button') || []).find(
+        (b) => b.textContent?.trim() === '7j',
+      ) as HTMLButtonElement;
+      expect(btn7j).toBeDefined();
+      fireEvent.click(btn7j);
+      expect(copyBtn?.textContent).toContain('Copier 7j');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      // Hotkey validation: bare Control ignored, duplicate F2 rejected, valid F9 accepted
+      fireEvent.click(container.querySelector('#tab-btn-maintenance') as HTMLButtonElement);
+      fireEvent.click(container.querySelector('#slot-card-1') as HTMLButtonElement);
+      expect(container.querySelector('#slot-1-key-display')?.textContent).toBe('...');
+
+      fireEvent.keyDown(window, { key: 'Control', code: 'ControlLeft' });
+      expect(container.querySelector('#slot-1-key-display')?.textContent).toBe('...');
+
+      fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+      expect(container.querySelector('#slot-1-key-display')?.textContent).toBe('...');
+
+      fireEvent.keyDown(window, { key: 'F9', code: 'F9' });
+      expect(container.querySelector('#slot-1-key-display')?.textContent).toBe('F9');
+    } finally {
+      window.localStorage?.removeItem('dtsync_account_aliases');
+      window.localStorage?.removeItem('dtsync_account_classes');
+    }
+  });
 });

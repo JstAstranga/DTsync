@@ -2465,7 +2465,7 @@ fn test_identify_vendor_from_mac() {
     assert!(identify_vendor_from_mac("48-5c-2c-c6-65-ba").contains("Samsung"));
     assert!(identify_vendor_from_mac("50-01-d9-11-22-33").contains("Samsung"));
     assert!(identify_vendor_from_mac("e8-78-65-77-92-c0").contains("Xiaomi"));
-    assert!(identify_vendor_from_mac("32-48-e3-20-95-4a").contains("Samsung"));
+    assert!(identify_vendor_from_mac("32-48-e3-20-95-4a").contains("Appareil Android"));
     assert!(identify_vendor_from_mac("d0-03-df-aa-bb-cc").contains("Pixel"));
     assert!(identify_vendor_from_mac("48-dc-2d-80-5d-60").contains("Routeur"));
     assert!(identify_vendor_from_mac("14-34-56-78-9a-bc").contains("Tablette Android"));
@@ -4526,21 +4526,24 @@ fn test_register_mirror_and_game_pid_fast_paths() {
     assert!(!is_registered_game_pid(fake_game_pid));
 }
 
+#[test]
+fn test_p4_polish_components_and_boot_shell_guards() {
+    let index_html = include_str!("../frontend/index.html");
+    let header_tsx = include_str!("../frontend/src/components/HeaderTelemetry.tsx");
+    let rec_pill_tsx = include_str!("../frontend/src/components/RecordingPill.tsx");
+    let guide_md = include_str!("../docs/GUIDE_COMPLET_A_A_Z.md");
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    assert!(
+        index_html.contains(r#"<div id="wifi-connect-modal" style="display:none" hidden aria-hidden="true">"#),
+        "Pre-mount boot-shell modal placeholders must stay hidden until React mounts"
+    );
+    assert!(
+        !header_tsx.contains("window.setInterval") && rec_pill_tsx.contains("window.setInterval"),
+        "1s recording timer tick must stay isolated inside RecordingPill instead of re-rendering HeaderTelemetry"
+    );
+    assert!(
+        guide_md.contains("12 thèmes") && guide_md.contains("Copier 7j") && guide_md.contains("Copier 30j"),
+        "Guide Complet A a Z must stay aligned with 12 themes and 7j/30j Almanax features"
+    );
+}
 

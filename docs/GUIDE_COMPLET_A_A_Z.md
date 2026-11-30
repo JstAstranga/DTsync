@@ -22,7 +22,7 @@ Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque rég
 10. [Onglet 1 : Qualité (Codec H.264/H.265/AV1 & Fluidité FPS)](#10-onglet-qualité--codec-vidéo-et-profils-de-fluidité)
 11. [Onglet 2 : Format (Résolution, Angle caméra, Mémorisation & Disposition)](#11-onglet-format--résolution-angle-de-caméra-et-fenêtres)
 12. [Onglet 3 : Système (Capture, Orientation, Énergie, Audio, Diagnostic & Raccourcis)](#12-onglet-système--capture-orientation-énergie-audio-diagnostic-et-raccourcis)
-13. [Onglet 4 : Almanax (Jour J, Prévisions 30 jours & Team xN)](#13-onglet-almanax--offrandes-et-prévisions-7-jours)
+13. [Onglet 4 : Almanax (Jour J, Prévisions 7j/30j & Team xN)](#13-onglet-almanax--offrandes-prévisions-7j30j-et-team-xn)
 14. [Onglet 5 : Tâches (Planificateur journalier d'équipe)](#14-onglet-tâches--planificateur-journalier-déquipe)
 15. [Pied de page : Journal d'activité interactif](#15-pied-de-page--journal-dactivité-interactif)
 16. [Raccourcis clavier, souris gamer & FAQ dépannage](#16-raccourcis-clavier-souris-et-dépannage)
@@ -34,7 +34,7 @@ Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque rég
 ![Dashboard Principal DTSync](images/01-dashboard-principal.png)
 
 L'interface se divise en **5 blocs permanents** :
-1. **En-tête + bandeau télémétrie (en haut)** : boutons système rapides (`100% CGU`, `Guide USB`, `Connecter via Wi-Fi`, `Santé`, thèmes, langue) et capteurs matériels live.
+1. **En-tête + bandeau télémétrie (en haut)** : boutons système rapides (`100% CGU`, `Guide USB`, `Connecter via Wi-Fi`, `Dalle OFF` si actif, `Santé`, `Mini-HUD`, `?`, menu `Soutien`, 12 thèmes, langue) et capteurs matériels live.
 2. **Colonne Appareils (à gauche)** : gestion individuelle de chaque téléphone/tablette branché, de ses comptes (`F1` à `F8`), des appareils Wi-Fi mémorisés et navigation `← Précédente` / `Suivante →`.
 3. **Zone Équipe active (au centre)** : sélection et composition des groupes de jeu, filtres USB/Wi-Fi, boutons d'agencement, bouton principal **Lancer Tous les Comptes** et barre de capture d'écran/vidéo.
 4. **Panneau Réglages & Compagnon (à droite)** : 5 onglets (`Qualité`, `Format`, `Système`, `Almanax`, `Tâches`).
@@ -50,13 +50,14 @@ L'interface se divise en **5 blocs permanents** :
 | **`100% CGU`** | Ouvre la fenêtre **Charte Fair-Play & Conformité Ankama** expliquant le fonctionnement 100 % matériel réel et manuel (`1 clic = 1 action`). |
 | **`Guide USB`** | Ouvre l'assistant USB avec **test automatique en temps réel**. Affiche un badge vert **`USB OK`** dès qu'un câble data avec débogage USB autorisé est détecté, ou ambre **`Autoriser`** si la tablette attend votre confirmation RSA à l'écran. |
 | **`Connecter via Wi-Fi` / `Wi-Fi connecté`** | Ouvre la modale Wi-Fi complète (`QR Code`, `Câble USB 1 clic`, `Code à 6 chiffres`). Passe au vert (**`Wi-Fi connecté`**) dès qu'un appareil sans fil est actif. |
-| **Discord (`jstastranger`)** | Affiche le pseudo Discord de l'auteur avec son icône ; un clic le copie dans le presse-papiers. |
-| **`Donate`** | Ouvre directement la page de soutien PayPal dans votre navigateur par défaut (`seinsi@live.fr`). |
+| **Menu `Soutien` (`Discord` & `Donate`)** | Regroupe le pseudo Discord de l'auteur (`jstastranger`, copié au clic) et le lien PayPal (`seinsi@live.fr`) dans un menu déroulant compact. |
+| **`Mini-HUD`** | Réduit la fenêtre principale en mini-barre flottante compacte (`Mini-HUD`) affichant vos comptes ouverts (alias + pastille de classe), `Grille`, `Focus` et `Confort`. |
 | **`?` (Raccourcis)** | Ouvre l'aide-mémoire des raccourcis clavier & souris actifs (également accessible par la touche `?` hors saisie). |
-| **`↑ vX.Y.Z`** *(si mise à jour)* | Apparaît discrètement uniquement lorsqu'une version plus récente est publiée sur GitHub Releases. |
+| **`vX.Y.Z`** *(si mise à jour)* | Apparaît discrètement uniquement lorsqu'une version plus récente est publiée sur GitHub Releases. |
+| **`Dalle OFF`** *(si actif)* | Apparaît lorsque la dalle physique d'un appareil est coupée pour économiser la batterie/OLED ; un clic rallume immédiatement l'écran. |
 | **`REC MM:SS`** *(si actif)* | N'apparaît que pendant un enregistrement vidéo `.mkv`. Affiche le chronomètre et stoppe la capture vidéo au clic. |
 | **`Santé`** | Lance le **Diagnostic Santé & Matériel** en 1 clic : teste le câble/port USB, la version Android, le niveau de batterie, la température et l'état du serveur ADB. |
-| **Menu Thèmes** | Bascule instantanément entre 11 thèmes : *Obsidian* (défaut), *Slate*, *Tactical*, *Amakna*, *Bonta*, *Brakmar*, *Pandala*, *Tokyo Night*, *Nord Frost*, *Catppuccin* et *Dracula*. |
+| **Menu Thèmes** | Bascule instantanément entre 12 thèmes : *Obsidian* (défaut), *Slate*, *Tactical*, *Nuit Ambre Doux*, *Amakna*, *Bonta*, *Brakmar*, *Pandala*, *Tokyo Night*, *Nord Frost*, *Catppuccin* et *Dracula*. |
 | **`FR` / `EN` / `ES`** | Traduit l'interface en Français, Anglais ou Espagnol et mémorise votre choix. |
 
 ---
@@ -240,9 +241,11 @@ En haut de la colonne de droite se trouvent deux contrôles transversaux :
 
 Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboard-principal.png) :
 
-### Codec Vidéo
+### Codec Vidéo & Profil auto USB / Wi-Fi
+* **`Profil auto USB / Wi-Fi`** *(option recommandée)* : sélectionne automatiquement **H.264** en filaire USB et **H.265 + IDR 1s** sur Wi-Fi.
 * **`H.264 (AVC) - Latence Zéro (Recommandé)`** : décodage matériel le plus rapide et universel sur PC/tablette. Recommandé en PvP ou combats rapides.
-* **`H.265 (HEVC) - Haute Compression`** : réduit fortement le débit Wi-Fi/USB à qualité égale (utile si votre Wi-Fi est chargé ou avec 4+ comptes, requiert un GPU récent).
+* **`H.265 (HEVC) - Haute Compression`** : réduit fortement le débit Wi-Fi/USB à qualité égale (utile si votre Wi-Fi est chargé ou avec 4+ comptes, requiert un GPU compatible).
+* **`AV1`** : compression maximale sur les appareils Android et GPU PC compatibles (repli automatique sur H.264 si l'encodeur matériel manque).
 
 ### Profils de Fluidité
 * **`Mode Éco`** : `30 FPS` (`3` à `6 Mbps`) — chauffe minimale, autonomie maximale.
@@ -315,14 +318,14 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 
 ---
 
-## 13. Onglet Almanax : Offrandes et prévisions 7 jours
+## 13. Onglet Almanax : Offrandes, prévisions 7j/30j et Team xN
 
 ![Onglet Almanax Jour J et Prévisions 7 Jours](images/07-onglet-almanax.png)
 
 * **Basculer `1 Perso` / `Team xN`** : ajuste automatiquement les quantités affichées selon le nombre de comptes de votre Team active (`x1` ou `Team xN`) pour acheter vos ressources d'avance en HDV sans calcul mental.
-* **Surbrillance bonus (`XP+`, `Craft+`, `Drop+`, `Éco+`)** : met en avant les jours stratégiques à fort rendement.
-* **Bouton `Copier 7j` & `✓ Fait`** : copie en 1 clic la liste de courses des 7 prochains jours dans votre presse-papiers et valide l'Almanax pour toute votre équipe dans l'onglet Tâches.
-* **Offrande d'aujourd'hui + 7 jours d'avance (`J` à `J+7`)** : icône officielle, nom du Méryde, ressource + quantité et bonus du jour.
+* **Vue `7j` / `30j` + Filtres** : affichez de **7 à 30 jours** d'avance avec recherche textuelle et filtres par bonus (`XP+`, `Craft+`, `Drop+`, `Éco+`) ou métier.
+* **Bouton `Copier 7j` / `Copier 30j` & `✓ Fait`** : copie en 1 clic la liste de courses de la plage active (`7` ou `30` jours) dans votre presse-papiers et valide l'Almanax pour toute votre équipe dans l'onglet Tâches.
+* **Offrande d'aujourd'hui + prévisions** : icône officielle, nom du Méryde, ressource + quantité et bonus du jour.
 * **Fiche détaillée au clic** : cliquez sur n'importe quel jour pour lire le nom exact de la quête, la description complète du bonus et l'histoire du Méryde.
 * **`Ouvrir volet`** : ouvre le grand panneau latéral coulissant Almanax.
 * **`Actualiser`** : force le rafraîchissement des données.
@@ -368,4 +371,4 @@ Visible tout en bas sur [08-onglet-taches-et-journal.png](images/08-onglet-tache
 * **Le PC ne détecte pas la tablette en USB :** ouvrez **`Guide USB`**. Si le statut indique *Autoriser*, déverrouillez votre tablette et acceptez l'empreinte RSA. Si le statut indique *Non détecté*, testez un autre câble USB certifié transfert de données.
 * **L'écran Miroir ou un compte secondaire reste noir :** vérifiez que le jeu ou l'application n'est pas placé dans le *Dossier Sécurisé* Samsung Knox (qui bloque la capture vidéo `FLAG_SECURE`). Utilisez plutôt le profil professionnel (*Island / Shelter*) ou les emplacements isolés DTSync.
 * **`FPS --` reste affiché :** normal tant qu'aucune fenêtre de jeu ou Miroir ne diffuse d'image vidéo active.
-* **Des touches (`Ctrl`, `Alt`, `Shift`) semblent rester coincées après un Alt+Tab :** DTSync libère automatiquement ces touches lors du basculement de fenêtre ; un simple appui sur la touche ou un clic dans la fenêtre cible resynchronise immédiatement l'état clavier.
+* **Des touches (`Ctrl`, `Alt`, `Shift`) semblent rester coincées après un Alt+Tab :** un simple appui sur la touche concernée ou un clic dans la fenêtre cible resynchronise immédiatement l'état clavier (DTSync n'injecte jamais de frappe clavier synthétique lors des basculements).
