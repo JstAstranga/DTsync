@@ -290,6 +290,10 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                     && let Ok(cached_json) = std::fs::read_to_string(cf)
                     && let Ok(parsed) = serde_json::from_str::<Vec<crate::almanax::AlmanaxDay>>(&cached_json)
                     && parsed.len() >= target_dates.len()
+                    && parsed
+                        .iter()
+                        .zip(target_dates.iter())
+                        .all(|(day, expected)| &day.date == expected)
                     && let Ok(safe_json) = serde_json::to_string(&parsed)
                 {
                     let _ = proxy.send_event(UserEvent::AlmanaxData(safe_json));
@@ -703,6 +707,7 @@ fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
         "dtsync_audio_duck_level" => window::audio::set_audio_duck_level(value),
         "dtsync_win11_colored_borders" => window::focus::set_win11_colored_borders(value != "false"),
         "dtsync_minimize_to_tray" => window::tray::set_minimize_to_tray_enabled(value == "true"),
+        "dtsync_lang" => window::tray::set_tray_lang(value),
         "dtsync_mirror_audio_dup"
         | "dtsync_low_latency_idr"
         | "dtsync_render_driver_d3d11"
@@ -746,27 +751,12 @@ fn load_offline_almanax_fallback(
 
 pub fn next_almanax_dates(count: usize) -> Vec<String> {
     let mut d_list = Vec::with_capacity(count);
-    // Align to Paris time (CET UTC+1; avoids 00:00-01:00 UTC day drift for DOFUS Touch reset)
-    let secs = std::time::SystemTime::now()
+    let utc_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs()
-        + 3_600;
+        .as_secs();
     for i in 0..count as u64 {
-        let day_secs = secs + i * 86_400;
-        let z = (day_secs / 86_400) as i64 + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let doe = (z - era * 146_097) as u64;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let mut y = (yoe as i64) + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        if m <= 2 {
-            y += 1;
-        }
-        d_list.push(format!("{:04}-{:02}-{:02}", y, m, d));
+        d_list.push(crate::almanax::paris_date_from_unix_utc(utc_secs + i * 86_400));
     }
     d_list
 }

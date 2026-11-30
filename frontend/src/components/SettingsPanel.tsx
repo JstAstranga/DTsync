@@ -1150,7 +1150,11 @@ export const SettingsPanel: React.FC = () => {
             <PillSwitchRow
               id="btn-screen-toggle"
               label={t('screen_off_label', 'Éteindre dalle tablette (Alt+O)')}
-              sublabel={t('screen_off_sub', "Éteint l'écran physique pendant le jeu PC")}
+              sublabel={
+                isScreenOff
+                  ? t('screen_off_active_sub', 'Dalle physique éteinte (cliquer pour rallumer)')
+                  : t('screen_off_sub', "Éteint l'écran physique pendant le jeu PC")
+              }
               checked={isScreenOff}
               onToggle={toggleTabletScreen}
             />

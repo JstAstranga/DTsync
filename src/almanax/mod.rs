@@ -215,9 +215,10 @@ pub fn reconstruct_cached_almanax(
     }
 }
 
-/// Decodes common HTML entities found in French Krosmoz Almanax pages.
+/// Decodes common named and numeric HTML entities found in French Krosmoz Almanax pages.
 pub fn decode_html_entities(raw: &str) -> String {
-    raw.replace("&rsquo;", "’")
+    let named = raw
+        .replace("&rsquo;", "’")
         .replace("&lsquo;", "‘")
         .replace("&#039;", "'")
         .replace("&#39;", "'")
@@ -227,6 +228,11 @@ pub fn decode_html_entities(raw: &str) -> String {
         .replace("&rdquo;", " »")
         .replace("&laquo;", "«")
         .replace("&raquo;", "»")
+        .replace("&hellip;", "…")
+        .replace("&ndash;", "–")
+        .replace("&mdash;", "-")
+        .replace("&oelig;", "œ")
+        .replace("&OElig;", "Œ")
         .replace("&nbsp;", " ")
         .replace("&eacute;", "é")
         .replace("&egrave;", "è")
@@ -235,11 +241,96 @@ pub fn decode_html_entities(raw: &str) -> String {
         .replace("&acirc;", "â")
         .replace("&ocirc;", "ô")
         .replace("&ucirc;", "û")
-        .replace("&ccedil;", "ç")
+        .replace("&ugrave;", "ù")
+        .replace("&icirc;", "î")
         .replace("&iuml;", "ï")
+        .replace("&euml;", "ë")
+        .replace("&ouml;", "ö")
+        .replace("&uuml;", "ü")
+        .replace("&ccedil;", "ç")
         .replace("&Eacute;", "É")
-        .replace("&Agrave;", "À")
-        .replace("&amp;", "&")
+        .replace("&Agrave;", "À");
+
+    let mut out = String::with_capacity(named.len());
+    let mut rest = named.as_str();
+    while let Some(amp_idx) = rest.find("&#") {
+        out.push_str(&rest[..amp_idx]);
+        let after = &rest[amp_idx + 2..];
+        if let Some(semi_idx) = after.find(';')
+            && semi_idx > 0
+            && semi_idx <= 10
+        {
+            let code_str = &after[..semi_idx];
+            let parsed = if let Some(hex) = code_str.strip_prefix('x').or_else(|| code_str.strip_prefix('X')) {
+                u32::from_str_radix(hex, 16).ok()
+            } else {
+                code_str.parse::<u32>().ok()
+            };
+            if let Some(ch) = parsed.and_then(char::from_u32) {
+                out.push(ch);
+                rest = &after[semi_idx + 1..];
+                continue;
+            }
+        }
+        out.push_str("&#");
+        rest = after;
+    }
+    out.push_str(rest);
+    out.replace("&amp;", "&")
+}
+
+fn civil_from_days(z_in: i64) -> (i64, u32, u32) {
+    let z = z_in + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    (y, m as u32, d as u32)
+}
+
+fn days_from_civil(y_in: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y_in - 1 } else { y_in };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m64 = m as u64;
+    let doy = (153 * (if m64 > 2 { m64 - 3 } else { m64 + 9 }) + 2) / 5 + (d as u64) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+/// Returns Europe/Paris UTC offset in seconds (CET UTC+1 or CEST UTC+2 during EU DST).
+/// EU DST starts on the last Sunday of March at 01:00 UTC and ends on the last Sunday of October at 01:00 UTC.
+pub fn paris_offset_seconds_at(unix_utc_secs: u64) -> u64 {
+    let days = (unix_utc_secs / 86_400) as i64;
+    let (year, _, _) = civil_from_days(days);
+    let last_sunday_utc_01 = |month: u32| -> u64 {
+        let day31 = days_from_civil(year, month, 31);
+        // 1970-01-01 (day 0) was a Thursday (4); Sunday is 0 mod 7
+        let weekday = (day31 + 4).rem_euclid(7);
+        let last_sun_days = day31 - weekday;
+        (last_sun_days as u64) * 86_400 + 3_600
+    };
+    let dst_start = last_sunday_utc_01(3);
+    let dst_end = last_sunday_utc_01(10);
+    if unix_utc_secs >= dst_start && unix_utc_secs < dst_end {
+        7_200
+    } else {
+        3_600
+    }
+}
+
+/// Converts a UNIX UTC timestamp into YYYY-MM-DD in Europe/Paris timezone.
+pub fn paris_date_from_unix_utc(unix_utc_secs: u64) -> String {
+    let paris_secs = unix_utc_secs + paris_offset_seconds_at(unix_utc_secs);
+    let (y, m, d) = civil_from_days((paris_secs / 86_400) as i64);
+    format!("{:04}-{:02}-{:02}", y, m, d)
 }
 
 /// Strips HTML tags, decodes entities, and normalizes whitespace

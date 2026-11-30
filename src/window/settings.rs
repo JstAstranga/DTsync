@@ -30,10 +30,17 @@ fn atomic_write_settings(path: &PathBuf, json: &str) -> Result<()> {
 fn load_app_settings_unlocked() -> HashMap<String, String> {
     let path = get_settings_path();
     let mut map: HashMap<String, String> = if path.exists() {
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
-            .unwrap_or_default()
+        match fs::read_to_string(&path) {
+            Ok(s) => match serde_json::from_str::<HashMap<String, String>>(&s) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    let bak = path.with_extension("json.corrupt");
+                    let _ = fs::rename(&path, bak);
+                    HashMap::new()
+                }
+            },
+            Err(_) => HashMap::new(),
+        }
     } else {
         HashMap::new()
     };

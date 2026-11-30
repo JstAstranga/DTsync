@@ -4148,6 +4148,27 @@ fn test_empty_serial_never_receives_wifi_idr_interval() {
 }
 
 #[test]
+fn test_almanax_extended_entities_and_paris_dst_dates() {
+    use dtsync::almanax::{
+        decode_html_entities, paris_date_from_unix_utc, paris_offset_seconds_at,
+    };
+
+    assert_eq!(decode_html_entities("C&oelig;ur &OElig;uf &hellip;"), "Cœur Œuf …");
+    assert_eq!(decode_html_entities("Cha&#339;ne &#x152;uvre &#39;ok&#x27;"), "Chaœne Œuvre 'ok'");
+    assert_eq!(decode_html_entities("Fran&ccedil;ais &ugrave; &icirc;"), "Français ù î");
+
+    // Winter (2026-01-15 23:30 UTC -> 2026-01-16 00:30 CET UTC+1)
+    let winter_ts = 1_768_519_800; // 2026-01-15T23:30:00Z
+    assert_eq!(paris_offset_seconds_at(winter_ts), 3_600);
+    assert_eq!(paris_date_from_unix_utc(winter_ts), "2026-01-16");
+
+    // Summer CEST (2026-07-15 22:30 UTC -> 2026-07-16 00:30 CEST UTC+2)
+    let summer_ts = 1_784_154_600; // 2026-07-15T22:30:00Z
+    assert_eq!(paris_offset_seconds_at(summer_ts), 7_200);
+    assert_eq!(paris_date_from_unix_utc(summer_ts), "2026-07-16");
+}
+
+#[test]
 fn test_parse_devices_and_statuses_single_pass() {
     use dtsync::adb::AdbClient;
 

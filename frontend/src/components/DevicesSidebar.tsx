@@ -596,7 +596,19 @@ export const DevicesSidebar: React.FC = () => {
                       {typeof dev.battery_percent === 'number' ? `${dev.battery_percent}%` : '--%'}
                     </span>
                     <span className="text-[var(--border-strong)]">·</span>
-                    <span className="device-vital-badge">
+                    <span
+                      className="device-vital-badge font-medium"
+                      style={{
+                        color:
+                          typeof dev.temperature_c === 'number'
+                            ? dev.temperature_c >= 40.5
+                              ? '#F59E0B'
+                              : dev.temperature_c <= 34.0
+                                ? '#00F5D4'
+                                : '#10B981'
+                            : undefined,
+                      }}
+                    >
                       {typeof dev.temperature_c === 'number'
                         ? `${dev.temperature_c.toFixed(1)}°C`
                         : '--°C'}

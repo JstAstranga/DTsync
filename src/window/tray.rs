@@ -9,6 +9,7 @@ pub enum TrayCommand {
 }
 
 static MINIMIZE_TO_TRAY_ENABLED: AtomicBool = AtomicBool::new(false);
+static TRAY_LANG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // 0=fr, 1=en, 2=es
 
 pub fn set_minimize_to_tray_enabled(enabled: bool) {
     MINIMIZE_TO_TRAY_ENABLED.store(enabled, Ordering::Relaxed);
@@ -18,9 +19,41 @@ pub fn is_minimize_to_tray_enabled() -> bool {
     MINIMIZE_TO_TRAY_ENABLED.load(Ordering::Relaxed)
 }
 
+pub fn set_tray_lang(lang: &str) {
+    let code = match lang.trim().to_ascii_lowercase().as_str() {
+        "en" => 1,
+        "es" => 2,
+        _ => 0,
+    };
+    TRAY_LANG.store(code, Ordering::Relaxed);
+}
+
+fn tray_labels() -> (&'static str, &'static str, &'static str, &'static str) {
+    match TRAY_LANG.load(Ordering::Relaxed) {
+        1 => (
+            "Show DTSync",
+            "Mini-HUD Mode",
+            "Quit DTSync",
+            "DTSync - Multi-Account DOFUS Touch",
+        ),
+        2 => (
+            "Mostrar DTSync",
+            "Modo Mini-HUD",
+            "Cerrar DTSync",
+            "DTSync - Multicuenta DOFUS Touch",
+        ),
+        _ => (
+            "Afficher DTSync",
+            "Mode Mini-HUD",
+            "Quitter DTSync",
+            "DTSync - Multi-Comptes DOFUS Touch",
+        ),
+    }
+}
+
 #[cfg(windows)]
 mod win_impl {
-    use super::TrayCommand;
+    use super::{tray_labels, TrayCommand};
     use super::{AtomicU32, Mutex, OnceLock, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -29,9 +62,9 @@ mod win_impl {
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, IMAGE_ICON,
-        LoadIconW, LoadImageW, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, PostMessageW,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
+        DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, IDI_APPLICATION,
+        IMAGE_ICON, LoadIconW, LoadImageW, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, PostMessageW,
         PostQuitMessage, RegisterClassW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
         TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
         WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_USER, WNDCLASSW,
@@ -46,6 +79,7 @@ mod win_impl {
     static TRAY_HANDLER: OnceLock<Mutex<Option<TrayHandler>>> = OnceLock::new();
     static TRAY_THREAD_ID: AtomicU32 = AtomicU32::new(0);
     static TRAY_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    static TRAY_OWNED_HICON: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
     fn emit_cmd(cmd: TrayCommand) {
         if let Some(lock) = TRAY_HANDLER.get()
@@ -62,9 +96,10 @@ mod win_impl {
             if menu.is_null() {
                 return;
             }
-            let lbl_open: Vec<u16> = "Afficher DTSync\0".encode_utf16().collect();
-            let lbl_hud: Vec<u16> = "Mode Mini-HUD\0".encode_utf16().collect();
-            let lbl_quit: Vec<u16> = "Quitter DTSync\0".encode_utf16().collect();
+            let (s_open, s_hud, s_quit, _) = tray_labels();
+            let lbl_open: Vec<u16> = format!("{}\0", s_open).encode_utf16().collect();
+            let lbl_hud: Vec<u16> = format!("{}\0", s_hud).encode_utf16().collect();
+            let lbl_quit: Vec<u16> = format!("{}\0", s_quit).encode_utf16().collect();
             AppendMenuW(menu, MF_STRING, CMD_RESTORE, lbl_open.as_ptr());
             AppendMenuW(menu, MF_STRING, CMD_MINI_HUD, lbl_hud.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
@@ -123,6 +158,10 @@ mod win_impl {
                 nid.uID = 1;
                 unsafe {
                     Shell_NotifyIconW(NIM_DELETE, &nid);
+                    let owned_icon = TRAY_OWNED_HICON.swap(0, Ordering::AcqRel);
+                    if owned_icon != 0 {
+                        DestroyIcon(owned_icon as HICON);
+                    }
                     PostQuitMessage(0);
                 }
                 0
@@ -185,8 +224,10 @@ mod win_impl {
                     LR_DEFAULTCOLOR,
                 );
                 let hicon = if !embedded_icon.is_null() {
+                    TRAY_OWNED_HICON.store(embedded_icon as isize, Ordering::Release);
                     embedded_icon
                 } else {
+                    TRAY_OWNED_HICON.store(0, Ordering::Release);
                     LoadIconW(std::ptr::null_mut(), IDI_APPLICATION)
                 };
 
@@ -197,7 +238,8 @@ mod win_impl {
                 nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
                 nid.uCallbackMessage = WM_TRAYICON;
                 nid.hIcon = hicon;
-                let tip: Vec<u16> = "DTSync - Multi-Comptes DOFUS Touch".encode_utf16().collect();
+                let (_, _, _, s_tip) = tray_labels();
+                let tip: Vec<u16> = s_tip.encode_utf16().collect();
                 for (i, ch) in tip.iter().take(nid.szTip.len().saturating_sub(1)).enumerate() {
                     nid.szTip[i] = *ch;
                 }
@@ -208,15 +250,24 @@ mod win_impl {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                let stray_icon = TRAY_OWNED_HICON.swap(0, Ordering::AcqRel);
+                if stray_icon != 0 {
+                    DestroyIcon(stray_icon as HICON);
+                }
                 TRAY_HWND.store(0, Ordering::Release);
                 TRAY_THREAD_ID.store(0, Ordering::Release);
             });
     }
 
     pub fn shutdown_tray_icon() {
-        let hwnd_val = TRAY_HWND.load(Ordering::Acquire);
+        let hwnd_val = TRAY_HWND.swap(0, Ordering::AcqRel);
         if hwnd_val != 0 {
             unsafe {
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = hwnd_val as HWND;
+                nid.uID = 1;
+                Shell_NotifyIconW(NIM_DELETE, &nid);
                 PostMessageW(hwnd_val as HWND, WM_CLOSE, 0, 0);
             }
         }

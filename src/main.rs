@@ -168,6 +168,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(mt) = initial_settings.get("dtsync_minimize_to_tray") {
         window::tray::set_minimize_to_tray_enabled(mt == "true");
     }
+    if let Some(lang) = initial_settings.get("dtsync_lang") {
+        window::tray::set_tray_lang(lang);
+    }
     if let Some(cycle_raw) = initial_settings
         .get("dtsync_cycle_hotkey")
         .or_else(|| initial_settings.get("krosmosync_cycle_hotkey"))
@@ -435,6 +438,7 @@ fn main() -> anyhow::Result<()> {
         let mut last_mirror_state: Option<bool> = None;
         let mut last_screen_state: Option<bool> = None;
         let mut last_mute_state: Option<bool> = None;
+        let mut idle_state_sent = false;
         let mut last_offline_reconnect: Option<std::time::Instant> = None;
         let mut last_auto_connect_attempt: Option<std::time::Instant> = None;
         let mut last_usb_server_recovery: Option<std::time::Instant> = None;
@@ -509,6 +513,7 @@ fn main() -> anyhow::Result<()> {
                 )));
             }
             if let Some(first) = devices.first() {
+                idle_state_sent = false;
                 disconnect_debounce_count = 0;
                 // Check for genuinely new devices
                 for dev in &devices {
@@ -870,15 +875,21 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
 
-                if let Ok(json) = serde_json::to_string(&multi_device_items)
-                    && json != last_multi_json
+                let mut multi_cmp = multi_device_items.clone();
+                for m in &mut multi_cmp {
+                    m.latency_ms = m.latency_ms.map(|ms| if ms <= 15 { 10 } else { (ms / 10) * 10 });
+                }
+                if let Ok(cmp_json) = serde_json::to_string(&multi_cmp)
+                    && cmp_json != last_multi_json
+                    && let Ok(json) = serde_json::to_string(&multi_device_items)
                 {
-                    last_multi_json = json.clone();
+                    last_multi_json = cmp_json;
                     let _ = poll_proxy.send_event(UserEvent::MultiDevicesList(json));
                 }
             } else {
                 if last_multi_json != "[]" {
                     last_multi_json = "[]".to_string();
+                    idle_state_sent = false;
                     let _ = poll_proxy.send_event(UserEvent::MultiDevicesList("[]".to_string()));
                 }
                 let maybe_statuses = all_statuses;
@@ -1029,9 +1040,14 @@ fn main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                let _ = poll_proxy.send_event(UserEvent::AccountsDetected(vec![]));
-                let _ = poll_proxy.send_event(UserEvent::DeviceInfo(DeviceInfo::default()));
-                let _ = poll_proxy.send_event(UserEvent::Vitals(DeviceVitals::disconnected()));
+                if !idle_state_sent {
+                    idle_state_sent = true;
+                    last_dev_info_json.clear();
+                    last_vitals_json.clear();
+                    let _ = poll_proxy.send_event(UserEvent::AccountsDetected(vec![]));
+                    let _ = poll_proxy.send_event(UserEvent::DeviceInfo(DeviceInfo::default()));
+                    let _ = poll_proxy.send_event(UserEvent::Vitals(DeviceVitals::disconnected()));
+                }
                 let no_usb = dtsync::ipc::UsbDebugStatus {
                     state: "not_detected".to_string(),
                     model: String::new(),
@@ -1045,8 +1061,16 @@ fn main() -> anyhow::Result<()> {
                     last_usb_status_json = u_json.clone();
                     let _ = poll_proxy.send_event(UserEvent::UsbDebugStatus(u_json));
                 }
-                let _ = poll_proxy.send_event(UserEvent::MirrorState(poll_scrcpy.is_mirror_active()));
-                let _ = poll_proxy.send_event(UserEvent::TabletScreenState(poll_scrcpy.is_tablet_screen_off()));
+                let mirror_now = poll_scrcpy.is_mirror_active();
+                if last_mirror_state != Some(mirror_now) {
+                    last_mirror_state = Some(mirror_now);
+                    let _ = poll_proxy.send_event(UserEvent::MirrorState(mirror_now));
+                }
+                let screen_now = poll_scrcpy.is_tablet_screen_off();
+                if last_screen_state != Some(screen_now) {
+                    last_screen_state = Some(screen_now);
+                    let _ = poll_proxy.send_event(UserEvent::TabletScreenState(screen_now));
+                }
             }
 
             tokio::time::sleep(Duration::from_millis(2000)).await;

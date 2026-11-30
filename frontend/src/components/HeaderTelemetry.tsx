@@ -28,6 +28,8 @@ export const HeaderTelemetry: React.FC = () => {
     deviceInfo,
     multiDevices,
     isWifiMode,
+    isScreenOff,
+    toggleTabletScreen,
     captureStatus,
     usbDebugStatus,
     openModal,
@@ -226,6 +228,19 @@ export const HeaderTelemetry: React.FC = () => {
               <span className="w-2 h-2 rounded-full bg-red-400" />
               <span>REC {formatElapsed(captureStatus.recording_started_epoch_ms)}</span>
               <IconStop size={11} />
+            </button>
+          )}
+
+          {isScreenOff && (
+            <button
+              id="btn-header-screen-off"
+              type="button"
+              onClick={toggleTabletScreen}
+              className="h-8 px-2.5 rounded-md text-[11px] font-semibold bg-[var(--accent-muted)] hover:opacity-90 border border-[var(--accent-border)] text-[var(--accent)] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-opacity"
+              title={t('screen_off_pill_title', "La dalle physique de l'appareil est éteinte (cliquer pour rallumer)")}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+              <span>{t('screen_off_pill', 'Dalle OFF')}</span>
             </button>
           )}
 

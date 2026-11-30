@@ -107,6 +107,7 @@ pub fn get_placement_for_device_user(serial: &str, user_id: u32) -> Option<Windo
 }
 
 pub fn init_layout_persistence() -> bool {
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let placements = load_placements();
     LAYOUT_PERSISTENCE_ENABLED.store(placements.enabled, Ordering::Relaxed);
     AUTO_MAXIMIZE_ENABLED.store(placements.auto_maximize, Ordering::Relaxed);
@@ -150,9 +151,9 @@ pub fn toggle_layout_persistence() -> bool {
 }
 
 pub fn reset_window_placements() -> Result<()> {
-    RESET_COOLDOWN.store(true, Ordering::Relaxed);
     let res = {
         let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        RESET_COOLDOWN.store(true, Ordering::Relaxed);
         let mut data = load_placements();
         data.placements.clear();
         save_placements(&data)
@@ -452,7 +453,14 @@ pub fn load_placements() -> WindowPlacements {
         Ok(c) => c,
         Err(_) => return WindowPlacements::default(),
     };
-    let mut data: WindowPlacements = serde_json::from_str(&content).unwrap_or_default();
+    let mut data: WindowPlacements = match serde_json::from_str(&content) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            let bak = path.with_extension("json.corrupt");
+            let _ = fs::rename(&path, bak);
+            WindowPlacements::default()
+        }
+    };
     LAYOUT_PERSISTENCE_ENABLED.store(data.enabled, Ordering::Relaxed);
     AUTO_MAXIMIZE_ENABLED.store(data.auto_maximize, Ordering::Relaxed);
 
@@ -634,15 +642,14 @@ pub fn record_all_open_game_windows() {
     if !has_tracked_pids {
         return;
     }
-    if RESET_COOLDOWN.swap(false, Ordering::Relaxed) {
-        // Cooldown after reset: skip this tick to let restored windows settle
-        return;
-    }
-
     let windows = super::focus::list_game_windows();
     if windows.is_empty() { return; }
 
     let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if RESET_COOLDOWN.swap(false, Ordering::Relaxed) {
+        // Cooldown after reset: skip this tick under write lock to let restored windows settle
+        return;
+    }
     let mut placements = load_placements();
     let mut changed = false;
 

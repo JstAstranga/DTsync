@@ -2195,13 +2195,22 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (typeof next.is_battery_protected_80 === 'boolean') {
         setIsBatteryProtected(next.is_battery_protected_80);
       }
-      if (typeof next.temperature_c === 'number' && next.temperature_c >= 40.5 && !thermalWarnedRef.current) {
-        thermalWarnedRef.current = true;
-        showToast(
-          `Chauffe détectée (${next.temperature_c.toFixed(1)} °C) : pensez au Bypass 80% ou à éteindre l'écran de la tablette.`,
-          'warn',
-          6000,
-        );
+      if (typeof next.temperature_c === 'number') {
+        if (next.temperature_c >= 40.5 && !thermalWarnedRef.current) {
+          thermalWarnedRef.current = true;
+          showToast(
+            tRef
+              .current(
+                'toast_thermal_warn',
+                "Chauffe détectée ({temp} °C) : pensez au Bypass 80% ou à éteindre l'écran de la tablette.",
+              )
+              .replace('{temp}', next.temperature_c.toFixed(1)),
+            'warn',
+            6000,
+          );
+        } else if (next.temperature_c <= 38.0 && thermalWarnedRef.current) {
+          thermalWarnedRef.current = false;
+        }
       }
     };
     win.updateCaptureStatus = (payload: CaptureStatusPayload) => {
