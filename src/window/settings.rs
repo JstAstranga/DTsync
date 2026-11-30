@@ -5,8 +5,26 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 static CACHED_SETTINGS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static TEST_SETTINGS_PATH_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[doc(hidden)]
+pub fn set_test_settings_path_override(path: Option<PathBuf>) {
+    *TEST_SETTINGS_PATH_OVERRIDE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = path;
+    *CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
 
 pub fn get_settings_path() -> PathBuf {
+    if let Some(ref custom) = *TEST_SETTINGS_PATH_OVERRIDE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+    {
+        return custom.clone();
+    }
+    if cfg!(test) {
+        return std::env::temp_dir().join("DTSync_unit_test_settings.json");
+    }
     if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(local_appdata).join("DTSync").join("app_settings.json")
     } else {

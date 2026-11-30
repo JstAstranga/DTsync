@@ -578,12 +578,29 @@ pub fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<()> {
         std::ptr::copy_nonoverlapping(dib.as_ptr(), locked, dib.len());
         let _ = GlobalUnlock(guard.0);
 
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        struct ClipboardGuard;
+        impl Drop for ClipboardGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = CloseClipboard();
+                }
+            }
+        }
+
+        let mut opened = false;
+        for _ in 0..6 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if !opened {
             anyhow::bail!("Impossible d'ouvrir le presse-papiers Windows");
         }
+        let _clip_guard = ClipboardGuard;
         let _ = EmptyClipboard();
         let set_ok = SetClipboardData(CF_DIB, guard.0 as _);
-        let _ = CloseClipboard();
         if set_ok.is_null() {
             anyhow::bail!("Échec d'écriture CF_DIB dans le presse-papiers");
         }

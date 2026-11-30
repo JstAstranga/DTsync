@@ -398,8 +398,7 @@ pub(crate) async fn broadcast_devices_and_accounts(
     let devs = adb.list_devices_async().await.unwrap_or_default();
     let custom_names = window::load_device_names();
     let mut multi_device_items = Vec::new();
-    let mut seen_hw_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut seen_ips: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dedup = crate::adb::DeviceDeduplicator::default();
     for dev in &devs {
         if scrcpy.is_device_hidden(&dev.serial) {
             continue;
@@ -410,25 +409,8 @@ pub(crate) async fn broadcast_devices_and_accounts(
         {
             continue;
         }
-        let hw_id = if !info.hw_serial.is_empty() {
-            info.hw_serial.clone()
-        } else {
-            dev.serial.clone()
-        };
-        let ip = if !info.wifi_ip.is_empty() {
-            info.wifi_ip.clone()
-        } else if dev.serial.contains(':') {
-            dev.serial.split(':').next().unwrap_or_default().to_string()
-        } else {
-            String::new()
-        };
-
-        if seen_hw_ids.contains(&hw_id) || (!ip.is_empty() && seen_ips.contains(&ip)) {
+        if !dedup.accept(&dev.serial, &info.hw_serial, &info.wifi_ip) {
             continue;
-        }
-        seen_hw_ids.insert(hw_id);
-        if !ip.is_empty() {
-            seen_ips.insert(ip);
         }
         let accounts = adb
             .detect_accounts_detailed(&dev.serial, &info.manufacturer)

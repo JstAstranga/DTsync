@@ -3355,7 +3355,23 @@ fn test_tab_bar_labels_and_overflow_protection() {
 
 #[test]
 fn test_app_settings_persistence_disk_and_memory() {
-    use dtsync::window::settings::{load_app_settings, save_app_setting, save_app_settings_bulk};
+    use dtsync::window::settings::{
+        load_app_settings, save_app_setting, save_app_settings_bulk, set_test_settings_path_override,
+    };
+
+    let _guard = STORAGE_TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let temp_path = std::env::temp_dir().join(format!("dtsync_test_settings_{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&temp_path);
+    set_test_settings_path_override(Some(temp_path.clone()));
+
+    struct ResetSettingsOverride(std::path::PathBuf);
+    impl Drop for ResetSettingsOverride {
+        fn drop(&mut self) {
+            set_test_settings_path_override(None);
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _reset = ResetSettingsOverride(temp_path);
 
     let settings = load_app_settings();
     assert!(settings.contains_key("dtsync_display_mode"), "Must contain default display mode");
@@ -4166,6 +4182,19 @@ fn test_almanax_extended_entities_and_paris_dst_dates() {
     let summer_ts = 1_784_154_600; // 2026-07-15T22:30:00Z
     assert_eq!(paris_offset_seconds_at(summer_ts), 7_200);
     assert_eq!(paris_date_from_unix_utc(summer_ts), "2026-07-16");
+}
+
+#[test]
+fn test_device_deduplicator_prefers_first_usb_over_same_wifi() {
+    use dtsync::adb::DeviceDeduplicator;
+
+    let mut dedup = DeviceDeduplicator::default();
+    assert!(dedup.accept("R52T123456", "HW_TAB_S10", "192.168.1.40"));
+    // Duplicate over Wi-Fi matching same hardware serial or Wi-Fi IP must be skipped
+    assert!(!dedup.accept("192.168.1.40:5555", "HW_TAB_S10", "192.168.1.40"));
+    assert!(!dedup.accept("192.168.1.40:41234", "", ""));
+    // Distinct second device is accepted
+    assert!(dedup.accept("192.168.1.99:5555", "HW_PHONE_2", "192.168.1.99"));
 }
 
 #[test]

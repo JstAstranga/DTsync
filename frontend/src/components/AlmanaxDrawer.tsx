@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
+import { IconX } from './Icons';
 import { classifyAlmanaxBonus } from '../types/dtsync';
 
 const DRAWER_FILTER_TAGS = [
@@ -200,10 +201,10 @@ export const AlmanaxDrawer: React.FC = () => {
           <button
             type="button"
             onClick={() => setAlmanaxDrawerOpen(false)}
-            className="w-7 h-7 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+            className="w-7 h-7 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
             aria-label={t('almanax_close_drawer', 'Fermer le tiroir Almanax')}
           >
-            ✕
+            <IconX size={13} />
           </button>
         </div>
 

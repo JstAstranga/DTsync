@@ -17,6 +17,39 @@ pub struct DeviceSummary {
     pub is_connected: bool,
 }
 
+#[derive(Default, Debug)]
+pub struct DeviceDeduplicator {
+    seen_hw_ids: std::collections::HashSet<String>,
+    seen_ips: std::collections::HashSet<String>,
+}
+
+impl DeviceDeduplicator {
+    /// Registers a device and returns true if it represents a newly seen physical tablet/phone.
+    /// Prevents showing both USB and Wi-Fi endpoints for the same device simultaneously.
+    pub fn accept(&mut self, serial: &str, hw_serial: &str, wifi_ip: &str) -> bool {
+        let hw_id = if !hw_serial.is_empty() {
+            hw_serial.to_string()
+        } else {
+            serial.to_string()
+        };
+        let ip = if !wifi_ip.is_empty() {
+            wifi_ip.to_string()
+        } else if serial.contains(':') {
+            serial.split(':').next().unwrap_or_default().to_string()
+        } else {
+            String::new()
+        };
+        if self.seen_hw_ids.contains(&hw_id) || (!ip.is_empty() && self.seen_ips.contains(&ip)) {
+            return false;
+        }
+        self.seen_hw_ids.insert(hw_id);
+        if !ip.is_empty() {
+            self.seen_ips.insert(ip);
+        }
+        true
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub is_connected: bool,

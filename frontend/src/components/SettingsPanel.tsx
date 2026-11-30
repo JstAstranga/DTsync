@@ -60,23 +60,15 @@ interface HelpTipProps {
 const HelpTip: React.FC<HelpTipProps> = ({ id, text, openId, onToggle }) => {
   const isOpen = openId === id;
   return (
-    <span
+    <button
       id={`help-tip-${id}`}
-      role="button"
-      tabIndex={0}
+      type="button"
       title={text}
       aria-label={text}
       aria-expanded={isOpen}
       onClick={(e) => {
         e.stopPropagation();
         onToggle(id);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          e.stopPropagation();
-          onToggle(id);
-        }
       }}
       className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold border shrink-0 cursor-pointer transition-colors ${
         isOpen
@@ -85,7 +77,7 @@ const HelpTip: React.FC<HelpTipProps> = ({ id, text, openId, onToggle }) => {
       }`}
     >
       ?
-    </span>
+    </button>
   );
 };
 
@@ -117,43 +109,45 @@ const PillSwitchRow: React.FC<PillSwitchRowProps> = ({
   onToggleHelp,
 }) => (
   <div className="flex flex-col gap-1">
-    <button
-      id={id}
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={onToggle}
-      className="switch-row w-full text-left"
-    >
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-            {label}
-          </span>
-          {helpId && helpText && onToggleHelp && (
-            <HelpTip id={helpId} text={helpText} openId={openHelpId ?? null} onToggle={onToggleHelp} />
-          )}
-          {badgeId && (
-            <span
-              id={badgeId}
-              className={`px-1.5 py-0.5 rounded text-[11px] font-semibold uppercase ${
-                checked
-                  ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
-                  : 'bg-[var(--bg-inset)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-              }`}
-            >
-              {badgeText ?? (checked ? 'ON' : 'OFF')}
+    <div className="switch-row w-full">
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={onToggle}
+        className="min-w-0 flex-1 flex items-center justify-between gap-3 text-left bg-transparent border-0 p-0 cursor-pointer"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+              {label}
             </span>
+            {badgeId && (
+              <span
+                id={badgeId}
+                className={`px-1.5 py-0.5 rounded text-[11px] font-semibold uppercase ${
+                  checked
+                    ? 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]'
+                    : 'bg-[var(--bg-inset)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                }`}
+              >
+                {badgeText ?? (checked ? 'ON' : 'OFF')}
+              </span>
+            )}
+          </div>
+          {sublabel && (
+            <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">{sublabel}</div>
           )}
         </div>
-        {sublabel && (
-          <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">{sublabel}</div>
-        )}
-      </div>
-      <span className={`switch-track ${checked ? 'on' : ''}`}>
-        <span className="switch-thumb" />
-      </span>
-    </button>
+        <span className={`switch-track ${checked ? 'on' : ''}`}>
+          <span className="switch-thumb" />
+        </span>
+      </button>
+      {helpId && helpText && onToggleHelp && (
+        <HelpTip id={helpId} text={helpText} openId={openHelpId ?? null} onToggle={onToggleHelp} />
+      )}
+    </div>
     {helpId && helpText && openHelpId === helpId && (
       <div
         id={`help-box-${helpId}`}
@@ -552,23 +546,31 @@ export const SettingsPanel: React.FC = () => {
                 {t('codec_header', 'Codec Vidéo')}
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  id="codec-h264"
-                  type="button"
-                  onClick={() => {
-                    setSelectedPresetName('');
-                    selectCodec('h264');
-                  }}
-                  className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
-                    videoCodec === 'h264'
-                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                <div className="relative">
+                  <button
+                    id="codec-h264"
+                    type="button"
+                    onClick={() => {
+                      setSelectedPresetName('');
+                      selectCodec('h264');
+                    }}
+                    className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
+                      videoCodec === 'h264'
+                        ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                        : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                       H.264 (AVC)
-                    </span>
+                    </div>
+                    <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                      {t('codec_hint_usb', 'Idéal en USB')}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
+                      {t('sub_codec_h264', 'Latence Zéro (Recommandé)')}
+                    </div>
+                  </button>
+                  <div className="absolute top-2 right-2">
                     <HelpTip
                       id="codec-h264"
                       text={t(
@@ -579,31 +581,33 @@ export const SettingsPanel: React.FC = () => {
                       onToggle={toggleHelpTip}
                     />
                   </div>
-                  <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                    {t('codec_hint_usb', 'Idéal en USB')}
-                  </div>
-                  <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                    {t('sub_codec_h264', 'Latence Zéro (Recommandé)')}
-                  </div>
-                </button>
+                </div>
 
-                <button
-                  id="codec-h265"
-                  type="button"
-                  onClick={() => {
-                    setSelectedPresetName('');
-                    selectCodec('h265');
-                  }}
-                  className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
-                    videoCodec === 'h265'
-                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                <div className="relative">
+                  <button
+                    id="codec-h265"
+                    type="button"
+                    onClick={() => {
+                      setSelectedPresetName('');
+                      selectCodec('h265');
+                    }}
+                    className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
+                      videoCodec === 'h265'
+                        ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                        : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                       H.265 (HEVC)
-                    </span>
+                    </div>
+                    <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                      {t('codec_hint_wifi', 'Optimal Wi-Fi')}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
+                      {t('sub_codec_h265', 'Haute Compression')}
+                    </div>
+                  </button>
+                  <div className="absolute top-2 right-2">
                     <HelpTip
                       id="codec-h265"
                       text={t(
@@ -614,31 +618,33 @@ export const SettingsPanel: React.FC = () => {
                       onToggle={toggleHelpTip}
                     />
                   </div>
-                  <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                    {t('codec_hint_wifi', 'Optimal Wi-Fi')}
-                  </div>
-                  <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                    {t('sub_codec_h265', 'Haute Compression')}
-                  </div>
-                </button>
+                </div>
 
-                <button
-                  id="codec-av1"
-                  type="button"
-                  onClick={() => {
-                    setSelectedPresetName('');
-                    selectCodec('av1');
-                  }}
-                  className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
-                    videoCodec === 'av1'
-                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                <div className="relative">
+                  <button
+                    id="codec-av1"
+                    type="button"
+                    onClick={() => {
+                      setSelectedPresetName('');
+                      selectCodec('av1');
+                    }}
+                    className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
+                      videoCodec === 'av1'
+                        ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                        : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                       AV1
-                    </span>
+                    </div>
+                    <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                      {t('codec_hint_av1', 'Wi-Fi moderne')}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
+                      {t('sub_codec_av1', 'Wi-Fi récent')}
+                    </div>
+                  </button>
+                  <div className="absolute top-2 right-2">
                     <HelpTip
                       id="codec-av1"
                       text={t(
@@ -649,13 +655,7 @@ export const SettingsPanel: React.FC = () => {
                       onToggle={toggleHelpTip}
                     />
                   </div>
-                  <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                    {t('codec_hint_av1', 'Wi-Fi moderne')}
-                  </div>
-                  <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                    {t('sub_codec_av1', 'Wi-Fi récent')}
-                  </div>
-                </button>
+                </div>
               </div>
               {(openHelpId === 'codec-h264' ||
                 openHelpId === 'codec-h265' ||

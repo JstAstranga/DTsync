@@ -2164,9 +2164,9 @@ const ToastOverlay: React.FC = () => {
             type="button"
             onClick={() => dismissToast(toast.id)}
             aria-label={t('close_label', 'Fermer')}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer text-[11px] px-1 shrink-0"
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-0.5 flex items-center justify-center shrink-0"
           >
-            ✕
+            <IconX size={12} />
           </button>
         </div>
       ))}

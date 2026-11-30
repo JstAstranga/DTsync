@@ -158,7 +158,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         active_codec, dev_serial
                     )));
 
-                    for (uid, name) in launch_targets {
+                    let total_targets = launch_targets.len();
+                    for (idx, (uid, name)) in launch_targets.into_iter().enumerate() {
                         let slot = global_slot;
                         global_slot = global_slot.saturating_add(1);
                         let _ = proxy_ref.send_event(UserEvent::Log(format!(
@@ -182,7 +183,9 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         } else {
                             launched_any = true;
                         }
-                        tokio::time::sleep(Duration::from_millis(1200)).await;
+                        if idx + 1 < total_targets {
+                            tokio::time::sleep(Duration::from_millis(1200)).await;
+                        }
                     }
                 }
 
@@ -414,10 +417,27 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     .get("dtsync_account_classes")
                     .and_then(|raw| serde_json::from_str(raw).ok())
                     .unwrap_or_default();
+                let explicit_ser = msg
+                    .device_serial
+                    .as_deref()
+                    .or(msg.serial.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let key = match explicit_ser {
+                    Some(ser) => format!("{}:{}", ser, uid),
+                    None => uid.to_string(),
+                };
                 if class_id.is_empty() {
+                    class_map.remove(&key);
                     class_map.remove(&uid.to_string());
                 } else {
-                    class_map.insert(uid.to_string(), class_id.to_string());
+                    class_map.insert(key, class_id.to_string());
+                    if explicit_ser.is_some() {
+                        class_map.insert(uid.to_string(), class_id.to_string());
+                    }
+                }
+                if let Ok(json) = serde_json::to_string(&class_map) {
+                    let _ = window::save_app_setting("dtsync_account_classes", &json);
                 }
                 window::focus::update_game_window_titles_order_with_classes(
                     &order,
@@ -538,6 +558,14 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     epoch_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     broadcast_devices_and_accounts(&adb_ref, &scrcpy_ref, &proxy_ref, &paused_ref, &serial)
                         .await;
+                    let _ = proxy_ref.send_event(UserEvent::CloneProgress {
+                        slot,
+                        serial: serial.clone(),
+                        percent: 100,
+                        label: format!("Profil {} activé !", uid),
+                        completed: true,
+                        failed: false,
+                    });
                     return;
                 }
 
@@ -799,30 +827,39 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         let detected = adb_ref
                             .detect_accounts_detailed(&dev.serial, &dev_info.manufacturer)
                             .await;
-                        for d in detected {
-                            if d.state == AccountDetectionState::Ready
-                                && let Some(uid) = d.user_id
-                            {
-                                let name = aliases.get(&uid).cloned().unwrap_or(d.display_name);
-                                let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                                    "[ACTION] Ouverture {} (F{}) sur {}...",
-                                    name, global_slot, dev.serial
-                                )));
-                                let log_tx = spawn_scrcpy_log_forwarder(proxy_ref.clone(), None);
-                                if scrcpy_ref
-                                    .launch_instance_with_slot(
-                                        &dev.serial,
-                                        uid,
-                                        &name,
-                                        global_slot,
-                                        Some(log_tx),
-                                    )
-                                    .await
-                                    .is_ok()
-                                {
-                                    launched_any = true;
+                        let ready_accounts: Vec<_> = detected
+                            .into_iter()
+                            .filter_map(|d| {
+                                if d.state == AccountDetectionState::Ready {
+                                    d.user_id.map(|uid| (uid, d.display_name))
+                                } else {
+                                    None
                                 }
-                                global_slot += 1;
+                            })
+                            .collect();
+                        let ready_len = ready_accounts.len();
+                        for (idx, (uid, display_name)) in ready_accounts.into_iter().enumerate() {
+                            let name = aliases.get(&uid).cloned().unwrap_or(display_name);
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[ACTION] Ouverture {} (F{}) sur {}...",
+                                name, global_slot, dev.serial
+                            )));
+                            let log_tx = spawn_scrcpy_log_forwarder(proxy_ref.clone(), None);
+                            if scrcpy_ref
+                                .launch_instance_with_slot(
+                                    &dev.serial,
+                                    uid,
+                                    &name,
+                                    global_slot,
+                                    Some(log_tx),
+                                )
+                                .await
+                                .is_ok()
+                            {
+                                launched_any = true;
+                            }
+                            global_slot += 1;
+                            if idx + 1 < ready_len {
                                 tokio::time::sleep(Duration::from_millis(1200)).await;
                             }
                         }
@@ -863,6 +900,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     .unwrap_or_default();
                 let aliases = window::load_account_aliases();
 
+                let member_count = team.members.len();
                 for (idx, member) in team.members.into_iter().enumerate() {
                     let mut dev_ser = member.device_serial;
                     if dev_ser.is_empty() {
@@ -903,7 +941,9 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             acc_name, e
                         )));
                     }
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    if idx + 1 < member_count {
+                        tokio::time::sleep(Duration::from_millis(1200)).await;
+                    }
                 }
 
                 let _ = proxy_ref.send_event(UserEvent::Log(format!(

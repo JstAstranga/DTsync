@@ -477,9 +477,9 @@ impl ScrcpyManager {
                 {
                     use windows_sys::Win32::Foundation::{HWND, LPARAM};
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
-                        SetWindowPos, ShowWindow, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE,
-                        SWP_NOZORDER, SWP_SHOWWINDOW,
+                        EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId,
+                        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GW_OWNER,
+                        SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
                     };
 
                     unsafe extern "system" fn enum_by_pid(hwnd: HWND, lparam: LPARAM) -> i32 {
@@ -487,7 +487,11 @@ impl ScrcpyManager {
                             let mut proc_id = 0u32;
                             GetWindowThreadProcessId(hwnd, &mut proc_id);
                             let target = &mut *(lparam as *mut (u32, isize));
-                            if proc_id == target.0 && IsWindowVisible(hwnd) != 0 {
+                            if proc_id == target.0
+                                && IsWindowVisible(hwnd) != 0
+                                && GetWindow(hwnd, GW_OWNER).is_null()
+                                && GetWindowTextLengthW(hwnd) > 0
+                            {
                                 target.1 = hwnd as isize;
                                 return 0;
                             }

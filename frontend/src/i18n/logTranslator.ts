@@ -923,6 +923,9 @@ const LOG_RULES: readonly LogRule[] = [
   },
 ];
 
+const LOG_TRANSLATION_CACHE = new Map<string, string>();
+const LOG_CACHE_LIMIT = 500;
+
 export function translateLogMessage(
   raw: string,
   lang: LangCode,
@@ -931,21 +934,40 @@ export function translateLogMessage(
   if (technicalMode) {
     return raw;
   }
+  const cacheKey = `${lang}:${raw}`;
+  const cached = LOG_TRANSLATION_CACHE.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const clean = formatLogForBeginner(raw);
-  if (lang === 'fr') {
-    return clean;
-  }
-  const target: 'en' | 'es' = lang === 'es' ? 'es' : 'en';
-  for (let i = 0; i < LOG_RULES.length; i += 1) {
-    const rule = LOG_RULES[i];
-    const match = clean.match(rule.pattern);
-    if (!match) continue;
-    if (rule.format) {
-      return rule.format(match, target);
+  let translated = clean;
+  if (lang !== 'fr') {
+    const target: 'en' | 'es' = lang === 'es' ? 'es' : 'en';
+    for (let i = 0; i < LOG_RULES.length; i += 1) {
+      const rule = LOG_RULES[i];
+      const match = clean.match(rule.pattern);
+      if (!match) continue;
+      if (rule.format) {
+        translated = rule.format(match, target);
+        break;
+      }
+      const template = target === 'es' ? rule.es : rule.en;
+      if (!template) {
+        translated = clean;
+        break;
+      }
+      translated = template.replace(/\$(\d+)/g, (_, idx) => match[Number(idx)] ?? '');
+      break;
     }
-    const template = target === 'es' ? rule.es : rule.en;
-    if (!template) return clean;
-    return template.replace(/\$(\d+)/g, (_, idx) => match[Number(idx)] ?? '');
   }
-  return clean;
+
+  if (LOG_TRANSLATION_CACHE.size >= LOG_CACHE_LIMIT) {
+    const oldestKey = LOG_TRANSLATION_CACHE.keys().next().value;
+    if (oldestKey !== undefined) {
+      LOG_TRANSLATION_CACHE.delete(oldestKey);
+    }
+  }
+  LOG_TRANSLATION_CACHE.set(cacheKey, translated);
+  return translated;
 }

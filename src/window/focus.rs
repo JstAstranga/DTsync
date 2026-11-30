@@ -722,10 +722,10 @@ pub fn update_game_window_titles_order_with_classes(
                     || match uid {
                         0 => t.contains("Principal") || t.contains("User 0") || t.contains("Ctrl+1") || t.contains("(F1)"),
                         2 => t.contains("Clone 1") || t.contains("dtsync1") || t.contains("User 2") || t.contains("Ctrl+2") || t.contains("(F2)"),
-                        3 => t.contains("Clone 2") || t.contains("dtsync2") || t.contains("User 3") || t.contains("User 13") || t.contains("Ctrl+3") || t.contains("(F3)") || t.contains("Clone"),
+                        3 => t.contains("Clone 2") || t.contains("dtsync2") || t.contains("User 3") || t.contains("User 13") || t.contains("Ctrl+3") || t.contains("(F3)") || t.contains("Clone ("),
                         4 => t.contains("Clone 3") || t.contains("dtsync3") || t.contains("User 4") || t.contains("Ctrl+4") || t.contains("(F4)"),
                         10 => t.contains("Clone 1") || t.contains("User 10") || t.contains("(F2)"),
-                        13 => t.contains("Clone") || t.contains("User 13") || t.contains("(F3)"),
+                        13 => t.contains("Clone 2") || t.contains("Clone (") || t.contains("User 13") || t.contains("(F3)"),
                         other => t.contains(&format!("User {}", other)),
                     };
                 if matches_name {
@@ -758,7 +758,7 @@ pub fn update_game_window_titles_order_with_classes(
                 other => format!("User {}", other),
             });
             let class_tag = classes
-                .and_then(|map| map.get(&uid.to_string()).or_else(|| map.values().next().filter(|_| false)))
+                .and_then(|map| map.get(&uid.to_string()))
                 .map(|cid| class_display_label(cid))
                 .filter(|lbl| !lbl.is_empty());
             let new_title = if let Some(c_lbl) = class_tag {
@@ -782,13 +782,40 @@ pub fn update_game_window_titles_order_with_classes(
         // and showing in sequence re-inserts the taskbar buttons in physical order [ F1 ] [ F2 ] [ F3 ]!
         let fg = unsafe { GetForegroundWindow() };
 
-        // 1. Unregister all game windows from the taskbar
+        struct HiddenWindowsRestoreGuard {
+            entries: Vec<(HWND, isize)>,
+        }
+        impl Drop for HiddenWindowsRestoreGuard {
+            fn drop(&mut self) {
+                for &(hwnd, orig_style) in &self.entries {
+                    unsafe {
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_style);
+                        SetWindowPos(
+                            hwnd,
+                            0 as _,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                        ShowWindow(hwnd, SW_SHOWNA);
+                    }
+                }
+            }
+        }
+
+        // 1. Unregister all game windows from the taskbar (with RAII restore guard against unwinds)
+        let mut hidden_guard = HiddenWindowsRestoreGuard {
+            entries: Vec::with_capacity(order.len()),
+        };
         for &uid in order.iter() {
             if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
                 unsafe {
+                    let orig_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    hidden_guard.entries.push((hwnd, orig_style));
                     ShowWindow(hwnd, SW_HIDE);
-                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let tool_style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+                    let tool_style = (orig_style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool_style);
                     SetWindowPos(hwnd, 0 as _, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
                 }
@@ -811,6 +838,7 @@ pub fn update_game_window_titles_order_with_classes(
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
+        hidden_guard.entries.clear();
 
         // 3. Restore active foreground window so focus isn't lost
         if !fg.is_null() && unsafe { IsWindowVisible(fg) } != 0 {

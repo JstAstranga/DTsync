@@ -24,6 +24,13 @@ fn main() -> anyhow::Result<()> {
     };
     let _ = std::fs::create_dir_all(&log_dir);
     let log_path = log_dir.join("startup.log");
+    if let Ok(meta) = std::fs::metadata(&log_path)
+        && meta.len() > 512 * 1024
+    {
+        let backup = log_dir.join("startup.log.1");
+        let _ = std::fs::remove_file(&backup);
+        let _ = std::fs::rename(&log_path, &backup);
+    }
 
     std::panic::set_hook(Box::new({
         let log_path = log_path.clone();
@@ -622,8 +629,7 @@ fn main() -> anyhow::Result<()> {
                 // Multi-Device Registry Aggregation (cached queries eliminate background ADB CPU thrashing & tablet heating!)
                 let custom_names = window::load_device_names();
                 let mut multi_device_items = Vec::new();
-                let mut seen_hw_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-                let mut seen_ips: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut dedup = dtsync::adb::DeviceDeduplicator::default();
                 let mut first_vitals: Option<DeviceVitals> = None;
 
                 for dev in &devices {
@@ -652,7 +658,11 @@ fn main() -> anyhow::Result<()> {
                     cached_dev_infos.insert(dev.serial.clone(), info.clone());
                     cached_accounts.insert(dev.serial.clone(), (tokio::time::Instant::now(), accounts.clone()));
 
-                    let hw_id = if !info.hw_serial.is_empty() { info.hw_serial.clone() } else { dev.serial.clone() };
+                    // Même appareil physique déjà présent (USB prioritaire sur Wi-Fi pour la sélection par défaut)
+                    // Ne JAMAIS déconnecter agressivement le Wi-Fi en tâche de fond !
+                    if !dedup.accept(&dev.serial, &info.hw_serial, &info.wifi_ip) {
+                        continue;
+                    }
                     let ip = if !info.wifi_ip.is_empty() {
                         info.wifi_ip.clone()
                     } else if dev.serial.contains(':') {
@@ -660,17 +670,6 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         String::new()
                     };
-
-                    let is_dup = seen_hw_ids.contains(&hw_id) || (!ip.is_empty() && seen_ips.contains(&ip));
-                    if is_dup {
-                        // Même appareil physique déjà présent (USB prioritaire sur Wi-Fi pour la sélection par défaut)
-                        // Ne JAMAIS déconnecter agressivement le Wi-Fi en tâche de fond !
-                        continue;
-                    }
-                    seen_hw_ids.insert(hw_id);
-                    if !ip.is_empty() {
-                        seen_ips.insert(ip.clone());
-                    }
 
                     if dev.serial == first.serial {
                         first_vitals = Some(vitals.clone());
