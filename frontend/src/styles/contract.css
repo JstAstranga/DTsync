@@ -1,3 +1,4 @@
+/*! @dtsync-contract-start */
 /* ============================================================================
    Unminified CSS Contract Layer for WebView2 + Unit Test Parity
    Note: Never reference deprecated preset strings or prohibited device names.
@@ -189,6 +190,15 @@
 .btn-disconnect-all:hover {
   border-color: rgba(239, 68, 68, 0.45);
   color: #FCA5A5;
+}
+
+.device-group-bento {
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.device-group-bento.removing {
+  transform: translateY(-12px);
+  opacity: 0;
 }
 
 @media (max-width: 960px) {

@@ -30,9 +30,30 @@ function compactFolderLabel(fullPath: string, emptyLabel: string): string {
   return `...\\${parts.slice(-2).join('\\')}`;
 }
 
+const ZenVitalsReadout: React.FC = React.memo(() => {
+  const { vitals } = useDtsyncTelemetry();
+  return (
+    <div className="flex items-center gap-3 text-[12px] tabular-nums text-[var(--text-secondary)]">
+      <span>
+        BAT{' '}
+        <strong className="text-[var(--text-primary)]">
+          {typeof vitals.battery_percent === 'number' ? `${vitals.battery_percent}%` : '--%'}
+        </strong>
+      </span>
+      <span>
+        TMP{' '}
+        <strong className="text-[var(--text-primary)]">
+          {typeof vitals.temperature_c === 'number'
+            ? `${vitals.temperature_c.toFixed(1)} °C`
+            : '-- °C'}
+        </strong>
+      </span>
+    </div>
+  );
+});
+
 export const TeamComposer: React.FC = () => {
   const { t } = useI18n();
-  const { vitals } = useDtsyncTelemetry();
   const {
     deviceInfo,
     multiDevices,
@@ -97,15 +118,15 @@ export const TeamComposer: React.FC = () => {
           is_connected: true,
           is_mirror_active: isMirrorActive,
           is_paused: false,
-          battery_percent: vitals.battery_percent,
-          temperature_c: vitals.temperature_c,
-          latency_ms: vitals.latency_ms,
+          battery_percent: null,
+          temperature_c: null,
+          latency_ms: null,
           accounts: accountsDetected,
         },
       ];
     }
     return [];
-  }, [multiDevices, deviceInfo, vitals, accountsDetected, isMirrorActive]);
+  }, [multiDevices, deviceInfo, accountsDetected, isMirrorActive]);
 
   const isFleetAll = activeTeamId === 'all' || !activeTeamId;
 
@@ -314,22 +335,7 @@ export const TeamComposer: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 text-[12px] tabular-nums text-[var(--text-secondary)]">
-                  <span>
-                    BAT{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {typeof vitals.battery_percent === 'number' ? `${vitals.battery_percent}%` : '--%'}
-                    </strong>
-                  </span>
-                  <span>
-                    TMP{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {typeof vitals.temperature_c === 'number'
-                        ? `${vitals.temperature_c.toFixed(1)} °C`
-                        : '-- °C'}
-                    </strong>
-                  </span>
-                </div>
+                <ZenVitalsReadout />
               </div>
 
               <button

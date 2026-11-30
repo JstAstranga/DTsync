@@ -92,6 +92,8 @@ export const DevicesSidebar: React.FC = () => {
   );
   const [busyAccountKeys, setBusyAccountKeys] = useState<Record<string, boolean>>({});
   const busyTimersRef = React.useRef<Record<string, number>>({});
+  const [editingDeviceSerial, setEditingDeviceSerial] = useState<string | null>(null);
+  const [editingDeviceText, setEditingDeviceText] = useState<string>('');
   React.useEffect(() => {
     const timers = busyTimersRef.current;
     return () => {
@@ -99,11 +101,50 @@ export const DevicesSidebar: React.FC = () => {
     };
   }, []);
   React.useEffect(() => {
-    if (Object.keys(busyTimersRef.current).length === 0) return;
-    Object.values(busyTimersRef.current).forEach((tid) => window.clearTimeout(tid));
-    busyTimersRef.current = {};
-    setBusyAccountKeys({});
-  }, [multiDevices, accountsDetected]);
+    const stillBusyAccount = new Set<string>();
+    const devs = multiDevices.length > 0 ? multiDevices : deviceInfo.is_connected ? [{ serial: deviceInfo.serial || 'primary', accounts: accountsDetected }] : [];
+    for (const d of devs) {
+      for (const acc of d.accounts || []) {
+        const uid = acc.user_id ?? (acc.slot - 1) * 10;
+        if (acc.state === 'MissingClone' || acc.action_type === 'clone' || acc.state === 'NeedInstall' || acc.action_type === 'install') {
+          stillBusyAccount.add(`${d.serial}:${uid}`);
+        }
+      }
+    }
+    const keysToClear = Object.keys(busyTimersRef.current).filter((k) => !stillBusyAccount.has(k));
+    if (keysToClear.length === 0) return;
+    keysToClear.forEach((k) => {
+      window.clearTimeout(busyTimersRef.current[k]);
+      delete busyTimersRef.current[k];
+    });
+    setBusyAccountKeys((prev) => {
+      let changed = false;
+      const copy = { ...prev };
+      keysToClear.forEach((k) => {
+        if (copy[k]) {
+          delete copy[k];
+          changed = true;
+        }
+      });
+      return changed ? copy : prev;
+    });
+  }, [multiDevices, deviceInfo.is_connected, deviceInfo.serial, accountsDetected]);
+
+  // Ensure an unplugged device never leaves window._isEditingDeviceName stuck at true
+  React.useEffect(() => {
+    if (!editingDeviceSerial) return;
+    const stillPresent =
+      multiDevices.some((d) => d.serial === editingDeviceSerial) ||
+      (deviceInfo.is_connected && (deviceInfo.serial || 'primary') === editingDeviceSerial);
+    if (!stillPresent) {
+      const win = window as unknown as Record<string, unknown>;
+      win._isEditingDeviceName = false;
+      setEditingDeviceSerial(null);
+      if (typeof win.flushPendingMultiDevices === 'function') {
+        (win.flushPendingMultiDevices as () => void)();
+      }
+    }
+  }, [editingDeviceSerial, multiDevices, deviceInfo.is_connected, deviceInfo.serial]);
   const markAccountBusy = (key: string) => {
     if (busyTimersRef.current[key]) {
       window.clearTimeout(busyTimersRef.current[key]);
@@ -119,8 +160,6 @@ export const DevicesSidebar: React.FC = () => {
       });
     }, 1800);
   };
-  const [editingDeviceSerial, setEditingDeviceSerial] = useState<string | null>(null);
-  const [editingDeviceText, setEditingDeviceText] = useState<string>('');
   const [editingAccountKey, setEditingAccountKey] = useState<string | null>(null);
   const [editingAccountText, setEditingAccountText] = useState<string>('');
   const [draggedUid, setDraggedUid] = useState<number | null>(null);
@@ -242,7 +281,9 @@ export const DevicesSidebar: React.FC = () => {
   };
 
   const beginDeviceEdit = (dev: MultiDeviceItem) => {
-    (window as unknown as Record<string, unknown>)._isEditingDeviceName = true;
+    const win = window as unknown as Record<string, unknown>;
+    win._isEditingDeviceName = true;
+    win._editingDeviceSerial = dev.serial;
     setEditingDeviceSerial(dev.serial);
     setEditingDeviceText(dev.custom_name || dev.model || dev.serial);
   };
@@ -250,6 +291,7 @@ export const DevicesSidebar: React.FC = () => {
   const commitDeviceEdit = (dev: MultiDeviceItem) => {
     const win = window as unknown as Record<string, unknown>;
     win._isEditingDeviceName = false;
+    win._editingDeviceSerial = null;
     const original = dev.custom_name || dev.model || dev.serial;
     const next = editingDeviceText.trim();
     setEditingDeviceSerial(null);
@@ -264,6 +306,7 @@ export const DevicesSidebar: React.FC = () => {
   const cancelDeviceEdit = () => {
     const win = window as unknown as Record<string, unknown>;
     win._isEditingDeviceName = false;
+    win._editingDeviceSerial = null;
     setEditingDeviceSerial(null);
     if (typeof win.flushPendingMultiDevices === 'function') {
       (win.flushPendingMultiDevices as () => void)();
@@ -510,7 +553,7 @@ export const DevicesSidebar: React.FC = () => {
             )}
           </>
         ) : (
-          effectiveDevices.map((dev) => {
+          effectiveDevices.map((dev, devIdx) => {
             const displayName = dev.custom_name || dev.model || dev.serial;
             const isWifi =
               (dev.connection_type || '').toLowerCase().includes('wi-fi') ||
@@ -762,6 +805,8 @@ export const DevicesSidebar: React.FC = () => {
                         acc.state === 'NeedInstall' || acc.action_type === 'install';
                       const isClonedProfile = acc.slot >= 2 && uid !== 0;
 
+                      const idSuffix = devIdx === 0 ? `${uid}` : `${uid}-${devIdx}`;
+
                       return (
                         <div
                           key={`${dev.serial}-${acc.slot}-${uid}`}
@@ -769,6 +814,10 @@ export const DevicesSidebar: React.FC = () => {
                           onDragStart={() => {
                             setDraggedUid(uid);
                             setDraggedDeviceSerial(dev.serial);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedUid(null);
+                            setDraggedDeviceSerial(null);
                           }}
                           onDragOver={(e) => {
                             if (draggedDeviceSerial === dev.serial) e.preventDefault();
@@ -876,7 +925,7 @@ export const DevicesSidebar: React.FC = () => {
                               <div className="acc-title-wrapper min-w-0 flex items-center gap-1 flex-1">
                                 {editingAccountKey === scopedKey ? (
                                   <input
-                                    id={`acc-title-${uid}`}
+                                    id={`acc-title-${idSuffix}`}
                                     type="text"
                                     value={editingAccountText}
                                     autoFocus
@@ -890,7 +939,7 @@ export const DevicesSidebar: React.FC = () => {
                                   />
                                 ) : (
                                   <button
-                                    id={`acc-title-${uid}`}
+                                    id={`acc-title-${idSuffix}`}
                                     type="button"
                                     onClick={() => beginAccountEdit(scopedKey, aliasName)}
                                     aria-label={`${t('btn_edit_team', 'Modifier')} ${aliasName}`}
@@ -933,7 +982,7 @@ export const DevicesSidebar: React.FC = () => {
                                 </div>
                               )}
                               <span
-                                id={`badge-user-${uid}`}
+                                id={`badge-user-${idSuffix}`}
                                 className={`${
                                   isRunning ? 'running' : ''
                                 } px-2 py-0.5 rounded text-[11px] font-medium shrink-0 whitespace-nowrap ${
@@ -953,7 +1002,7 @@ export const DevicesSidebar: React.FC = () => {
                             {isReady ? (
                               <>
                                 <button
-                                  id={`btn-launch-${uid}`}
+                                  id={`btn-launch-${idSuffix}`}
                                   type="button"
                                   data-user-id={uid}
                                   data-action="launch_account"

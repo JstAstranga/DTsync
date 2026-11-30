@@ -1,5 +1,6 @@
 @import "tailwindcss";
 
+/*! @dtsync-tokens-start */
 /* ============================================================================
    DTSync Design Tokens — Carbon-Slate V1 (Default), Slate V2, Tactical V3,
    plus 8 Legacy Themes (Amakna, Bonta, Brakmar, Pandala, Tokyo Night, Nord,
@@ -507,15 +508,6 @@
     border-color: #EF4444;
     color: #FCA5A5;
     background: rgba(239, 68, 68, 0.14);
-  }
-
-  .device-group-bento {
-    transition: transform 0.2s ease, opacity 0.2s ease;
-  }
-
-  .device-group-bento.removing {
-    transform: translateY(-12px);
-    opacity: 0;
   }
 
   /* Modal Backdrop */

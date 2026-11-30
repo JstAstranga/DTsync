@@ -33,6 +33,24 @@ function formatShortCalendarDate(dateStr: string | undefined, lang: LangCode): s
   return lang === 'en' ? `${monthLabel} ${dayNum}` : `${dayNum} ${monthLabel}`;
 }
 
+export function matchesAlmanaxFilter(
+  day: AlmanaxDay,
+  tagFilter: string,
+  query: string,
+): boolean {
+  if (tagFilter !== 'Tous') {
+    const hay = `${day.bonus_title} ${day.bonus_desc}`.toLowerCase();
+    const hasTag = (day.tags || []).includes(tagFilter);
+    if (!hasTag && !hay.includes(tagFilter.toLowerCase())) return false;
+  }
+  const q = query.trim().toLowerCase();
+  if (q) {
+    const hay = `${day.item_name} ${day.bonus_title} ${day.bonus_desc} ${(day.tags || []).join(' ')}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
 export function formatAlmanaxDayLabel(
   day: Pick<AlmanaxDay, 'day_label' | 'date' | 'day_offset'>,
   lang: LangCode = 'fr',

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync, type WifiTabMode } from '../../hooks/useDtsyncIpc';
+import { clampPort } from '../../hooks/hotkeyUtils';
 import { IconQrCode, IconRefresh, IconSearch, IconUsb, IconWifi, IconX } from '../Icons';
 import { UsbBrandTutorialBlock, UsbDebugTestBanner } from './UsbOAuthShared';
 import type { UsbDebugStatus } from '../../types/dtsync';
@@ -111,33 +112,43 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-1.5 border-b border-[var(--border-subtle)] pb-2.5">
+          <div
+            role="tablist"
+            aria-label={t('wifi_methods_tablist', 'Méthodes de connexion Wi-Fi')}
+            className="grid grid-cols-3 gap-1.5 border-b border-[var(--border-subtle)] pb-2.5"
+          >
             {(
               [
                 {
                   id: 'qr',
                   label: '1. QR Code (Le plus facile)',
                   btnId: 'btn-wifi-tab-qr',
+                  panelId: 'tab-wifi-qr-content',
                   icon: <IconQrCode size={13} />,
                 },
                 {
                   id: 'auto',
                   label: '2. Câble USB (1 clic)',
                   btnId: 'btn-wifi-tab-usb',
+                  panelId: 'tab-wifi-usb-content',
                   icon: <IconUsb size={13} />,
                 },
                 {
                   id: 'manual',
                   label: '3. Code à 6 chiffres',
                   btnId: 'btn-wifi-tab-manual',
+                  panelId: 'tab-wifi-manual-content',
                   icon: <IconWifi size={13} />,
                 },
-              ] as { id: WifiTabMode; label: string; btnId?: string; icon: React.ReactNode }[]
+              ] as { id: WifiTabMode; label: string; btnId?: string; panelId: string; icon: React.ReactNode }[]
             ).map((tab) => (
               <button
                 key={tab.id}
                 id={tab.btnId}
                 type="button"
+                role="tab"
+                aria-selected={wifiTabMode === tab.id}
+                aria-controls={tab.panelId}
                 onClick={() => {
                   setWifiTabMode(tab.id);
                   if (tab.id === 'qr') regenerateQrCode();
@@ -157,6 +168,8 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
           {wifiTabMode === 'qr' && (
             <div
               id="tab-wifi-qr-content"
+              role="tabpanel"
+              aria-labelledby="btn-wifi-tab-qr"
               className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center"
             >
               <div className="sm:col-span-5 flex flex-col items-center gap-2.5">
@@ -232,7 +245,12 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
           )}
 
           {wifiTabMode === 'auto' && (
-            <div className="flex flex-col gap-3">
+            <div
+              id="tab-wifi-usb-content"
+              role="tabpanel"
+              aria-labelledby="btn-wifi-tab-usb"
+              className="flex flex-col gap-3"
+            >
               <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3">
                 <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                   Passer en Wi-Fi avec votre câble USB en 3 clics, puis débrancher
@@ -392,13 +410,16 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
 
           {wifiTabMode === 'manual' && (
             <form
+              id="tab-wifi-manual-content"
+              role="tabpanel"
+              aria-labelledby="btn-wifi-tab-manual"
               onSubmit={(e) => {
                 e.preventDefault();
                 pairWirelessDebugging(
                   wifiPairIp,
-                  parseInt(wifiPairPort || '37000', 10),
+                  clampPort(wifiPairPort, 37000),
                   wifiPairCode,
-                  parseInt(wifiPort || '5555', 10),
+                  clampPort(wifiPort, 5555),
                 );
               }}
               className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col gap-3"
@@ -494,7 +515,7 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    connectWifiDirect(wifiPairIp, parseInt(wifiPort || '5555', 10))
+                    connectWifiDirect(wifiPairIp, clampPort(wifiPort, 5555))
                   }
                   className="px-3 py-1.5 rounded-md text-[11.5px] font-medium bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
                 >

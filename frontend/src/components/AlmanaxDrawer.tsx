@@ -7,6 +7,7 @@ import {
   ALMANAX_FILTER_TAGS,
   copyAlmanaxShoppingList,
   formatAlmanaxDayLabel,
+  matchesAlmanaxFilter,
 } from '../utils/almanax';
 
 export const AlmanaxDrawer: React.FC = () => {
@@ -19,6 +20,7 @@ export const AlmanaxDrawer: React.FC = () => {
     almanaxDays,
     loadAlmanaxData,
     openAlmanaxDetailModal,
+    activeModal,
     multiDevices,
     accountsDetected,
     teams,
@@ -32,22 +34,16 @@ export const AlmanaxDrawer: React.FC = () => {
   const [horizonDays, setHorizonDays] = useState<7 | 30>(30);
   const [selectedTag, setSelectedTag] = useState<string>('Tous');
   const [searchText, setSearchText] = useState<string>('');
+  const activeModalRef = React.useRef(activeModal);
+  activeModalRef.current = activeModal;
 
-  const filteredDays = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    return almanaxDays.slice(0, horizonDays).filter((day) => {
-      if (selectedTag !== 'Tous') {
-        const hay = `${day.bonus_title} ${day.bonus_desc}`.toLowerCase();
-        const hasTag = (day.tags || []).includes(selectedTag);
-        if (!hasTag && !hay.includes(selectedTag.toLowerCase())) return false;
-      }
-      if (q) {
-        const hay = `${day.item_name} ${day.bonus_title} ${day.bonus_desc} ${(day.tags || []).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [almanaxDays, horizonDays, selectedTag, searchText]);
+  const filteredDays = useMemo(
+    () =>
+      almanaxDays
+        .slice(0, horizonDays)
+        .filter((day) => matchesAlmanaxFilter(day, selectedTag, searchText)),
+    [almanaxDays, horizonDays, selectedTag, searchText],
+  );
 
   useEffect(() => {
     if (!isAlmanaxDrawerOpen) return;
@@ -67,7 +63,7 @@ export const AlmanaxDrawer: React.FC = () => {
       }
     });
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
+      if (e.key !== 'Tab' || activeModalRef.current !== null) return;
       const panel = document.getElementById('almanax-slide-drawer');
       if (!panel) return;
       const list = getFocusable(panel);
@@ -210,7 +206,7 @@ export const AlmanaxDrawer: React.FC = () => {
               }`}
               title={`Cocher / décocher l'Almanax pour toute l'équipe (${teamScale} persos)`}
             >
-              {allTeamChecked
+              {allTeamChecked || todayChecked
                 ? t('almanax_done_btn', '✓ Fait')
                 : t('almanax_mark_done', 'Fait ?')}
             </button>

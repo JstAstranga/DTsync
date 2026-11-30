@@ -4,13 +4,97 @@ import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
 import { IconCamera, IconMonitor } from './Icons';
 
-export const MiniHudBar: React.FC = () => {
+const MiniHudTelemetryStrip: React.FC = React.memo(() => {
   const { t } = useI18n();
   const { vitals, liveFps } = useDtsyncTelemetry();
+  const { isWifiMode, multiDevices, deviceInfo } = useDtsync();
+
+  const tempVal = vitals.temperature_c;
+  const tempTone =
+    typeof tempVal === 'number' && tempVal >= 41.5
+      ? 'text-amber-300'
+      : 'text-[var(--text-primary)]';
+
+  const hasConnectedDev =
+    deviceInfo.is_connected || multiDevices.some((d) => d.is_connected && !d.is_paused);
+  const hasWifi =
+    isWifiMode ||
+    multiDevices.some(
+      (d) =>
+        d.is_connected &&
+        !d.is_paused &&
+        (d.serial.includes(':') || d.connection_type.toLowerCase().includes('wi-fi')),
+    );
+  const latVal = typeof vitals.latency_ms === 'number' ? vitals.latency_ms : null;
+  const isHighLatency = latVal !== null && latVal >= 60;
+
+  return (
+    <div className="flex items-center gap-3 text-[12px] tabular-nums flex-wrap">
+      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+        {hasConnectedDev && (
+          <span
+            id="mini-hud-net-dot"
+            title={
+              isHighLatency
+                ? t('hud_net_high_lat', 'Latence Wi-Fi/USB élevée ({ms} ms)').replace(
+                    '{ms}',
+                    String(latVal),
+                  )
+                : hasWifi
+                  ? 'Wi-Fi'
+                  : 'USB'
+            }
+            className={`w-2 h-2 rounded-full ${
+              isHighLatency ? 'bg-amber-400' : 'bg-emerald-400'
+            }`}
+          />
+        )}
+        <span>DTSync HUD</span>
+        {hasConnectedDev && (
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+              isHighLatency
+                ? 'bg-amber-500/15 border-amber-500/45 text-amber-300'
+                : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+            }`}
+          >
+            {hasWifi ? 'Wi-Fi' : 'USB'}
+          </span>
+        )}
+      </span>
+      <span className="text-[var(--text-secondary)]">
+        BAT{' '}
+        <strong className="text-[var(--text-primary)]">
+          {typeof vitals.battery_percent === 'number' ? `${vitals.battery_percent}%` : '--%'}
+        </strong>
+      </span>
+      <span className="text-[var(--text-secondary)]">
+        TMP{' '}
+        <strong className={tempTone}>
+          {typeof tempVal === 'number' ? `${tempVal.toFixed(1)} °C` : '-- °C'}
+        </strong>
+      </span>
+      <span className="text-[var(--text-secondary)]">
+        FPS{' '}
+        <strong className="text-[var(--accent)]">
+          {liveFps && liveFps !== '--' ? liveFps.replace(/\s*FPS$/i, '') : '--'}
+        </strong>
+      </span>
+      <span className="text-[var(--text-secondary)]">
+        LAT{' '}
+        <strong className={isHighLatency ? 'text-amber-300' : 'text-[var(--text-primary)]'}>
+          {latVal !== null ? `${latVal} ms` : '-- ms'}
+        </strong>
+      </span>
+    </div>
+  );
+});
+
+export const MiniHudBar: React.FC = () => {
+  const { t } = useI18n();
   const {
     isMiniHudMode,
     setMiniHudMode,
-    isWifiMode,
     isMirrorActive,
     toggleMirror,
     isScreenOff,
@@ -38,7 +122,10 @@ export const MiniHudBar: React.FC = () => {
   }, [isMiniHudMode, refreshActiveWindows]);
 
   const slotMetaMap = useMemo(() => {
-    const map = new Map<number, { alias: string; color?: string; className?: string }>();
+    const map = new Map<
+      number,
+      { uid: number; serial: string; alias: string; color?: string; className?: string }
+    >();
     const devs =
       multiDevices.length > 0
         ? multiDevices
@@ -72,6 +159,8 @@ export const MiniHudBar: React.FC = () => {
         );
         const classMeta = resolveAccountClass(accountClasses, dev.serial, uid);
         map.set(globalIdx, {
+          uid,
+          serial: dev.serial,
           alias,
           color: classMeta?.color,
           className: classMeta?.name,
@@ -84,89 +173,13 @@ export const MiniHudBar: React.FC = () => {
 
   if (!isMiniHudMode) return null;
 
-  const tempVal = vitals.temperature_c;
-  const tempTone =
-    typeof tempVal === 'number' && tempVal >= 41.5
-      ? 'text-amber-300'
-      : 'text-[var(--text-primary)]';
-
-  const hasConnectedDev =
-    deviceInfo.is_connected || multiDevices.some((d) => d.is_connected && !d.is_paused);
-  const hasWifi =
-    isWifiMode ||
-    multiDevices.some(
-      (d) =>
-        d.is_connected &&
-        !d.is_paused &&
-        (d.serial.includes(':') || d.connection_type.toLowerCase().includes('wi-fi')),
-    );
-  const latVal = typeof vitals.latency_ms === 'number' ? vitals.latency_ms : null;
-  const isHighLatency = latVal !== null && latVal >= 60;
-
   return (
     <div
       id="mini-hud-bar"
       className="flex-1 min-h-0 bg-[var(--bg-base)] p-3 flex flex-col gap-2.5 overflow-y-auto"
     >
       <div className="rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-3 text-[12px] tabular-nums flex-wrap">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
-            {hasConnectedDev && (
-              <span
-                id="mini-hud-net-dot"
-                title={
-                  isHighLatency
-                    ? t('hud_net_high_lat', 'Latence Wi-Fi/USB élevée ({ms} ms)').replace(
-                        '{ms}',
-                        String(latVal),
-                      )
-                    : hasWifi
-                      ? 'Wi-Fi'
-                      : 'USB'
-                }
-                className={`w-2 h-2 rounded-full ${
-                  isHighLatency ? 'bg-amber-400' : 'bg-emerald-400'
-                }`}
-              />
-            )}
-            <span>DTSync HUD</span>
-            {hasConnectedDev && (
-              <span
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
-                  isHighLatency
-                    ? 'bg-amber-500/15 border-amber-500/45 text-amber-300'
-                    : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                }`}
-              >
-                {hasWifi ? 'Wi-Fi' : 'USB'}
-              </span>
-            )}
-          </span>
-          <span className="text-[var(--text-secondary)]">
-            BAT{' '}
-            <strong className="text-[var(--text-primary)]">
-              {typeof vitals.battery_percent === 'number' ? `${vitals.battery_percent}%` : '--%'}
-            </strong>
-          </span>
-          <span className="text-[var(--text-secondary)]">
-            TMP{' '}
-            <strong className={tempTone}>
-              {typeof tempVal === 'number' ? `${tempVal.toFixed(1)} °C` : '-- °C'}
-            </strong>
-          </span>
-          <span className="text-[var(--text-secondary)]">
-            FPS{' '}
-            <strong className="text-[var(--accent)]">
-              {liveFps && liveFps !== '--' ? liveFps.replace(/\s*FPS$/i, '') : '--'}
-            </strong>
-          </span>
-          <span className="text-[var(--text-secondary)]">
-            LAT{' '}
-            <strong className={isHighLatency ? 'text-amber-300' : 'text-[var(--text-primary)]'}>
-              {latVal !== null ? `${latVal} ms` : '-- ms'}
-            </strong>
-          </span>
-        </div>
+        <MiniHudTelemetryStrip />
 
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
@@ -193,7 +206,9 @@ export const MiniHudBar: React.FC = () => {
                 : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
             }`}
           >
-            {t('screen_off_label', 'Éteindre dalle tablette (Alt+O)')}
+            {isScreenOff
+              ? t('screen_on_label', 'Rallumer dalle (Alt+O)')
+              : t('screen_off_label', 'Éteindre dalle tablette (Alt+O)')}
           </button>
 
           <button
@@ -284,7 +299,11 @@ export const MiniHudBar: React.FC = () => {
                     if (win.is_mirror) {
                       toggleMirror();
                     } else if (win.slot > 0) {
-                      focusAccount(win.slot, win.slot);
+                      focusAccount(
+                        slotMeta?.uid ?? (win.slot === 1 ? 0 : win.slot),
+                        win.slot,
+                        slotMeta?.serial,
+                      );
                     }
                   }}
                   title={slotMeta?.className ? `${winLabel} (${slotMeta.className})` : winLabel}
@@ -304,7 +323,15 @@ export const MiniHudBar: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => togglePip(win.is_mirror ? undefined : win.slot, !win.is_pip)}
+                  onClick={() =>
+                    togglePip(
+                      win.is_mirror
+                        ? undefined
+                        : (slotMeta?.uid ?? (win.slot === 1 ? 0 : win.slot)),
+                      !win.is_pip,
+                      slotMeta?.serial,
+                    )
+                  }
                   className={`px-1.5 py-1 text-[10.5px] border-l border-[var(--border-subtle)] cursor-pointer ${
                     win.is_pip
                       ? 'bg-[var(--accent)] text-[var(--cta-text)] font-semibold'

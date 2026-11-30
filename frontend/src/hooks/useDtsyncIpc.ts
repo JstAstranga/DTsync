@@ -40,6 +40,24 @@ import type {
 } from '../types/dtsync';
 import { hydrateLocalStorage, postIpcAction, safeGetStorage, safeSetStorage } from '../utils/storage';
 import { useI18n } from '../components/I18nProvider';
+import {
+  areActiveGameWindowsEqual,
+  areBooleanRecordsEqual,
+  areMultiDevicesEqual,
+  isValidIpv4Client,
+  isValidPortClient,
+  keyEventToVk,
+  normalizeQualityPreset,
+  normalizeZoom,
+  parseSavedHotkey,
+  shallowEqualDeviceInfo,
+  shallowEqualMouseInfo,
+  shallowEqualVitals,
+  type CameraZoomId,
+} from './hotkeyUtils';
+import { parseLogEntry } from './logParser';
+
+export { keyEventToVk, type CameraZoomId };
 
 export type ActiveModalId =
   | null
@@ -58,7 +76,6 @@ export type ActiveModalId =
 
 export type GuideBrand = 'samsung' | 'xiaomi' | 'pixel' | 'honor';
 export type WifiTabMode = 'auto' | 'qr' | 'manual';
-export type CameraZoomId = 'wide_black_bars' | 'normal' | 'close';
 
 interface DeleteCloneTarget {
   userId: number;
@@ -216,7 +233,7 @@ export interface DtsyncContextValue {
   activeGameWindows: ActiveGameWindow[];
   refreshActiveWindows: () => void;
   takeScreenshotClipboard: (explicitSerial?: string) => void;
-  togglePip: (userId?: number, enabled?: boolean) => void;
+  togglePip: (userId?: number, enabled?: boolean, deviceSerial?: string) => void;
 
   sendAction: (action: string, payload?: Record<string, unknown>) => void;
   launchAccount: (userId: number, name: string, slot?: number, deviceSerial?: string) => void;
@@ -332,163 +349,6 @@ function loadInitialPlanner(): DailyPlannerState {
     // Recreate clean planner if stored JSON is unreadable
   }
   return { date: today, tasks: DEFAULT_DAILY_TASKS, checks: {} };
-}
-
-function parseSavedHotkey(raw: string | null | undefined, fallbackName: string, fallbackVk: number): {
-  name: string;
-  vk: number;
-} {
-  if (!raw) return { name: fallbackName, vk: fallbackVk };
-  try {
-    if (raw.startsWith('{')) {
-      const parsed = JSON.parse(raw) as { name?: string; key_name?: string; vk?: number };
-      const name = parsed.name || parsed.key_name || fallbackName;
-      const vk = typeof parsed.vk === 'number' ? parsed.vk : fallbackVk;
-      return { name, vk };
-    }
-  } catch {
-    // Use raw label when stored as plain string
-  }
-  return { name: raw, vk: fallbackVk };
-}
-
-function keyEventToVk(e: KeyboardEvent): { vk: number; label: string } {
-  if (e.key === '²' || e.code === 'Backquote') return { vk: 0xde, label: e.key === '²' ? '²' : '`' };
-  if (e.key === 'Tab') return { vk: 0x09, label: 'Tab' };
-  if (e.key === ' ') return { vk: 0x20, label: 'Space' };
-  if (/^F([1-9]|1[0-2])$/i.test(e.key)) {
-    const fn = parseInt(e.key.slice(1), 10);
-    return { vk: 0x6f + fn, label: `F${fn}` };
-  }
-  if (e.key.length === 1) {
-    const upper = e.key.toUpperCase();
-    return { vk: upper.charCodeAt(0), label: upper };
-  }
-  return { vk: e.keyCode || 0x09, label: e.key };
-}
-
-function isValidIpv4Client(raw: string): boolean {
-  const parts = raw.trim().split('.');
-  if (parts.length !== 4) return false;
-  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
-}
-
-function isValidPortClient(port: number): boolean {
-  return Number.isInteger(port) && port >= 1 && port <= 65535;
-}
-
-function normalizeZoom(raw: string | null | undefined): CameraZoomId {
-  if (raw === 'normal' || raw === 'close' || raw === 'wide_black_bars') return raw;
-  return 'wide_black_bars';
-}
-
-function normalizeQualityPreset(raw: string | null | undefined): string {
-  if (!raw) return 'perf';
-  const lower = raw.trim().toLowerCase();
-  if (lower === 'performance' || lower === 'perf') return 'perf';
-  if (lower === 'ultra' || lower === 'balanced' || lower === 'eco') return lower;
-  return raw;
-}
-
-function parseLogEntry(id: number, raw: string): LogEntry {
-  const now = new Date();
-  const time = now.toLocaleTimeString('fr-FR', { hour12: false });
-  const upper = raw.toUpperCase();
-
-  if (upper.includes('[CODEC-AUTO]') || upper.includes('NE SUPPORTE PAS LE CODEC') || upper.includes('BASCULE AUTOMATIQUE VERS H.264')) {
-    return {
-      id,
-      time,
-      tag: 'CODEC',
-      tagClass: 'bg-violet-500/20 text-violet-300 border border-violet-500/40',
-      lineClass: 'text-violet-200 font-medium',
-      text: raw,
-      categories: ['all', 'system', 'alert'],
-      lastLineColor: '#A78BFA',
-    };
-  }
-  if (upper.includes('INITIATIVE')) {
-    return {
-      id,
-      time,
-      tag: 'INITIATIVE',
-      tagClass: 'tag-initiative',
-      lineClass: 'text-amber-300',
-      text: raw,
-      categories: ['all', 'game'],
-      lastLineColor: '#F59E0B',
-    };
-  }
-  if (upper.includes('[CLONAGE]') || upper.includes('[CLONE]') || upper.includes('CLONAGE')) {
-    return {
-      id,
-      time,
-      tag: 'CLONE',
-      tagClass: 'bg-sky-500/15 text-sky-300 border border-sky-500/30',
-      lineClass: 'text-sky-200',
-      text: raw,
-      categories: ['all', 'system'],
-      lastLineColor: '#38BDF8',
-    };
-  }
-  if (upper.includes('ERREUR') || upper.includes('ERROR') || upper.includes('ÉCHEC')) {
-    return {
-      id,
-      time,
-      tag: 'ERROR',
-      tagClass: 'bg-red-500/15 text-red-400 border border-red-500/30',
-      lineClass: 'text-red-300',
-      text: raw,
-      categories: ['all', 'alert'],
-      lastLineColor: '#EF4444',
-    };
-  }
-  if (upper.includes('ALERTE') || upper.includes('WARN') || upper.includes('ATTENTION')) {
-    return {
-      id,
-      time,
-      tag: 'WARN',
-      tagClass: 'bg-amber-500/15 text-amber-400 border border-amber-500/30',
-      lineClass: 'text-amber-200',
-      text: raw,
-      categories: ['all', 'alert'],
-      lastLineColor: '#F59E0B',
-    };
-  }
-  if (upper.includes('SUCCÈS') || upper.includes('PRÊT') || upper.includes('OPÉRATIONNEL')) {
-    return {
-      id,
-      time,
-      tag: 'OK',
-      tagClass: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
-      lineClass: 'text-emerald-200',
-      text: raw,
-      categories: ['all', 'system'],
-      lastLineColor: '#00E5C0',
-    };
-  }
-  if (upper.includes('DOFUS') || upper.includes('ALMANAX') || upper.includes('TEAM')) {
-    return {
-      id,
-      time,
-      tag: 'GAME',
-      tagClass: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25',
-      lineClass: 'text-slate-200',
-      text: raw,
-      categories: ['all', 'game'],
-      lastLineColor: '#9BA8BA',
-    };
-  }
-  return {
-    id,
-    time,
-    tag: 'SYS',
-    tagClass: 'bg-slate-800 text-slate-400 border border-slate-700',
-    lineClass: 'text-slate-300',
-    text: raw,
-    categories: ['all', 'system'],
-    lastLineColor: '#9BA8BA',
-  };
 }
 
 const DEFAULT_DEVICE_INFO: DeviceInfo = {
@@ -804,6 +664,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const multiDevicesArrivedRef = useRef(false);
   const pendingSavedAutoConnectRef = useRef<SavedDevice[] | null>(null);
   const startupAutoConnectTimerRef = useRef<number | null>(null);
+  const cloneClearTimerRef = useRef<number | null>(null);
   const pendingMultiDevicesRef = useRef<MultiDeviceItem[] | null>(null);
   const applyConfigAllTimerRef = useRef<number | null>(null);
   const pendingApplyConfigPayloadRef = useRef<Record<string, unknown> | null>(null);
@@ -1349,10 +1210,11 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [getTargetPayload, showToast],
   );
 
-  const togglePip = useCallback((userId?: number, enabled?: boolean) => {
+  const togglePip = useCallback((userId?: number, enabled?: boolean, deviceSerial?: string) => {
     postIpcAction('toggle_pip', {
       ...(typeof userId === 'number' ? { user_id: userId } : {}),
       ...(typeof enabled === 'boolean' ? { enabled } : {}),
+      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
     });
   }, []);
 
@@ -1621,7 +1483,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setCameraZoomState(zoom);
       safeSetStorage('dtsync_camera_zoom', zoom);
       sendAction('set_camera_zoom', { zoom });
-      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+      if (liveRef.current.applyAllDevices && liveRef.current.multiDevices.length > 1) {
         scheduleApplyConfigAll({
           codec: liveRef.current.videoCodec,
           preset: liveRef.current.qualityPreset,
@@ -1630,7 +1492,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length, scheduleApplyConfigAll],
+    [sendAction, scheduleApplyConfigAll],
   );
 
   const selectCodec = useCallback(
@@ -1638,7 +1500,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setVideoCodec(codec);
       safeSetStorage('dtsync_video_codec', codec);
       sendAction('set_video_codec', { codec });
-      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+      if (liveRef.current.applyAllDevices && liveRef.current.multiDevices.length > 1) {
         scheduleApplyConfigAll({
           codec,
           preset: liveRef.current.qualityPreset,
@@ -1647,7 +1509,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length, scheduleApplyConfigAll],
+    [sendAction, scheduleApplyConfigAll],
   );
 
   const selectPreset = useCallback(
@@ -1655,7 +1517,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setQualityPreset(preset);
       safeSetStorage('dtsync_quality_preset', preset);
       sendAction('set_preset', { preset });
-      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+      if (liveRef.current.applyAllDevices && liveRef.current.multiDevices.length > 1) {
         scheduleApplyConfigAll({
           codec: liveRef.current.videoCodec,
           preset,
@@ -1664,7 +1526,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length, scheduleApplyConfigAll],
+    [sendAction, scheduleApplyConfigAll],
   );
 
   const selectDisplayMode = useCallback(
@@ -1672,7 +1534,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDisplayMode(mode);
       safeSetStorage('dtsync_display_mode', mode);
       sendAction('set_display_mode', { mode });
-      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+      if (liveRef.current.applyAllDevices && liveRef.current.multiDevices.length > 1) {
         scheduleApplyConfigAll({
           codec: liveRef.current.videoCodec,
           preset: liveRef.current.qualityPreset,
@@ -1681,7 +1543,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [sendAction, multiDevices.length, scheduleApplyConfigAll],
+    [sendAction, scheduleApplyConfigAll],
   );
 
   const lastAutoCodecConnRef = useRef<'usb' | 'wifi' | null>(null);
@@ -2172,7 +2034,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setIsLayoutPersistent(settings.dtsync_layout_persistence !== 'false');
       }
       if (settings.dtsync_auto_maximize !== undefined) {
-        setIsAutoMaximize(settings.dtsync_auto_maximize !== 'false');
+        setIsAutoMaximize(settings.dtsync_auto_maximize === 'true');
       }
       if (settings.dtsync_auto_rotation !== undefined) {
         setIsAutoRotation(settings.dtsync_auto_rotation !== 'false');
@@ -2255,8 +2117,13 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     win.appendLog = appendLog;
     win.updateVitals = (v: DeviceVitals) => {
       const next = v || DEFAULT_VITALS;
-      setVitals(next);
-      if (typeof next.is_battery_protected_80 === 'boolean') {
+      setVitals((prev) => (shallowEqualVitals(prev, next) ? prev : next));
+      const hasLiveDevice =
+        next.battery_percent !== null ||
+        next.temperature_c !== null ||
+        liveRef.current.multiDevices.length > 0 ||
+        liveRef.current.deviceInfo.is_connected;
+      if (hasLiveDevice && typeof next.is_battery_protected_80 === 'boolean') {
         setIsBatteryProtected(next.is_battery_protected_80);
       }
       if (typeof next.temperature_c === 'number') {
@@ -2318,19 +2185,24 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return next;
       });
     };
-    win.updateLiveFps = (fpsText: string) => setLiveFps(fpsText || '--');
+    win.updateLiveFps = (fpsText: string) => {
+      const next = fpsText || '--';
+      setLiveFps((prev) => (prev === next ? prev : next));
+    };
     win.updateActiveWindows = (list: ActiveGameWindow[]) => {
-      setActiveGameWindows(Array.isArray(list) ? list : []);
+      const next = Array.isArray(list) ? list : [];
+      setActiveGameWindows((prev) => (areActiveGameWindowsEqual(prev, next) ? prev : next));
     };
     win.updateTabletScreenState = (off: boolean) => setIsScreenOff(Boolean(off));
     win.updateDeviceInfo = (info: DeviceInfo) => {
       const safe = info || DEFAULT_DEVICE_INFO;
-      setDeviceInfo(safe);
+      setDeviceInfo((prev) => (shallowEqualDeviceInfo(prev, safe) ? prev : safe));
       const isWifiConn = Boolean(safe.is_connected && safe.connection_type?.toLowerCase().includes('wi-fi'));
       setIsWifiMode(isWifiConn);
     };
     win.updateMouseInfo = (info: MouseInfo) => {
-      setMouseInfo(info || DEFAULT_MOUSE_INFO);
+      const safe = info || DEFAULT_MOUSE_INFO;
+      setMouseInfo((prev) => (shallowEqualMouseInfo(prev, safe) ? prev : safe));
     };
     win.updateMirrorState = (active: boolean) => setIsMirrorActive(Boolean(active));
     win.updateAlmanaxData = (days: AlmanaxDay[]) => {
@@ -2374,7 +2246,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const applyMultiDevicesPayload = (list: MultiDeviceItem[]) => {
       const arr = Array.isArray(list) ? list : [];
       multiDevicesArrivedRef.current = true;
-      setMultiDevices(arr);
+      setMultiDevices((prev) => (areMultiDevicesEqual(prev, arr) ? prev : arr));
       if (pendingSavedAutoConnectRef.current) {
         flushStartupAutoConnect(
           pendingSavedAutoConnectRef.current,
@@ -2383,8 +2255,13 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
       if (arr.length > 0) {
-        setTargetDeviceSerial((prev) => prev || arr[0].serial);
+        setTargetDeviceSerial((prev) =>
+          prev && arr.some((d) => d.serial === prev) ? prev : arr[0].serial,
+        );
+      } else {
+        setTargetDeviceSerial('');
       }
+      const connectedSerials = new Set(arr.map((d) => d.serial));
       const nextMirrors: Record<string, boolean> = {};
       const nextScopedRunning: Record<string, boolean> = {};
       arr.forEach((d) => {
@@ -2398,16 +2275,26 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       });
       setDeviceMirrorStates((prev) => {
-        for (const [k, v] of Object.entries(nextMirrors)) {
-          if (prev[k] !== v) return { ...prev, ...nextMirrors };
+        const merged: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (connectedSerials.has(k)) merged[k] = v;
         }
-        return prev;
+        Object.assign(merged, nextMirrors);
+        return areBooleanRecordsEqual(prev, merged) ? prev : merged;
       });
       setRunningAccounts((prev) => {
-        for (const [k, v] of Object.entries(nextScopedRunning)) {
-          if (prev[k] !== v) return { ...prev, ...nextScopedRunning };
+        const merged: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          const colonIdx = k.lastIndexOf(':');
+          if (colonIdx > 0) {
+            const serial = k.slice(0, colonIdx);
+            if (connectedSerials.has(serial)) merged[k] = v;
+          } else if (arr.length <= 1 && arr.length > 0) {
+            merged[k] = v;
+          }
         }
-        return prev;
+        Object.assign(merged, nextScopedRunning);
+        return areBooleanRecordsEqual(prev, merged) ? prev : merged;
       });
     };
 
@@ -2421,12 +2308,20 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     win.updateMultiDevices = (list: MultiDeviceItem[]) => {
+      const nextArr = Array.isArray(list) ? list : [];
+      const editingSerial = win._editingDeviceSerial as string | null | undefined;
       if ((win._isEditingDeviceName as boolean) === true) {
-        pendingMultiDevicesRef.current = Array.isArray(list) ? list : [];
-        return;
+        const editedDeviceMissing =
+          Boolean(editingSerial) && !nextArr.some((d) => d.serial === editingSerial);
+        if (!editedDeviceMissing) {
+          pendingMultiDevicesRef.current = nextArr;
+          return;
+        }
+        win._isEditingDeviceName = false;
+        win._editingDeviceSerial = null;
       }
       pendingMultiDevicesRef.current = null;
-      applyMultiDevicesPayload(list);
+      applyMultiDevicesPayload(nextArr);
     };
     win.updateCustomPresets = (presets: Record<string, CustomPresetData>) => {
       setCustomPresets(presets || {});
@@ -2547,7 +2442,11 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           'success',
           7500,
         );
-        window.setTimeout(() => {
+        if (cloneClearTimerRef.current !== null) {
+          window.clearTimeout(cloneClearTimerRef.current);
+        }
+        cloneClearTimerRef.current = window.setTimeout(() => {
+          cloneClearTimerRef.current = null;
           setCloneProgress(null);
           postIpcAction('refresh_accounts');
         }, 900);
@@ -2662,6 +2561,10 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (applyConfigAllTimerRef.current !== null) {
         window.clearTimeout(applyConfigAllTimerRef.current);
         applyConfigAllTimerRef.current = null;
+      }
+      if (cloneClearTimerRef.current !== null) {
+        window.clearTimeout(cloneClearTimerRef.current);
+        cloneClearTimerRef.current = null;
       }
     };
   }, [

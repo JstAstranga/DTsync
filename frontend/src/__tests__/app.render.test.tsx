@@ -1,13 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from '../App';
 import { classifyAlmanaxBonus, resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { clampPort, keyEventToVk } from '../hooks/hotkeyUtils';
+import { translateLogMessage } from '../i18n/logTranslator';
 
 afterEach(() => {
   cleanup();
-  window.localStorage?.removeItem('dtsync_lang');
-  if (window.inMemoryStorage) delete window.inMemoryStorage.dtsync_lang;
-  if (window.__INITIAL_APP_SETTINGS__) delete window.__INITIAL_APP_SETTINGS__.dtsync_lang;
+  for (const k of ['dtsync_lang', 'dtsync_daily_timers', 'dtsync_battery_protect', 'dtsync_auto_maximize']) {
+    window.localStorage?.removeItem(k);
+    if (window.inMemoryStorage) delete window.inMemoryStorage[k];
+    if (window.__INITIAL_APP_SETTINGS__) delete window.__INITIAL_APP_SETTINGS__[k];
+  }
 });
 
 describe('DTSync App rendered UI & accessibility', () => {
@@ -662,5 +666,178 @@ describe('DTSync App rendered UI & accessibility', () => {
     expect(netDot).not.toBeNull();
     expect(netDot?.className).toContain('bg-amber-400');
     expect(container.querySelector('#mini-hud-bar')?.textContent).toContain('Wi-Fi');
+  });
+
+  it('maps AZERTY digits, Space, and port clamping cleanly without NaN or wrong VK codes', () => {
+    expect(keyEventToVk({ key: '&', code: 'Digit1', keyCode: 49 } as KeyboardEvent)).toEqual({
+      vk: 0x31,
+      label: '1',
+    });
+    expect(keyEventToVk({ key: 'é', code: 'Digit2', keyCode: 50 } as KeyboardEvent)).toEqual({
+      vk: 0x32,
+      label: '2',
+    });
+    expect(keyEventToVk({ key: 'Spacebar', code: 'Space', keyCode: 32 } as KeyboardEvent)).toEqual({
+      vk: 0x20,
+      label: 'Space',
+    });
+    expect(clampPort('', 5555)).toBe(5555);
+    expect(clampPort('abc', 37000)).toBe(37000);
+    expect(clampPort('99999', 5555)).toBe(5555);
+    expect(clampPort('38123', 37000)).toBe(38123);
+  });
+
+  it('preserves dtsync_auto_maximize=false, battery protection across disconnected vitals, and filtered Almanax copy', async () => {
+    const clipboardWrites: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: vi.fn((text: string) => {
+          clipboardWrites.push(text);
+          return Promise.resolve();
+        }),
+      },
+      configurable: true,
+    });
+
+    const { container } = render(<App />);
+
+    act(() => {
+      const win = window as unknown as {
+        initAppSettings?: (s: Record<string, string>) => void;
+        updateVitals?: (v: Record<string, unknown>) => void;
+        updateAlmanaxData?: (days: unknown[]) => void;
+      };
+      win.initAppSettings?.({
+        dtsync_auto_maximize: 'false',
+        dtsync_battery_protect: 'true',
+      });
+      // Disconnected vitals tick must NOT reset user's dtsync_battery_protect preference
+      win.updateVitals?.({
+        battery_percent: null,
+        is_charging: false,
+        is_battery_protected_80: false,
+        thermal_status: 'Normal',
+        temperature_c: null,
+        free_ram_gb: null,
+        cpu_load_percent: null,
+        gpu_load_percent: null,
+        latency_ms: null,
+        live_bandwidth_mbps: null,
+      });
+      win.updateAlmanaxData?.([
+        {
+          date: '2026-12-01',
+          day_offset: 0,
+          day_label: "Aujourd'hui",
+          meryde_name: 'M0',
+          meryde_desc: '',
+          bonus_title: 'Récolte Alchimiste',
+          bonus_desc: '',
+          quest_name: 'Q0',
+          item_name: 'Sauge',
+          item_quantity: 5,
+          item_icon_url: 'https://example.com/0.png',
+          tags: ['Alchimiste'],
+        },
+        {
+          date: '2026-12-02',
+          day_offset: 1,
+          day_label: 'Demain',
+          meryde_name: 'M1',
+          meryde_desc: '',
+          bonus_title: 'Bonus XP',
+          bonus_desc: '',
+          quest_name: 'Q1',
+          item_name: 'Laine de Bouftou',
+          item_quantity: 3,
+          item_icon_url: 'https://example.com/1.png',
+          tags: ['XP'],
+        },
+      ]);
+    });
+
+    // Check auto-maximize stays OFF when setting is "false"
+    fireEvent.click(container.querySelector('#tab-btn-screen') as HTMLButtonElement);
+    expect(container.querySelector('#btn-toggle-auto-maximize')?.getAttribute('aria-checked')).toBe(
+      'false',
+    );
+
+    // Check battery protection preserved when no device connected
+    fireEvent.click(container.querySelector('#tab-btn-maintenance') as HTMLButtonElement);
+    expect(container.querySelector('#btn-battery-protect')?.getAttribute('aria-checked')).toBe(
+      'true',
+    );
+
+    // Check Almanax filtered copy excludes today's item if it doesn't match the active filter
+    fireEvent.click(container.querySelector('#tab-btn-almanax') as HTMLButtonElement);
+    fireEvent.change(container.querySelector('#almanax-tab-search') as HTMLInputElement, {
+      target: { value: 'Laine' },
+    });
+    await act(async () => {
+      fireEvent.click(container.querySelector('#btn-copy-almanax-tab-list') as HTMLButtonElement);
+    });
+    expect(clipboardWrites.length).toBeGreaterThan(0);
+    expect(clipboardWrites[clipboardWrites.length - 1]).toContain('Laine de Bouftou');
+    expect(clipboardWrites[clipboardWrites.length - 1]).not.toContain('Sauge');
+  });
+
+  it('persists manual Daily timers across tab unmounts and resets editing flag on device disconnect', () => {
+    const { container } = render(<App />);
+
+    // Start first manual timer, switch away to Quality tab, then return to Daily tab
+    fireEvent.click(container.querySelector('#tab-btn-daily') as HTMLButtonElement);
+    const startBtn = Array.from(
+      container.querySelectorAll('#daily-timers-section button'),
+    ).find((b) => b.textContent?.trim() === 'Démarrer') as HTMLButtonElement;
+    expect(startBtn).toBeDefined();
+    fireEvent.click(startBtn);
+
+    fireEvent.click(container.querySelector('#tab-btn-quality') as HTMLButtonElement);
+    expect(container.querySelector('#daily-timers-section')).toBeNull();
+    fireEvent.click(container.querySelector('#tab-btn-daily') as HTMLButtonElement);
+    const pauseBtn = Array.from(
+      container.querySelectorAll('#daily-timers-section button'),
+    ).find((b) => b.textContent?.trim() === 'Pause');
+    expect(pauseBtn).toBeDefined();
+
+    // Begin renaming a connected device, then disconnect it mid-edit
+    act(() => {
+      const win = window as unknown as {
+        updateMultiDevices?: (list: unknown[]) => void;
+      };
+      win.updateMultiDevices?.([
+        {
+          serial: 'TAB-UNPLUG',
+          model: 'Galaxy Tab S9',
+          custom_name: '',
+          manufacturer: 'Samsung',
+          form_factor: 'tablet',
+          connection_type: 'USB',
+          is_connected: true,
+          is_mirror_active: false,
+          is_paused: false,
+          battery_percent: 90,
+          temperature_c: 32,
+          latency_ms: 4,
+          accounts: [],
+        },
+      ]);
+    });
+    const renameBtn = container.querySelector('.device-name-title') as HTMLButtonElement;
+    expect(renameBtn).not.toBeNull();
+    fireEvent.click(renameBtn);
+    expect((window as unknown as { _isEditingDeviceName?: boolean })._isEditingDeviceName).toBe(true);
+
+    act(() => {
+      // Simulate real disconnect while user was editing device name
+      const win = window as unknown as {
+        updateMultiDevices?: (list: unknown[]) => void;
+      };
+      win.updateMultiDevices?.([]);
+    });
+    expect((window as unknown as { _isEditingDeviceName?: boolean })._isEditingDeviceName).toBe(false);
+    expect(translateLogMessage('[INFO] Éco arrière-plan : normal.', 'en')).toBe(
+      'Background Eco: Normal.',
+    );
   });
 });

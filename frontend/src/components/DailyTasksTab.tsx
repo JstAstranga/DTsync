@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { safeGetStorage, safeSetStorage } from '../utils/storage';
 
 interface ManualTimer {
   id: string;
@@ -9,6 +10,48 @@ interface ManualTimer {
   durationSec: number;
   remainingSec: number;
   running: boolean;
+  endEpochMs?: number | null;
+}
+
+const DAILY_TIMERS_STORAGE_KEY = 'dtsync_daily_timers';
+const DEFAULT_TIMERS: ManualTimer[] = [
+  { id: 'boss_10', label: 'Boss / Archimonstre', durationSec: 600, remainingSec: 600, running: false, endEpochMs: null },
+  { id: 'popo_30', label: 'Bonbon / Popo', durationSec: 1800, remainingSec: 1800, running: false, endEpochMs: null },
+];
+
+function computeRemainingFromEpoch(endEpochMs: number, nowMs = Date.now()): number {
+  return Math.max(0, Math.ceil((endEpochMs - nowMs) / 1000));
+}
+
+function loadInitialTimers(): ManualTimer[] {
+  try {
+    const raw = safeGetStorage(DAILY_TIMERS_STORAGE_KEY);
+    if (!raw) return DEFAULT_TIMERS;
+    const parsed = JSON.parse(raw) as ManualTimer[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_TIMERS;
+    const nowMs = Date.now();
+    return parsed
+      .filter((tm) => tm && typeof tm.id === 'string' && typeof tm.label === 'string' && typeof tm.durationSec === 'number')
+      .map((tm) => {
+        if (tm.running && typeof tm.endEpochMs === 'number') {
+          const left = computeRemainingFromEpoch(tm.endEpochMs, nowMs);
+          return {
+            ...tm,
+            remainingSec: left,
+            running: left > 0,
+            endEpochMs: left > 0 ? tm.endEpochMs : null,
+          };
+        }
+        return {
+          ...tm,
+          running: false,
+          endEpochMs: null,
+          remainingSec: Math.max(0, Math.min(tm.durationSec, Math.floor(tm.remainingSec || 0))),
+        };
+      });
+  } catch {
+    return DEFAULT_TIMERS;
+  }
 }
 
 function formatUtcMidnightCountdown(): string {
@@ -48,14 +91,12 @@ export const DailyTasksTab: React.FC = () => {
     accountsDetected,
     accountAliases,
     accountClasses,
+    accountOrder,
     showToast,
   } = useDtsync();
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [utcCountdown, setUtcCountdown] = useState<string>(() => formatUtcMidnightCountdown());
-  const [timers, setTimers] = useState<ManualTimer[]>([
-    { id: 'boss_10', label: 'Boss / Archimonstre', durationSec: 600, remainingSec: 600, running: false },
-    { id: 'popo_30', label: 'Bonbon / Popo', durationSec: 1800, remainingSec: 1800, running: false },
-  ]);
+  const [timers, setTimers] = useState<ManualTimer[]>(() => loadInitialTimers());
   const [customTimerLabel, setCustomTimerLabel] = useState('');
   const [customTimerMinutes, setCustomTimerMinutes] = useState('15');
   const prevTimersRef = useRef<ManualTimer[]>(timers);
@@ -63,15 +104,21 @@ export const DailyTasksTab: React.FC = () => {
   useEffect(() => {
     const id = window.setInterval(() => {
       setUtcCountdown(formatUtcMidnightCountdown());
-      setTimers((prev) =>
-        prev.map((tm) => {
+      const nowMs = Date.now();
+      setTimers((prev) => {
+        if (!prev.some((tm) => tm.running)) return prev;
+        return prev.map((tm) => {
           if (!tm.running) return tm;
-          if (tm.remainingSec <= 1) {
-            return { ...tm, remainingSec: 0, running: false };
+          const nextRem =
+            typeof tm.endEpochMs === 'number'
+              ? computeRemainingFromEpoch(tm.endEpochMs, nowMs)
+              : Math.max(0, tm.remainingSec - 1);
+          if (nextRem <= 0) {
+            return { ...tm, remainingSec: 0, running: false, endEpochMs: null };
           }
-          return { ...tm, remainingSec: tm.remainingSec - 1 };
-        }),
-      );
+          return { ...tm, remainingSec: nextRem };
+        });
+      });
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -85,6 +132,7 @@ export const DailyTasksTab: React.FC = () => {
       }
     }
     prevTimersRef.current = timers;
+    safeSetStorage(DAILY_TIMERS_STORAGE_KEY, JSON.stringify(timers));
   }, [timers, showToast]);
 
   const accountColumns = React.useMemo(() => {
@@ -102,20 +150,33 @@ export const DailyTasksTab: React.FC = () => {
     }> = [];
     let counter = 1;
     for (const d of devs) {
-      for (const acc of d.accounts || []) {
-        if (acc.state === 'Ready') {
-          const uid = acc.user_id ?? acc.slot;
-          const fallbackLabel = acc.display_name || `${t('account_prefix', 'Compte')} ${counter}`;
-          const label = resolveAccountAlias(accountAliases, d.serial || '', uid, fallbackLabel);
-          const cls = resolveAccountClass(accountClasses, d.serial || '', uid);
-          readyAccounts.push({
-            slotNum: counter,
-            label,
-            classColor: cls?.color,
-            className: cls?.name,
-          });
-          counter += 1;
-        }
+      const ready = [...(d.accounts || [])].filter(
+        (acc) => acc.state === 'Ready' || acc.action_type === 'launch',
+      );
+      if (accountOrder.length > 0) {
+        ready.sort((a, b) => {
+          const uidA = a.user_id ?? (a.slot - 1) * 10;
+          const uidB = b.user_id ?? (b.slot - 1) * 10;
+          const ia = accountOrder.indexOf(uidA);
+          const ib = accountOrder.indexOf(uidB);
+          if (ia === -1 && ib === -1) return a.slot - b.slot;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        });
+      }
+      for (const acc of ready) {
+        const uid = acc.user_id ?? (acc.slot - 1) * 10;
+        const fallbackLabel = acc.display_name || `${t('account_prefix', 'Compte')} ${counter}`;
+        const label = resolveAccountAlias(accountAliases, d.serial || '', uid, fallbackLabel);
+        const cls = resolveAccountClass(accountClasses, d.serial || '', uid);
+        readyAccounts.push({
+          slotNum: counter,
+          label,
+          classColor: cls?.color,
+          className: cls?.name,
+        });
+        counter += 1;
       }
     }
     const total = Math.max(1, Math.min(8, readyAccounts.length));
@@ -126,7 +187,7 @@ export const DailyTasksTab: React.FC = () => {
         : readyAccounts[idx]?.label || `${t('account_prefix', 'Compte')} ${idx + 1}`,
       classColor: readyAccounts[idx]?.classColor,
     }));
-  }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses, t]);
+  }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses, accountOrder, t]);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -260,15 +321,20 @@ export const DailyTasksTab: React.FC = () => {
                   type="button"
                   onClick={() =>
                     setTimers((prev) =>
-                      prev.map((item) =>
-                        item.id === tm.id
-                          ? {
-                              ...item,
-                              running: !item.running,
-                              remainingSec: item.remainingSec === 0 ? item.durationSec : item.remainingSec,
-                            }
-                          : item,
-                      ),
+                      prev.map((item) => {
+                        if (item.id !== tm.id) return item;
+                        if (item.running) {
+                          return { ...item, running: false, endEpochMs: null };
+                        }
+                        const startSec =
+                          item.remainingSec === 0 ? item.durationSec : item.remainingSec;
+                        return {
+                          ...item,
+                          running: true,
+                          remainingSec: startSec,
+                          endEpochMs: Date.now() + startSec * 1000,
+                        };
+                      }),
                     )
                   }
                   className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
@@ -281,7 +347,7 @@ export const DailyTasksTab: React.FC = () => {
                     setTimers((prev) =>
                       prev.map((item) =>
                         item.id === tm.id
-                          ? { ...item, running: false, remainingSec: item.durationSec }
+                          ? { ...item, running: false, remainingSec: item.durationSec, endEpochMs: null }
                           : item,
                       ),
                     )
@@ -316,6 +382,7 @@ export const DailyTasksTab: React.FC = () => {
                 durationSec: mins * 60,
                 remainingSec: mins * 60,
                 running: true,
+                endEpochMs: Date.now() + mins * 60 * 1000,
               },
             ]);
             setCustomTimerLabel('');

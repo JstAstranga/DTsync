@@ -24,6 +24,53 @@ interface QualityTabProps {
   onClearPreset: () => void;
 }
 
+interface CodecCardDef {
+  id: 'h264' | 'h265' | 'av1';
+  title: string;
+  hintKey: string;
+  hintFallback: string;
+  subKey: string;
+  subFallback: string;
+  tipKey: string;
+  tipFallback: string;
+}
+
+const CODEC_CARDS: readonly CodecCardDef[] = [
+  {
+    id: 'h264',
+    title: 'H.264 (AVC)',
+    hintKey: 'codec_hint_usb',
+    hintFallback: 'Idéal en USB',
+    subKey: 'sub_codec_h264',
+    subFallback: 'Latence Zéro (Recommandé)',
+    tipKey: 'tip_codec_h264',
+    tipFallback:
+      'Standard universel à latence minimale. Le meilleur choix en câble USB ou sur tablette plus ancienne.',
+  },
+  {
+    id: 'h265',
+    title: 'H.265 (HEVC)',
+    hintKey: 'codec_hint_wifi',
+    hintFallback: 'Optimal Wi-Fi',
+    subKey: 'sub_codec_h265',
+    subFallback: 'Haute Compression',
+    tipKey: 'tip_codec_h265',
+    tipFallback:
+      'Compresse environ 30 % de plus que H.264 : optimal en Wi-Fi sur tablette moderne pour éviter les ralentissements.',
+  },
+  {
+    id: 'av1',
+    title: 'AV1',
+    hintKey: 'codec_hint_av1',
+    hintFallback: 'Wi-Fi moderne',
+    subKey: 'sub_codec_av1',
+    subFallback: 'Wi-Fi récent',
+    tipKey: 'tip_codec_av1',
+    tipFallback:
+      'Le plus léger en débit Wi-Fi, mais exige une tablette et un PC récents compatibles AV1. Sinon utilisez H.265 ou H.264.',
+  },
+];
+
 export const QualityTab: React.FC<QualityTabProps> = ({
   openHelpId,
   onToggleHelp,
@@ -46,6 +93,7 @@ export const QualityTab: React.FC<QualityTabProps> = ({
 
   const activeCodecText =
     videoCodec === 'av1' ? 'AV1' : videoCodec === 'h265' ? 'H.265' : 'H.264';
+  const activeCodecMeta = CODEC_CARDS.find((c) => `codec-${c.id}` === openHelpId);
 
   return (
     <div id="right-tab-quality" role="tabpanel" aria-labelledby="tab-btn-quality" className="flex flex-col gap-3">
@@ -54,138 +102,48 @@ export const QualityTab: React.FC<QualityTabProps> = ({
           {t('codec_header', 'Codec Vidéo')}
         </div>
         <div className="grid grid-cols-3 gap-1.5">
-          <div className="relative">
-            <button
-              id="codec-h264"
-              type="button"
-              onClick={() => {
-                onClearPreset();
-                selectCodec('h264');
-              }}
-              className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
-                videoCodec === 'h264'
-                  ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                  : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-              }`}
-            >
-              <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
-                H.264 (AVC)
+          {CODEC_CARDS.map((card) => (
+            <div key={card.id} className="relative">
+              <button
+                id={`codec-${card.id}`}
+                type="button"
+                onClick={() => {
+                  onClearPreset();
+                  selectCodec(card.id);
+                }}
+                className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
+                  videoCodec === card.id
+                    ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                    : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                }`}
+              >
+                <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                  {card.title}
+                </div>
+                <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
+                  {t(card.hintKey, card.hintFallback)}
+                </div>
+                <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
+                  {t(card.subKey, card.subFallback)}
+                </div>
+              </button>
+              <div className="absolute top-2 right-2">
+                <HelpTip
+                  id={`codec-${card.id}`}
+                  text={t(card.tipKey, card.tipFallback)}
+                  openId={openHelpId}
+                  onToggle={onToggleHelp}
+                />
               </div>
-              <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                {t('codec_hint_usb', 'Idéal en USB')}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                {t('sub_codec_h264', 'Latence Zéro (Recommandé)')}
-              </div>
-            </button>
-            <div className="absolute top-2 right-2">
-              <HelpTip
-                id="codec-h264"
-                text={t(
-                  'tip_codec_h264',
-                  'Standard universel à latence minimale. Le meilleur choix en câble USB ou sur tablette plus ancienne.',
-                )}
-                openId={openHelpId}
-                onToggle={onToggleHelp}
-              />
             </div>
-          </div>
-
-          <div className="relative">
-            <button
-              id="codec-h265"
-              type="button"
-              onClick={() => {
-                onClearPreset();
-                selectCodec('h265');
-              }}
-              className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
-                videoCodec === 'h265'
-                  ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                  : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-              }`}
-            >
-              <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
-                H.265 (HEVC)
-              </div>
-              <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                {t('codec_hint_wifi', 'Optimal Wi-Fi')}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                {t('sub_codec_h265', 'Haute Compression')}
-              </div>
-            </button>
-            <div className="absolute top-2 right-2">
-              <HelpTip
-                id="codec-h265"
-                text={t(
-                  'tip_codec_h265',
-                  'Compresse environ 30 % de plus que H.264 : optimal en Wi-Fi sur tablette moderne pour éviter les ralentissements.',
-                )}
-                openId={openHelpId}
-                onToggle={onToggleHelp}
-              />
-            </div>
-          </div>
-
-          <div className="relative">
-            <button
-              id="codec-av1"
-              type="button"
-              onClick={() => {
-                onClearPreset();
-                selectCodec('av1');
-              }}
-              className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
-                videoCodec === 'av1'
-                  ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                  : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-              }`}
-            >
-              <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
-                AV1
-              </div>
-              <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                {t('codec_hint_av1', 'Wi-Fi moderne')}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                {t('sub_codec_av1', 'Wi-Fi récent')}
-              </div>
-            </button>
-            <div className="absolute top-2 right-2">
-              <HelpTip
-                id="codec-av1"
-                text={t(
-                  'tip_codec_av1',
-                  'Le plus léger en débit Wi-Fi, mais exige une tablette et un PC récents compatibles AV1. Sinon utilisez H.265 ou H.264.',
-                )}
-                openId={openHelpId}
-                onToggle={onToggleHelp}
-              />
-            </div>
-          </div>
+          ))}
         </div>
-        {(openHelpId === 'codec-h264' ||
-          openHelpId === 'codec-h265' ||
-          openHelpId === 'codec-av1') && (
+        {activeCodecMeta && (
           <div
             id="codec-help-banner"
             className="mt-1.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--accent-border)] text-[11px] text-[var(--text-secondary)] leading-snug"
           >
-            {openHelpId === 'codec-h264'
-              ? t(
-                  'tip_codec_h264',
-                  'Standard universel à latence minimale. Le meilleur choix en câble USB ou sur tablette plus ancienne.',
-                )
-              : openHelpId === 'codec-h265'
-                ? t(
-                    'tip_codec_h265',
-                    'Compresse environ 30 % de plus que H.264 : optimal en Wi-Fi sur tablette moderne pour éviter les ralentissements.',
-                  )
-                : t(
-                    'tip_codec_av1',
-                    'Le plus léger en débit Wi-Fi, mais exige une tablette et un PC récents compatibles AV1. Sinon utilisez H.265 ou H.264.',
-                  )}
+            {t(activeCodecMeta.tipKey, activeCodecMeta.tipFallback)}
           </div>
         )}
       </div>

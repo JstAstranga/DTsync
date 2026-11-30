@@ -30,12 +30,19 @@ export const FooterJournal: React.FC = () => {
     return logs.filter((entry) => {
       if (filter !== 'all' && !entry.categories.includes(filter)) return false;
       if (!technicalMode && entry.text.startsWith('[OAUTH]')) return false;
-      if (q && !entry.text.toLowerCase().includes(q) && !entry.tag.toLowerCase().includes(q)) {
-        return false;
+      if (q) {
+        const translated = translateLogMessage(entry.text, lang, technicalMode).toLowerCase();
+        if (
+          !entry.text.toLowerCase().includes(q) &&
+          !translated.includes(q) &&
+          !entry.tag.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
       }
       return true;
     });
-  }, [logs, filter, searchQuery, technicalMode]);
+  }, [logs, filter, searchQuery, technicalMode, lang]);
 
   const lastLog = logs[logs.length - 1] ?? null;
 
@@ -61,11 +68,31 @@ export const FooterJournal: React.FC = () => {
       .map((l) => `[${l.time}] [${l.tag}] ${translateLogMessage(l.text, lang, technicalMode)}`)
       .join('\n');
     try {
-      await navigator.clipboard.writeText(text);
-      showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
+        return;
+      }
     } catch {
-      showToast(t('toast_log_copy_fail', 'Impossible de copier les logs'), 'warn');
+      // Fallback to hidden textarea selection for WebView2 environments without clipboard API focus
     }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (copied) {
+        showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
+        return;
+      }
+    } catch {
+      // Ignore fallback failure and surface toast warning
+    }
+    showToast(t('toast_log_copy_fail', 'Impossible de copier les logs'), 'warn');
   };
 
   const handleExportLogs = () => {
@@ -80,7 +107,7 @@ export const FooterJournal: React.FC = () => {
     a.href = url;
     a.download = `dtsync-journal-${new Date().toISOString().slice(0, 10)}.log`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(t('toast_log_exported', 'Fichier journal téléchargé.'), 'success');
   };
 

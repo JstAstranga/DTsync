@@ -22,8 +22,11 @@ function translateStateWord(raw: string, lang: 'en' | 'es'): string {
   if (low === 'désactivé' || low === 'désactivée') return lang === 'en' ? 'Disabled' : 'Desactivado';
   if (low === 'coupé' || low === 'muet') return lang === 'en' ? 'muted' : 'silenciado';
   if (low === 'rétabli' || low === 'activé (son)') return lang === 'en' ? 'unmuted' : 'reactivado';
+  if (low === 'normal') return 'Normal';
   return raw;
 }
+
+const TEMPLATE_ARG_RE = /\$(\d+)/g;
 
 const LOG_RULES: readonly LogRule[] = [
   // Codec auto-fallback & launch / display
@@ -957,7 +960,7 @@ export function translateLogMessage(
         translated = clean;
         break;
       }
-      translated = template.replace(/\$(\d+)/g, (_, idx) => match[Number(idx)] ?? '');
+      translated = template.replace(TEMPLATE_ARG_RE, (_, idx) => match[Number(idx)] ?? '');
       break;
     }
   }

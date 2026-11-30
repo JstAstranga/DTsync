@@ -6,6 +6,7 @@ import {
   ALMANAX_FILTER_TAGS,
   copyAlmanaxShoppingList,
   formatAlmanaxDayLabel,
+  matchesAlmanaxFilter,
 } from '../../utils/almanax';
 
 export const AlmanaxTab: React.FC = () => {
@@ -48,26 +49,21 @@ export const AlmanaxTab: React.FC = () => {
     Boolean(dailyPlanner.checks[`almanax_${idx + 1}`]),
   ).every(Boolean);
 
-  const filteredForecastDays = useMemo(() => {
-    const q = almanaxQuery.trim().toLowerCase();
-    return almanaxDays.slice(1, 1 + almanaxRange).filter((day) => {
-      if (almanaxTagFilter !== 'Tous') {
-        const hay = `${day.bonus_title} ${day.bonus_desc}`.toLowerCase();
-        const hasTag = (day.tags || []).includes(almanaxTagFilter);
-        if (!hasTag && !hay.includes(almanaxTagFilter.toLowerCase())) return false;
-      }
-      if (q) {
-        const text = `${day.item_name} ${day.bonus_title} ${day.bonus_desc} ${(day.tags || []).join(' ')}`.toLowerCase();
-        if (!text.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [almanaxDays, almanaxRange, almanaxTagFilter, almanaxQuery]);
+  const filteredForecastDays = useMemo(
+    () =>
+      almanaxDays
+        .slice(1, 1 + almanaxRange)
+        .filter((day) => matchesAlmanaxFilter(day, almanaxTagFilter, almanaxQuery)),
+    [almanaxDays, almanaxRange, almanaxTagFilter, almanaxQuery],
+  );
 
   const copyableDays = useMemo(() => {
-    const base = todayAlmanax ? [todayAlmanax, ...filteredForecastDays] : filteredForecastDays;
-    return base.slice(0, almanaxRange);
-  }, [todayAlmanax, filteredForecastDays, almanaxRange]);
+    const todayMatches =
+      todayAlmanax && matchesAlmanaxFilter(todayAlmanax, almanaxTagFilter, almanaxQuery);
+    const hasFilter = almanaxTagFilter !== 'Tous' || almanaxQuery.trim().length > 0;
+    const base = todayMatches ? [todayAlmanax, ...filteredForecastDays] : filteredForecastDays;
+    return hasFilter ? base : base.slice(0, almanaxRange);
+  }, [todayAlmanax, filteredForecastDays, almanaxRange, almanaxTagFilter, almanaxQuery]);
 
   useEffect(() => {
     if (almanaxDays.length > 0) {

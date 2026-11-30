@@ -11,6 +11,7 @@ import type { UsbDebugStatus } from '../types/dtsync';
 export const Modals: React.FC = () => {
   const {
     activeModal,
+    cloneTipSlot,
     wifiTabMode,
     wifiDetectedIp,
     wifiPairIp,
@@ -29,15 +30,21 @@ export const Modals: React.FC = () => {
     detail: 'Débogage USB non activé ou aucun câble data détecté.',
   };
 
+  const isAnyDialogOpen = Boolean(activeModal) || cloneTipSlot !== null;
+
   useEffect(() => {
-    if (!activeModal) return;
+    if (!isAnyDialogOpen) return;
     const prevFocused = document.activeElement as HTMLElement | null;
     const getFocusable = (dialog: HTMLElement) =>
       Array.from(
         dialog.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
-      ).filter((el) => el.offsetParent !== null || dialog.contains(el));
+      ).filter((el) => {
+        if (el.hasAttribute('hidden') || el.closest('[hidden]')) return false;
+        const style = window.getComputedStyle(el);
+        return style.display !== 'none' && style.visibility !== 'hidden';
+      });
 
     const rafId = window.requestAnimationFrame(() => {
       const dialog = document.querySelector<HTMLElement>('.modal-backdrop [role="dialog"]');
@@ -77,7 +84,7 @@ export const Modals: React.FC = () => {
         prevFocused.focus();
       }
     };
-  }, [activeModal]);
+  }, [isAnyDialogOpen]);
 
   useEffect(() => {
     const contextKey =
