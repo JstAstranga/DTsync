@@ -34,7 +34,7 @@
 
 ---
 
-## Fonctionnalités principales (v1.1.0)
+## Fonctionnalités principales (v1.2.0)
 
 * **100 % matériel Android réel (Zéro Émulateur)** : DOFUS Touch tourne nativement sur le processeur de votre appareil Android. Votre PC affiche simplement des fenêtres à faible latence via **Google ADB** et **scrcpy**.
 * **Strictement conforme au Fair-Play (`1 clic = 1 action`)** : aucun bot, aucune macro, ni contrôle simultané de plusieurs comptes. Les raccourcis (`F1`-`F8`, `²`, boutons latéraux souris, fiche `?` cliquable) changent uniquement la fenêtre active au premier plan.

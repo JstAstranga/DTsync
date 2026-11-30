@@ -2,6 +2,22 @@
 
 All notable changes to **DTSync** are documented in this file.
 
+## [1.2.0] - 2026-11-30
+
+### Performance & Event-Driven Engine
+- **Zero-Polling Idle Architecture**: Replaced timer polling loops with native Windows **`WM_DEVICECHANGE`** USB plug/unplug detection and **`SetWinEventHook` + in-memory `WindowRegistry`** window tracking (~0% idle CPU usage).
+- **Parallel Multi-Device Polling**: Added parallel per-device `JoinSet` polling in `src/polling.rs`, offloaded Wi-Fi auto-connect probes off the main poll loop, and preserved the 20s account detection cache TTL.
+- **Sibling-Batched ADB & Faster scrcpy Launch**: Consolidated pre-launch account/package ADB calls into batched queries, bypassed clipboard auto-sync on secondary accounts (`--no-clipboard-autosync`), enabled **`Direct3D11`** (`D3D11VA` zero-copy), scoped **1s IDR** keyframes strictly to Wi-Fi, and tuned Tablet 2K `WideBlackBars` DPI (`315`).
+- **Faster Local Cloning & PNG Capture**: Upgraded APK cloning with stack-chunked streaming SHA-1, batched Adler-32, `crc32fast`, raw zip entry copy, and temporary directory cleanup, plus row-by-row zlib PNG compression and Release **LTO** (`lto = true`).
+
+### Security, Reliability & Win32 Lifecycle
+- **Atomic File Storage & Safe Guards**: Centralized corruption-safe `.corrupt` archiving and atomic write-before-replace across settings, window placements, teams, aliases, and saved devices; guarded OAuth/Play Protect rollback recovery on ADB errors; hardened GitHub release checks to `%SystemRoot%\System32\curl.exe` over HTTPS-only; and added RAII GDI/COM/dialog guards for captures.
+- **Win32 Hooks, MTA Audio & Port Isolation**: Synchronized global input hook start/stop and `GetAsyncKeyState` polling, switched Focus Audio COM worker to multithreaded `COINIT_MULTITHREADED` with `IMMDeviceEnumerator` caching and generation invalidation, isolated scrcpy Mirror (`27220..=27250`) and screen-off (`27197..=27216`) ports, and updated live Windows systray tooltips on language change.
+
+### UI, UX & Frontend Architecture
+- **Exact Calendar Dates & Improved Almanax**: Replaced relative `Dans X jours` / `+Nj` suffixes with exact localized calendar dates (`Aujourd'hui · 1 Déc.`, `Demain · 2 Déc.`, `3 Déc.`), aligned filtered clipboard copying on both panel and drawer, and kept background clarity cleanly selectable.
+- **AZERTY Hotkeys, Persistent Timers & Render Isolation**: Fixed AZERTY number-row (`&`/`é`/...) and `Space` Win32 hotkey mapping, preserved `dtsync_auto_maximize = false` and disconnected battery-protection state, persisted Daily timers across tab switches in `localStorage`, added live `Mini-HUD` Wi-Fi latency badge + `isScreenOff` label toggle, and isolated 2s telemetry updates (`HeaderTelemetry`, `MiniHudBar`, `TeamComposer`) with selective CSS minification.
+
 ## [1.1.0] - 2026-11-27
 
 ### Fixed

@@ -3952,8 +3952,8 @@ fn test_sdk37_battery_protection_and_version_alignment() {
 
     let cargo_toml = include_str!("../Cargo.toml");
     let pkg_json = include_str!("../frontend/package.json");
-    assert!(cargo_toml.contains("version = \"1.1.0\""));
-    assert!(pkg_json.contains("\"version\": \"1.1.0\""));
+    assert!(cargo_toml.contains("version = \"1.2.0\""));
+    assert!(pkg_json.contains("\"version\": \"1.2.0\""));
 }
 
 #[test]

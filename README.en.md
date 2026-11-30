@@ -35,7 +35,7 @@
 
 ---
 
-## Key Features (v1.1.0)
+## Key Features (v1.2.0)
 
 * **100% Real Android Hardware (Zero Emulators)**: DOFUS Touch executes natively on your physical Android device. Windows only displays low-latency virtual display streams via **Google ADB** and **scrcpy**.
 * **Strictly Fair-Play Compliant (`1 click = 1 action`)**: zero bots, zero macros, zero input broadcasting across accounts. Shortcuts (`F1`-`F8`, `²`, mouse thumb buttons, clickable `?` cheatsheet) only switch Windows foreground focus between open windows.
