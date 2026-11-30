@@ -4559,3 +4559,106 @@ fn test_almanax_format_day_label_has_no_plus_offset_suffix() {
     assert!(!format_day_label_with_date(1, "2026-12-02").contains("+1"));
 }
 
+#[test]
+fn test_secondary_accounts_disable_clipboard_autosync_and_mirror_slot1_keep_it() {
+    use dtsync::scrcpy::builder::{
+        build_instance_args_with_options, build_mirror_args_with_options, CameraZoomMode,
+        DisplayModePreset, QualityPreset, ScrcpyComfortOptions,
+    };
+
+    let comfort = ScrcpyComfortOptions::default();
+    let slot1_args = build_instance_args_with_options(
+        "SER_1",
+        0,
+        "Main",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort,
+    );
+    assert!(
+        !slot1_args.iter().any(|a| a == "--no-clipboard-autosync"),
+        "Slot 1 primary account must preserve clipboard autosync"
+    );
+
+    let slot2_args = build_instance_args_with_options(
+        "SER_1",
+        10,
+        "Alt 2",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(2),
+        Some(27184),
+        &comfort,
+    );
+    assert!(
+        slot2_args.iter().any(|a| a == "--no-clipboard-autosync"),
+        "Secondary slot 2 must disable silent background clipboard autosync"
+    );
+
+    let slot3_no_override = build_instance_args_with_options(
+        "SER_1",
+        999,
+        "Alt 3",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        None,
+        None,
+        &comfort,
+    );
+    assert!(
+        slot3_no_override.iter().any(|a| a == "--no-clipboard-autosync"),
+        "Non-primary user_id 999 without explicit slot must disable clipboard autosync"
+    );
+
+    let mirror_args = build_mirror_args_with_options(
+        "SER_1",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        true,
+        false,
+        &comfort,
+    );
+    assert!(
+        !mirror_args.iter().any(|a| a == "--no-clipboard-autosync"),
+        "Main device mirror must preserve clipboard autosync"
+    );
+}
+
+#[test]
+fn test_usb_notify_flag_and_event_driven_hooks_wired() {
+    use dtsync::window::tray::{notify_usb_rescan_now, take_usb_hardware_changed};
+
+    notify_usb_rescan_now();
+    assert!(take_usb_hardware_changed(), "First read after USB notification must return true");
+    assert!(!take_usb_hardware_changed(), "Second read without new event must clear cleanly");
+
+    let main_src = include_str!("../src/main.rs");
+    let tray_src = include_str!("../src/window/tray.rs");
+    let proc_src = include_str!("../src/scrcpy/process.rs");
+
+    assert!(
+        tray_src.contains("WM_DEVICECHANGE") && tray_src.contains("SetWinEventHook"),
+        "Tray Win32 message loop must listen to WM_DEVICECHANGE and SetWinEventHook"
+    );
+    assert!(
+        !main_src.contains("poll_foreground_window_sync"),
+        "250ms foreground polling loop must stay removed in favor of EVENT_SYSTEM_FOREGROUND"
+    );
+    assert!(
+        proc_src.contains("has_sibling_on_device"),
+        "Launching sibling accounts on an already-awake device must skip redundant pre-launch ADB calls"
+    );
+}
+

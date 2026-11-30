@@ -161,7 +161,14 @@ impl ScrcpyManager {
 
         self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).insert(target_serial.clone(), pid);
         crate::window::focus::register_mirror_pid(pid);
+        crate::window::focus::mark_window_registry_dirty();
         self.assign_to_job(pid);
+        tokio::spawn(async move {
+            if let Some(hwnd) = crate::window::focus::wait_visible_hwnd_by_pid(pid, 80).await {
+                crate::window::focus::register_tracked_window(hwnd, pid, true);
+                crate::window::focus::sync_foreground_effects(hwnd);
+            }
+        });
         *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
         if !is_locked {

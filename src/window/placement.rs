@@ -713,18 +713,87 @@ pub fn record_all_open_game_windows() {
     }
 }
 
+static EVENT_DRIVEN_PLACEMENT_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PLACEMENT_DEBOUNCE_SIGNAL: std::sync::OnceLock<(Mutex<bool>, std::sync::Condvar)> =
+    std::sync::OnceLock::new();
+static PLACEMENT_DEBOUNCER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn placement_debounce_signal() -> &'static (Mutex<bool>, std::sync::Condvar) {
+    PLACEMENT_DEBOUNCE_SIGNAL.get_or_init(|| (Mutex::new(false), std::sync::Condvar::new()))
+}
+
+pub fn set_event_driven_placement_active(active: bool) {
+    EVENT_DRIVEN_PLACEMENT_ACTIVE.store(active, Ordering::Release);
+}
+
+pub fn is_event_driven_placement_active() -> bool {
+    EVENT_DRIVEN_PLACEMENT_ACTIVE.load(Ordering::Acquire)
+}
+
+pub fn schedule_debounced_placement_record() {
+    if !is_layout_persistence_enabled() || PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+        return;
+    }
+    if !PLACEMENT_DEBOUNCER_STARTED.swap(true, Ordering::AcqRel) {
+        let _ = std::thread::Builder::new()
+            .name("dtsync-placement-debouncer".to_string())
+            .spawn(|| {
+                let (lock, cv) = placement_debounce_signal();
+                loop {
+                    let mut pending = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    while !*pending && !PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+                        pending = cv.wait(pending).unwrap_or_else(|p| p.into_inner());
+                    }
+                    if PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+                        break;
+                    }
+                    // Coalesce burst drag/resize/maximize WinEvents over 150ms into a single flush
+                    loop {
+                        *pending = false;
+                        drop(pending);
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        if PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+                            return;
+                        }
+                        pending = lock.lock().unwrap_or_else(|p| p.into_inner());
+                        if !*pending {
+                            break;
+                        }
+                    }
+                    drop(pending);
+                    record_all_open_game_windows();
+                }
+            });
+    }
+    let (lock, cv) = placement_debounce_signal();
+    let mut pending = lock.lock().unwrap_or_else(|p| p.into_inner());
+    *pending = true;
+    cv.notify_one();
+}
+
 pub fn stop_periodic_placement_recorder() {
     PLACEMENT_RECORDER_STOP.store(true, Ordering::Release);
+    if let Some((lock, cv)) = PLACEMENT_DEBOUNCE_SIGNAL.get() {
+        if let Ok(mut pending) = lock.lock() {
+            *pending = true;
+        }
+        cv.notify_all();
+    }
 }
 
 pub fn start_periodic_placement_recorder() {
     PLACEMENT_RECORDER_STOP.store(false, Ordering::Release);
+    if EVENT_DRIVEN_PLACEMENT_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
     if let Err(e) = std::thread::Builder::new()
         .name("dtsync-window-placement-recorder".to_string())
         .spawn(|| {
             while !PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
                 std::thread::sleep(std::time::Duration::from_millis(500));
-                if PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+                if PLACEMENT_RECORDER_STOP.load(Ordering::Acquire)
+                    || EVENT_DRIVEN_PLACEMENT_ACTIVE.load(Ordering::Acquire)
+                {
                     break;
                 }
                 record_all_open_game_windows();

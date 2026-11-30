@@ -342,6 +342,9 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let paused_ref = ctx.paused_devices.clone();
             let serial_inner = ctx.active_serial.clone();
             ctx.rt_handle.spawn(async move {
+                if is_device_refresh {
+                    crate::window::tray::notify_usb_rescan_now();
+                }
                 if is_device_refresh
                     && let Ok((devs, statuses)) = adb_ref.list_devices_and_statuses_async().await
                 {
@@ -351,7 +354,13 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     let has_usb = statuses
                         .iter()
                         .any(|(s, _)| crate::adb::AdbClient::is_usb_serial(s));
-                    if !has_usb && crate::adb::AdbClient::has_present_windows_usb_adb_device() {
+                    if !has_usb
+                        && tokio::task::spawn_blocking(
+                            crate::adb::AdbClient::has_present_windows_usb_adb_device,
+                        )
+                        .await
+                        .unwrap_or(false)
+                    {
                         let wifi_sers: Vec<String> = devs
                             .iter()
                             .filter(|d| !crate::adb::AdbClient::is_usb_serial(&d.serial))
@@ -701,6 +710,7 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             true
         }
         "reset_adb" => {
+            crate::window::tray::notify_usb_rescan_now();
             let _ = ctx.proxy.send_event(UserEvent::Log(
                 "Relance ADB et détection des périphériques USB / souris...".into(),
             ));

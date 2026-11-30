@@ -263,25 +263,15 @@ fn apply_volumes_to_pids(
 
 #[cfg(windows)]
 fn collect_all_scrcpy_window_pids(include_mirror: bool) -> HashSet<u32> {
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-
+    let (games, mirrors) = super::focus::snapshot_windows();
     let mut pids = HashSet::new();
-    for (h, _) in super::focus::list_game_windows() {
-        let mut pid: u32 = 0;
-        unsafe {
-            GetWindowThreadProcessId(h as HWND, &mut pid);
-        }
+    for (_, _, pid) in games {
         if pid != 0 {
             pids.insert(pid);
         }
     }
     if include_mirror {
-        for (h, _) in super::focus::list_mirror_windows() {
-            let mut pid: u32 = 0;
-            unsafe {
-                GetWindowThreadProcessId(h as HWND, &mut pid);
-            }
+        for (_, _, pid) in mirrors {
             if pid != 0 {
                 pids.insert(pid);
             }
@@ -351,6 +341,15 @@ fn audio_worker_channel() -> &'static std::sync::Arc<(Mutex<AudioWorkerState>, s
 }
 
 pub fn sync_game_audio_focus(fg_hwnd: isize) {
+    let (games, mirrors) = super::focus::snapshot_windows();
+    sync_game_audio_focus_with_windows(fg_hwnd, &games, &mirrors);
+}
+
+pub fn sync_game_audio_focus_with_windows(
+    fg_hwnd: isize,
+    games: &[(isize, String, u32)],
+    mirrors: &[(isize, String, u32)],
+) {
     let mode = get_audio_focus_mode();
     if mode == "off" {
         if HAS_DUCKED_AUDIO.swap(false, Ordering::Relaxed) {
@@ -365,7 +364,19 @@ pub fn sync_game_audio_focus(fg_hwnd: isize) {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
         let include_mirror = mode == "mirror_pc" || mode == "active_only";
-        let target_pids = collect_all_scrcpy_window_pids(include_mirror);
+        let mut target_pids: HashSet<u32> = HashSet::new();
+        for &(_, _, pid) in games {
+            if pid != 0 {
+                target_pids.insert(pid);
+            }
+        }
+        if include_mirror {
+            for &(_, _, pid) in mirrors {
+                if pid != 0 {
+                    target_pids.insert(pid);
+                }
+            }
+        }
         if target_pids.is_empty() {
             return;
         }
@@ -377,13 +388,7 @@ pub fn sync_game_audio_focus(fg_hwnd: isize) {
             }
         }
         let active_pid = if mode == "mirror_pc" {
-            let mirror_pid = super::focus::list_mirror_windows()
-                .into_iter()
-                .find_map(|(h, _)| {
-                    let mut p = 0u32;
-                    unsafe { GetWindowThreadProcessId(h as HWND, &mut p); }
-                    if p != 0 { Some(p) } else { None }
-                });
+            let mirror_pid = mirrors.iter().find_map(|&(_, _, pid)| if pid != 0 { Some(pid) } else { None });
             mirror_pid.or(if fg_pid != 0 && target_pids.contains(&fg_pid) { Some(fg_pid) } else { None })
         } else if fg_pid != 0 && target_pids.contains(&fg_pid) {
             Some(fg_pid)

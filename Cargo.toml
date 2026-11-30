@@ -31,6 +31,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Memory",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_System_LibraryLoader",
+    "Win32_UI_Accessibility",
 ] }
 wry = "0.57.2"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }

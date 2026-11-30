@@ -70,11 +70,8 @@ fn main() -> anyhow::Result<()> {
     window::start_global_input_hook();
     trace("4. Hooks globaux clavier/souris démarrés.");
 
-    // Initialize layout persistence state from disk
+    // Initialize layout persistence state from disk (event-driven WinEventHook activates with tray loop)
     let _init_persistence = window::placement::init_layout_persistence();
-
-    // Start background window placement recorder for layout persistence
-    window::placement::start_periodic_placement_recorder();
 
     // Purge any corrupted window placements containing negative offsets
     let _ = window::placement::purge_corrupted_placements();
@@ -449,7 +446,9 @@ fn main() -> anyhow::Result<()> {
         let mut last_offline_reconnect: Option<std::time::Instant> = None;
         let mut last_auto_connect_attempt: Option<std::time::Instant> = None;
         let mut last_usb_server_recovery: Option<std::time::Instant> = None;
+        let mut last_usb_hw_probe: Option<std::time::Instant> = None;
         let mut usb_missing_ticks: u32 = 0;
+        let usb_notify = window::tray::usb_change_notify();
 
         // Continuous hardware detection and vitals loop
         loop {
@@ -477,9 +476,24 @@ fn main() -> anyhow::Result<()> {
             let has_usb_in_adb = all_statuses
                 .iter()
                 .any(|(s, _)| dtsync::adb::AdbClient::is_usb_serial(s));
-            if has_usb_in_adb {
+            let should_probe_usb = if has_usb_in_adb {
                 usb_missing_ticks = 0;
-            } else if dtsync::adb::AdbClient::has_present_windows_usb_adb_device() {
+                false
+            } else {
+                window::tray::take_usb_hardware_changed()
+                    || usb_missing_ticks > 0
+                    || poll_tick == 1
+                    || last_usb_hw_probe.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+            };
+            let has_windows_usb = if should_probe_usb {
+                last_usb_hw_probe = Some(std::time::Instant::now());
+                tokio::task::spawn_blocking(dtsync::adb::AdbClient::has_present_windows_usb_adb_device)
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            if !has_usb_in_adb && has_windows_usb {
                 usb_missing_ticks = usb_missing_ticks.saturating_add(1);
                 if usb_missing_ticks >= 2
                     && last_usb_server_recovery.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
@@ -497,13 +511,14 @@ fn main() -> anyhow::Result<()> {
                     let _ = poll_adb.recover_usb_and_preserve_wifi_async(&wifi_sers).await;
                     (raw_devices, all_statuses) = poll_adb.list_devices_and_statuses_async().await.unwrap_or_default();
                 }
-            } else {
+            } else if should_probe_usb {
                 usb_missing_ticks = 0;
             }
             {
                 let mut hidden = poll_scrcpy.hidden_devices.lock().unwrap_or_else(|p| p.into_inner());
                 hidden.retain(|h| raw_devices.iter().any(|d| d.serial == *h));
             }
+            let has_any_adb_status = !all_statuses.is_empty();
             let devices: Vec<_> = raw_devices
                 .into_iter()
                 .filter(|d| !poll_scrcpy.is_device_hidden(&d.serial))
@@ -953,16 +968,26 @@ fn main() -> anyhow::Result<()> {
                             let _ = poll_proxy.send_event(UserEvent::UsbDebugStatus(u_json));
                         }
                         let _ = poll_proxy.send_event(UserEvent::Vitals(DeviceVitals::disconnected()));
-                        tokio::time::sleep(Duration::from_millis(2000)).await;
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_millis(2000)) => {},
+                            _ = usb_notify.notified() => {
+                                tokio::time::sleep(Duration::from_millis(120)).await;
+                            }
+                        }
                         continue;
                     }
                 last_dev_info_json.clear();
 
                 disconnect_debounce_count += 1;
                 if disconnect_debounce_count < 2 {
-                    // Délai rapide au premier démarrage (250ms), ou 2 secondes pour éviter les faux positifs lors de micro-coupures
+                    // Délai rapide au premier démarrage (120ms), ou 2 secondes pour éviter les faux positifs lors de micro-coupures
                     let sleep_ms = if tracked_connected_serials.is_empty() { 120 } else { 2000 };
-                    tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {},
+                        _ = usb_notify.notified() => {
+                            tokio::time::sleep(Duration::from_millis(120)).await;
+                        }
+                    }
                     continue;
                 }
 
@@ -1072,18 +1097,16 @@ fn main() -> anyhow::Result<()> {
                 }
             }
 
-            tokio::time::sleep(Duration::from_millis(2000)).await;
-        }
-    });
-
-    // Lightweight foreground watcher (250ms) for Win11 colored border + COM Audio Focus sync
-    let fg_scrcpy = scrcpy.clone();
-    rt_handle.spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_millis(250));
-        loop {
-            ticker.tick().await;
-            if fg_scrcpy.has_any_active_instance() || fg_scrcpy.is_mirror_active() {
-                window::focus::poll_foreground_window_sync();
+            let wait_ms = if devices.is_empty() && !has_any_adb_status {
+                10_000
+            } else {
+                2_000
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {},
+                _ = usb_notify.notified() => {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
             }
         }
     });

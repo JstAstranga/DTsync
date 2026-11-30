@@ -371,6 +371,13 @@ pub fn build_instance_args_with_options(
     args.push("--mouse-bind=b---:bhsn".to_string());
     args.push("--no-mouse-hover".to_string());
     args.push("--legacy-paste".to_string());
+    let effective_slot = slot_override.unwrap_or(match user_id {
+        0 | 1 => 1,
+        _ => 2,
+    });
+    if effective_slot > 1 {
+        args.push("--no-clipboard-autosync".to_string());
+    }
     args.push("--print-fps".to_string());
     args.push(display_arg.to_string());
     args.push("--no-vd-system-decorations".to_string());

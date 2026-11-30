@@ -413,13 +413,23 @@ impl ScrcpyManager {
             self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(serial);
         }
 
-        // Ensure device is awake and responsive (prevents black screen on Tab S10 Ultra / Android 14)
-        if !self.adb.is_screen_awake(serial).await {
-            let _ = self.adb.turn_screen_on_hardware(serial).await;
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        // Ensure device is awake and responsive only for the first instance on this device
+        // (avoids 3 redundant ADB spawns on sibling accounts 2..4).
+        let has_sibling_on_device = {
+            let mut procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
+            procs.retain(|_, &mut pid| pid != 0 && is_pid_alive(pid));
+            procs.iter().any(|((s, _), _)| s == serial)
+        };
+        if !has_sibling_on_device {
+            if !self.adb.is_screen_awake(serial).await {
+                let _ = self.adb.turn_screen_on_hardware(serial).await;
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            let _ = self
+                .adb
+                .shell_async(serial, &["svc", "power", "stayon", "true", ";", "wm", "dismiss-keyguard"])
+                .await;
         }
-        let _ = self.adb.shell_async(serial, &["svc", "power", "stayon", "true"]).await;
-        let _ = self.adb.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
 
         // Ensure non-zero Android user profile is awake and initialized prior to scrcpy attach
         self.sync_clone_package_for_slot(serial, user_id).await;
@@ -464,6 +474,7 @@ impl ScrcpyManager {
             }
             self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).insert((serial.to_string(), user_id), pid);
             crate::window::placement::register_pid_user(pid, serial, user_id);
+            crate::window::focus::mark_window_registry_dirty();
             self.assign_to_job(pid);
         }
 
@@ -475,44 +486,14 @@ impl ScrcpyManager {
             tokio::spawn(async move {
                 #[cfg(windows)]
                 {
-                    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+                    use windows_sys::Win32::Foundation::HWND;
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId,
-                        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GW_OWNER,
-                        SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                        SetWindowPos, ShowWindow, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE,
+                        SWP_NOZORDER, SWP_SHOWWINDOW,
                     };
 
-                    unsafe extern "system" fn enum_by_pid(hwnd: HWND, lparam: LPARAM) -> i32 {
-                        unsafe {
-                            let mut proc_id = 0u32;
-                            GetWindowThreadProcessId(hwnd, &mut proc_id);
-                            let target = &mut *(lparam as *mut (u32, isize));
-                            if proc_id == target.0
-                                && IsWindowVisible(hwnd) != 0
-                                && GetWindow(hwnd, GW_OWNER).is_null()
-                                && GetWindowTextLengthW(hwnd) > 0
-                            {
-                                target.1 = hwnd as isize;
-                                return 0;
-                            }
-                            1
-                        }
-                    }
-
-                    let mut found_hwnd: isize = 0;
-                    for _ in 0..80 {
-                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                        let mut data = (pid, 0isize);
-                        unsafe {
-                            EnumWindows(Some(enum_by_pid), &mut data as *mut _ as LPARAM);
-                        }
-                        if data.1 != 0 {
-                            found_hwnd = data.1;
-                            break;
-                        }
-                    }
-
-                    if found_hwnd != 0 {
+                    if let Some(found_hwnd) = crate::window::focus::wait_visible_hwnd_by_pid(pid, 80).await {
+                        crate::window::focus::register_tracked_window(found_hwnd, pid, false);
                         let h = found_hwnd as HWND;
                         let auto_max = crate::window::placement::is_auto_maximize_enabled();
                         let saved = if crate::window::placement::is_layout_persistence_enabled() {
@@ -538,13 +519,12 @@ impl ScrcpyManager {
                                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                                 );
                             }
-                            SetForegroundWindow(h);
                         }
                         crate::window::focus::focus_window(found_hwnd);
                     }
                 }
                 #[cfg(not(windows))]
-                let _ = (uid, acc, ser_for_layout);
+                let _ = (uid, acc, ser_for_layout, pid);
             });
         }
 
@@ -565,6 +545,7 @@ impl ScrcpyManager {
             let status = child.wait().await;
             if let Some(pid) = child_pid_for_exit {
                 crate::window::placement::unregister_pid_user(pid);
+                crate::window::focus::mark_window_registry_dirty();
             }
             dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
             mgr_watch.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
