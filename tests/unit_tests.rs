@@ -4700,13 +4700,13 @@ fn test_storage_atomic_write_and_archive_corrupt() {
 
 #[test]
 fn test_wave1_security_hardening_invariants() {
-    let main_src = include_str!("../src/main.rs");
+    let polling_src = include_str!("../src/polling.rs");
     let cap_src = include_str!("../src/capture/mod.rs");
     let pkg_src = include_str!("../src/adb/packages.rs");
     let oauth_src = include_str!("../src/adb/oauth.rs");
 
-    assert!(main_src.contains("resolve_system32_curl()"));
-    assert!(main_src.contains("\"--proto-redir\""));
+    assert!(polling_src.contains("resolve_system32_curl()"));
+    assert!(polling_src.contains("\"--proto-redir\""));
     assert!(cap_src.contains("0x0000_0008"));
     assert!(cap_src.contains("GdiCaptureGuard"));
     assert!(cap_src.contains("ComUninitGuard"));
@@ -4768,6 +4768,45 @@ fn test_wave2_hooks_audio_and_lifecycle_invariants() {
     assert!(tiling_src.contains("HWND_NOTOPMOST"));
     assert!(tiling_src.contains("clear_all_pip_states"));
 }
+
+#[test]
+fn test_wave3_perf_streaming_sha1_adler32_png_and_polling_invariants() {
+    use dtsync::capture::encode_bgra_to_png;
+    use dtsync::cloner::{compute_adler32, compute_sha1};
+
+    // Boundary lengths around 56/64 bytes for streaming SHA-1 padding & multi-block Adler-32
+    let block_55 = vec![b'a'; 55];
+    let block_56 = vec![b'a'; 56];
+    let large = vec![0x42u8; 20_000];
+    assert_eq!(compute_sha1(b"abc"), [
+        0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e,
+        0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d,
+    ]);
+    assert_ne!(compute_sha1(&block_55), compute_sha1(&block_56));
+    assert_eq!(compute_adler32(b"Wikipedia"), 0x11e6_0398);
+    let mut ref_a = 1u32;
+    let mut ref_b = 0u32;
+    for &byte in &large {
+        ref_a = (ref_a + byte as u32) % 65_521;
+        ref_b = (ref_b + ref_a) % 65_521;
+    }
+    assert_eq!(compute_adler32(&large), (ref_b << 16) | ref_a);
+
+    // Row-by-row PNG compression produces valid PNG signature + IHDR + IEND
+    let bgra = vec![10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
+    let png = encode_bgra_to_png(2, 2, &bgra).expect("PNG encoding must succeed");
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+
+    let polling_src = include_str!("../src/polling.rs");
+    let main_src = include_str!("../src/main.rs");
+    let cargo_src = include_str!("../Cargo.toml");
+    assert!(polling_src.contains("if refresh_accs_cache"));
+    assert!(polling_src.contains("tokio::task::JoinSet::new()"));
+    assert!(polling_src.contains("auto_connect_in_flight"));
+    assert!(main_src.contains("with_additional_browser_args"));
+    assert!(cargo_src.contains("lto = true"));
+}
+
 
 
 

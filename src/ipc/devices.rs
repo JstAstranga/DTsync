@@ -967,8 +967,11 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
             let ctx_c = ctx.clone();
             let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
             ctx.rt_handle.spawn(async move {
-                let devs = ctx_c.adb.list_devices_async().await.unwrap_or_default();
-                let statuses = ctx_c.adb.list_device_statuses_async().await.unwrap_or_default();
+                let (devs, statuses) = ctx_c
+                    .adb
+                    .list_devices_and_statuses_async()
+                    .await
+                    .unwrap_or_default();
                 let serial = resolve_serial_async(&ctx_c.adb, &ctx_c.active_serial, explicit_ser).await;
 
                 let mut checks = Vec::new();
@@ -1784,8 +1787,10 @@ fn save_wifi_device_record(id: &str, model: &str, ip: String, port: u16, hw_seri
 }
 
 pub async fn check_usb_debug_status(adb_ref: &crate::adb::AdbClient) -> super::UsbDebugStatus {
-    let statuses = adb_ref.list_device_statuses_async().await.unwrap_or_default();
-    let ready_devs = adb_ref.list_devices_async().await.unwrap_or_default();
+    let (ready_devs, statuses) = adb_ref
+        .list_devices_and_statuses_async()
+        .await
+        .unwrap_or_default();
 
     let is_usb_serial = |s: &str| !s.contains(':') && !s.contains("_adb-tls-connect");
 

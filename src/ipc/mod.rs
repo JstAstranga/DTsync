@@ -457,11 +457,15 @@ pub(crate) async fn broadcast_devices_and_accounts(
     };
 
     if !target_serial.is_empty() {
-        let dev_info = adb.get_device_info(&target_serial).await;
-        let detected = adb
-            .detect_accounts_detailed(&target_serial, &dev_info.manufacturer)
-            .await;
-        let _ = proxy.send_event(UserEvent::AccountsDetected(detected));
+        if let Some(found) = multi_device_items.iter().find(|d| d.serial == target_serial) {
+            let _ = proxy.send_event(UserEvent::AccountsDetected(found.accounts.clone()));
+        } else {
+            let dev_info = adb.get_device_info(&target_serial).await;
+            let detected = adb
+                .detect_accounts_detailed(&target_serial, &dev_info.manufacturer)
+                .await;
+            let _ = proxy.send_event(UserEvent::AccountsDetected(detected));
+        }
     } else {
         let _ = proxy.send_event(UserEvent::AccountsDetected(vec![]));
     }

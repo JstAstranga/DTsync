@@ -146,15 +146,6 @@ impl Default for DeviceVitals {
 }
 
 impl AdbClient {
-    pub fn list_device_statuses(&self) -> Result<Vec<(String, String)>> {
-        let mut cmd = Command::new(&self.adb_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let output = cmd.arg("devices").output().context("Failed to execute adb devices")?;
-        let text = String::from_utf8_lossy(&output.stdout);
-        Ok(Self::parse_device_statuses_text(&text))
-    }
-
     pub async fn list_device_statuses_async(&self) -> Result<Vec<(String, String)>> {
         let (_, statuses) = self.list_devices_and_statuses_async().await?;
         Ok(statuses)
@@ -399,17 +390,6 @@ impl AdbClient {
         Ok(())
     }
 
-    pub fn is_device_connected(&self, serial: &str) -> bool {
-        if serial.trim().is_empty() {
-            return false;
-        }
-        if let Ok(devs) = self.list_devices() {
-            devs.iter().any(|d| d.serial == serial || d.serial.starts_with(serial) || serial.starts_with(&d.serial))
-        } else {
-            false
-        }
-    }
-
     pub async fn list_devices_async(&self) -> Result<Vec<DeviceSummary>> {
         let (devices, _) = self.list_devices_and_statuses_async().await?;
         Ok(devices)
@@ -478,7 +458,7 @@ impl AdbClient {
 
         // Requête groupée haute performance : "; true" garantit que les sysfs absents (Wi-Fi, Android 15+)
         // ne provoquent jamais d'exit code 1 qui annulerait getprop / wm size / android_id.
-        let batch_cmd = "getprop; echo '===DTSYNC_SPLIT==='; wm size; echo '===DTSYNC_SPLIT==='; wm density; echo '===DTSYNC_SPLIT==='; settings get secure android_id; echo '===DTSYNC_SPLIT==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; true";
+        let batch_cmd = "getprop; echo '===DTSYNC_SPLIT==='; wm size; echo '===DTSYNC_SPLIT==='; wm density; echo '===DTSYNC_SPLIT==='; settings get secure android_id; echo '===DTSYNC_SPLIT==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; echo '===DTSYNC_SPLIT==='; ip -f inet addr show wlan0 2>/dev/null; true";
         let batch_out = self.shell_async(serial, &[batch_cmd]).await.unwrap_or_default();
         let sections: Vec<&str> = batch_out.split("===DTSYNC_SPLIT===").collect();
 
@@ -513,9 +493,21 @@ impl AdbClient {
         };
         info.hw_serial = hw_serial;
 
-        // Détection de l'adresse IP Wi-Fi
+        // Détection de l'adresse IP Wi-Fi (inline sans appel ADB supplémentaire quand déjà obtenue)
         let detected_ip = if serial.contains(':') {
             serial.split(':').next().unwrap_or_default().to_string()
+        } else if let Some(ip) = sections
+            .get(5)
+            .and_then(|s| super::wifi::extract_ip_from_ip_addr(s))
+        {
+            ip
+        } else if let Some(prop_ip) = props
+            .get("dhcp.wlan0.ipaddress")
+            .copied()
+            .map(str::trim)
+            .filter(|ip| super::wifi::is_valid_ipv4(ip))
+        {
+            prop_ip.to_string()
         } else {
             self.detect_wifi_ip(serial).await.unwrap_or_default()
         };

@@ -849,17 +849,17 @@ impl ScrcpyManager {
     }
 
     pub fn stop_all(&self) {
-        let (pids, _, _) = self.stop_all_internal(true, true);
+        let (pids, _, _) = self.stop_all_internal(true);
         process::spawn_terminate_pids_gracefully(pids, 220);
     }
 
     pub fn stop_all_on_exit(&self) {
-        let (pids, _, _) = self.stop_all_internal(false, true);
+        let (pids, _, _) = self.stop_all_internal(true);
         process::terminate_pids_gracefully(pids, 220);
     }
 
     pub async fn stop_all_on_exit_async(&self) -> std::collections::HashSet<String> {
-        let (pids, stop_handles, all_serials) = self.stop_all_internal(false, false);
+        let (pids, stop_handles, all_serials) = self.stop_all_internal(false);
         if !pids.is_empty() {
             let _ = tokio::task::spawn_blocking(move || process::terminate_pids_gracefully(pids, 220)).await;
         }
@@ -871,7 +871,6 @@ impl ScrcpyManager {
 
     fn stop_all_internal(
         &self,
-        _trim_memory: bool,
         fire_power_off: bool,
     ) -> (Vec<u32>, Vec<tokio::task::JoinHandle<()>>, std::collections::HashSet<String>) {
         crate::window::placement::record_all_open_game_windows();

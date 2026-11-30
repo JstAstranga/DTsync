@@ -130,7 +130,10 @@ impl AdbClient {
 
     pub async fn get_installed_dtsync_packages(&self, serial: &str) -> Vec<String> {
         let mut pkgs = Vec::new();
-        if let Ok(out) = self.shell_async(serial, &["pm", "list", "packages", "--user", "0"]).await {
+        if let Ok(out) = self
+            .shell_async(serial, &["pm", "list", "packages", "--user", "0", "com.ankama.dofustouc"])
+            .await
+        {
             for line in out.lines() {
                 let trimmed = line.trim();
                 if let Some(pkg) = trimmed.strip_prefix("package:")
@@ -445,6 +448,20 @@ impl AdbClient {
     }
 
     pub async fn resolve_launch_activity_for_package(&self, serial: &str, user_id: u32, package: &str) -> String {
+        type LaunchActivityMap = HashMap<(String, u32, String), String>;
+        static LAUNCH_ACTIVITY_CACHE: std::sync::OnceLock<Mutex<LaunchActivityMap>> =
+            std::sync::OnceLock::new();
+        let cache = LAUNCH_ACTIVITY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let key = (serial.to_string(), user_id, package.to_string());
+        if let Some(cached) = cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached;
+        }
+
         let user_str = user_id.to_string();
         if let Ok(out) = self.shell_async(
             serial,
@@ -458,7 +475,12 @@ impl AdbClient {
             for line in out.lines() {
                 let line = line.trim();
                 if line.contains('/') && !line.starts_with("priority=") {
-                    return line.to_string();
+                    let resolved = line.to_string();
+                    cache
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(key, resolved.clone());
+                    return resolved;
                 }
             }
         }

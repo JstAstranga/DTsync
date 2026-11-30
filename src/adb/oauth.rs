@@ -440,10 +440,14 @@ impl AdbClient {
         if !pkgs.iter().any(|p| p == "com.ankama.dofustouch") {
             pkgs.insert(0, "com.ankama.dofustouch".to_string());
         }
-        for pkg in pkgs {
-            let _ = self
-                .shell_async(serial, &["pm", "clear-package-preferred-activities", &pkg])
-                .await;
+        let batch: Vec<String> = pkgs
+            .into_iter()
+            .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+            .map(|p| format!("pm clear-package-preferred-activities {}", p))
+            .collect();
+        if !batch.is_empty() {
+            let script = batch.join("; ");
+            let _ = self.shell_async(serial, &[&script]).await;
         }
     }
 
@@ -462,23 +466,6 @@ impl AdbClient {
             }
         }
         restored
-    }
-
-    pub fn ensure_all_dofus_packages_enabled_sync(&self, serial: &str) {
-        if serial.is_empty() {
-            return;
-        }
-        if let Ok(out) = self.shell(serial, &["pm", "list", "packages", "-d", "--user", "0"]) {
-            let mut all_ok = true;
-            for pkg in parse_disabled_dofus_packages(&out) {
-                if self.shell(serial, &["pm", "enable", "--user", "0", &pkg]).is_err() {
-                    all_ok = false;
-                }
-            }
-            if all_ok {
-                clear_pending_oauth_restore(serial);
-            }
-        }
     }
 
     pub async fn recover_pending_oauth(&self, serial: &str) -> Vec<String> {

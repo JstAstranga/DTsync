@@ -14,11 +14,9 @@ impl AdbClient {
     }
 
     pub async fn turn_screen_off_hardware(&self, serial: &str) -> Result<bool> {
-        // 1. Cancel stay-on while charging so the device stays off on USB power
-        let _ = self.shell_async(serial, &["svc", "power", "stayon", "false"]).await;
-        // 2. Put screen to sleep (KEYCODE_SLEEP 223)
-        let _ = self.shell_async(serial, &["input", "keyevent", "223"]).await;
-        // 3. Fallback: if still awake after 150ms, send power keyevent 26
+        let _ = self
+            .shell_async(serial, &["svc power stayon false; input keyevent 223"])
+            .await;
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         if self.is_screen_awake(serial).await {
             let _ = self.shell_async(serial, &["input", "keyevent", "26"]).await;
@@ -27,18 +25,17 @@ impl AdbClient {
     }
 
     pub async fn turn_screen_on_hardware(&self, serial: &str) -> Result<bool> {
-        // 1. Ensure device stays on while connected
-        let _ = self.shell_async(serial, &["svc", "power", "stayon", "true"]).await;
-        // 2. Wake up device (KEYCODE_WAKEUP 224) and dismiss keyguard
-        let _ = self.shell_async(serial, &["input", "keyevent", "224"]).await;
-        let _ = self.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
-        let _ = self.shell_async(serial, &["input", "keyevent", "82"]).await;
-        // 3. Fallback: if still not awake after 150ms, send power keyevent 26
+        let _ = self
+            .shell_async(
+                serial,
+                &["svc power stayon true; input keyevent 224; wm dismiss-keyguard; input keyevent 82"],
+            )
+            .await;
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         if !self.is_screen_awake(serial).await {
-            let _ = self.shell_async(serial, &["input", "keyevent", "26"]).await;
-            let _ = self.shell_async(serial, &["wm", "dismiss-keyguard"]).await;
-            let _ = self.shell_async(serial, &["input", "keyevent", "82"]).await;
+            let _ = self
+                .shell_async(serial, &["input keyevent 26; wm dismiss-keyguard; input keyevent 82"])
+                .await;
         }
         Ok(false)
     }
@@ -56,16 +53,6 @@ impl AdbClient {
 
     pub async fn toggle_power_button(&self, serial: &str) -> Result<()> {
         self.shell_async(serial, &["input", "keyevent", "26"]).await?;
-        Ok(())
-    }
-
-    pub async fn toggle_screen(&self, serial: &str) -> Result<()> {
-        self.shell_async(serial, &["input", "keyevent", "26"]).await?;
-        Ok(())
-    }
-
-    pub async fn power_menu(&self, serial: &str) -> Result<()> {
-        self.shell_async(serial, &["input", "keyevent", "--longpress", "26"]).await?;
         Ok(())
     }
 

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 static TEAM_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static CACHED_TEAMS: Mutex<Option<Vec<TeamPreset>>> = Mutex::new(None);
+static CACHED_ACTIVE_TEAM: Mutex<Option<String>> = Mutex::new(None);
 
 fn atomic_write_team_file(path: &std::path::Path, content: &str) -> Result<()> {
     crate::storage::atomic_write_str(path, content)?;
@@ -140,16 +142,28 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
 }
 
 pub fn load_teams() -> Vec<TeamPreset> {
+    {
+        let cached = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref teams) = *cached {
+            return teams.clone();
+        }
+    }
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut cache = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref teams) = *cache {
+        return teams.clone();
+    }
     let path = get_teams_path();
     if path.exists()
         && let Ok(content) = fs::read_to_string(&path)
     {
         match serde_json::from_str::<Vec<TeamPreset>>(&content) {
-            Ok(teams) => return teams,
+            Ok(teams) => {
+                *cache = Some(teams.clone());
+                return teams;
+            }
             Err(_) => {
-                let bak = path.with_extension("json.corrupt");
-                let _ = fs::rename(&path, bak);
+                crate::storage::archive_corrupt_file(&path);
             }
         }
     }
@@ -157,6 +171,7 @@ pub fn load_teams() -> Vec<TeamPreset> {
     if let Ok(json) = serde_json::to_string_pretty(&defaults) {
         let _ = atomic_write_team_file(&path, &json);
     }
+    *cache = Some(defaults.clone());
     defaults
 }
 
@@ -164,19 +179,26 @@ pub fn save_all_teams(teams: &[TeamPreset]) -> Result<()> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_teams_path();
     let json = serde_json::to_string_pretty(teams)?;
-    atomic_write_team_file(&path, &json)
+    atomic_write_team_file(&path, &json)?;
+    *CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(teams.to_vec());
+    Ok(())
 }
 
 pub fn save_team(preset: TeamPreset) -> Result<Vec<TeamPreset>> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_teams_path();
-    let mut teams = if path.exists()
-        && let Ok(content) = fs::read_to_string(&path)
-        && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
-    {
-        parsed
-    } else {
-        get_default_teams()
+    let mut teams = {
+        let cached = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref t) = *cached {
+            t.clone()
+        } else if path.exists()
+            && let Ok(content) = fs::read_to_string(&path)
+            && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
+        {
+            parsed
+        } else {
+            get_default_teams()
+        }
     };
     if let Some(pos) = teams.iter().position(|t| t.id == preset.id) {
         teams[pos] = preset;
@@ -185,46 +207,88 @@ pub fn save_team(preset: TeamPreset) -> Result<Vec<TeamPreset>> {
     }
     let json = serde_json::to_string_pretty(&teams)?;
     atomic_write_team_file(&path, &json)?;
+    *CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(teams.clone());
     Ok(teams)
 }
 
 pub fn delete_team(id: &str) -> Result<Vec<TeamPreset>> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_teams_path();
-    let mut teams = if path.exists()
-        && let Ok(content) = fs::read_to_string(&path)
-        && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
-    {
-        parsed
-    } else {
-        get_default_teams()
+    let mut teams = {
+        let cached = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref t) = *cached {
+            t.clone()
+        } else if path.exists()
+            && let Ok(content) = fs::read_to_string(&path)
+            && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
+        {
+            parsed
+        } else {
+            get_default_teams()
+        }
     };
     teams.retain(|t| t.id != id);
     let json = serde_json::to_string_pretty(&teams)?;
     atomic_write_team_file(&path, &json)?;
-    if get_active_team_id() == id {
+    *CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(teams.clone());
+
+    let cur_active = {
+        let cached = CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref a) = *cached {
+            a.clone()
+        } else {
+            let active_path = get_active_team_path();
+            if active_path.exists()
+                && let Ok(c) = fs::read_to_string(&active_path)
+                && !c.trim().is_empty()
+            {
+                c.trim().to_string()
+            } else {
+                "all".to_string()
+            }
+        }
+    };
+    if cur_active == id {
         let next_id = teams.first().map(|t| t.id.as_str()).unwrap_or("all");
         let active_path = get_active_team_path();
-        let _ = atomic_write_team_file(&active_path, next_id.trim());
+        let trimmed_next = next_id.trim().to_string();
+        if atomic_write_team_file(&active_path, &trimmed_next).is_ok() {
+            *CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner()) = Some(trimmed_next);
+        }
     }
     Ok(teams)
 }
 
 pub fn get_active_team_id() -> String {
-    let path = get_active_team_path();
-    if path.exists()
-        && let Ok(content) = fs::read_to_string(&path)
     {
-        let trimmed = content.trim().to_string();
-        if !trimmed.is_empty() {
-            return trimmed;
+        let cached = CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref a) = *cached {
+            return a.clone();
         }
     }
-    "all".to_string()
+    let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut cache = CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref a) = *cache {
+        return a.clone();
+    }
+    let path = get_active_team_path();
+    let id = if path.exists()
+        && let Ok(content) = fs::read_to_string(&path)
+        && !content.trim().is_empty()
+    {
+        content.trim().to_string()
+    } else {
+        "all".to_string()
+    };
+    *cache = Some(id.clone());
+    id
 }
 
 pub fn set_active_team_id(id: &str) -> Result<()> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_active_team_path();
-    atomic_write_team_file(&path, id.trim())
+    let trimmed = id.trim().to_string();
+    atomic_write_team_file(&path, &trimmed)?;
+    *CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner()) = Some(trimmed);
+    Ok(())
 }

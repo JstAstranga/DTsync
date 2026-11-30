@@ -393,21 +393,20 @@ pub fn encode_bgra_to_png(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8
     }
 
     let stride = (width as usize) * 4;
-    let mut raw_scanlines = Vec::with_capacity((stride + 1) * (height as usize));
+    let mut row_buf = vec![0u8; 1 + stride];
+    row_buf[0] = 0u8; // Filter type 0 (None)
+    let mut encoder = ZlibEncoder::new(Vec::with_capacity(stride * 8), Compression::fast());
     for y in 0..(height as usize) {
-        raw_scanlines.push(0u8); // Filter type 0 (None)
         let row = &bgra[(y * stride)..((y + 1) * stride)];
-        for px in row.as_chunks::<4>().0 {
+        for (px, dst) in row.as_chunks::<4>().0.iter().zip(row_buf[1..].as_chunks_mut::<4>().0) {
             // Convert BGRA (Win32 DIB) to opaque RGBA
-            raw_scanlines.push(px[2]);
-            raw_scanlines.push(px[1]);
-            raw_scanlines.push(px[0]);
-            raw_scanlines.push(255);
+            dst[0] = px[2];
+            dst[1] = px[1];
+            dst[2] = px[0];
+            dst[3] = 255;
         }
+        encoder.write_all(&row_buf)?;
     }
-
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&raw_scanlines)?;
     let idat = encoder.finish()?;
 
     let mut png = Vec::with_capacity(idat.len() + 64);

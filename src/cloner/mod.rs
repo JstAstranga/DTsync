@@ -36,7 +36,7 @@ fn encode_axml_utf8_len(out: &mut Vec<u8>, len: usize) {
     }
 }
 
-/// Pure Rust SHA-1 implementation (FIPS 180-1) for zero-dependency Dalvik DEX header hashing.
+/// Pure Rust SHA-1 implementation (FIPS 180-1) streaming 64-byte blocks with zero heap copy.
 #[allow(clippy::needless_range_loop)]
 pub fn compute_sha1(data: &[u8]) -> [u8; 20] {
     let mut h0: u32 = 0x67452301;
@@ -45,18 +45,10 @@ pub fn compute_sha1(data: &[u8]) -> [u8; 20] {
     let mut h3: u32 = 0x10325476;
     let mut h4: u32 = 0xC3D2E1F0;
 
-    let mut msg = data.to_vec();
-    let bit_len = (data.len() as u64) * 8;
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.as_chunks::<64>().0 {
+    let mut compress = |block: &[u8; 64]| {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+            w[i] = u32::from_be_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
@@ -88,7 +80,23 @@ pub fn compute_sha1(data: &[u8]) -> [u8; 20] {
         h2 = h2.wrapping_add(c);
         h3 = h3.wrapping_add(d);
         h4 = h4.wrapping_add(e);
+    };
+
+    let (full_blocks, tail) = data.as_chunks::<64>();
+    for block in full_blocks {
+        compress(block);
     }
+
+    let bit_len = (data.len() as u64) * 8;
+    let mut final_block = [0u8; 64];
+    final_block[..tail.len()].copy_from_slice(tail);
+    final_block[tail.len()] = 0x80;
+    if tail.len() >= 56 {
+        compress(&final_block);
+        final_block = [0u8; 64];
+    }
+    final_block[56..64].copy_from_slice(&bit_len.to_be_bytes());
+    compress(&final_block);
 
     let mut out = [0u8; 20];
     out[0..4].copy_from_slice(&h0.to_be_bytes());
@@ -99,13 +107,18 @@ pub fn compute_sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// Pure Rust Adler-32 implementation for zero-dependency Dalvik DEX header checksum.
+/// Pure Rust Adler-32 implementation with 5552-byte modulo batching.
 pub fn compute_adler32(data: &[u8]) -> u32 {
+    const MOD_ADLER: u32 = 65_521;
     let mut a: u32 = 1;
     let mut b: u32 = 0;
-    for &byte in data {
-        a = (a + byte as u32) % 65521;
-        b = (b + a) % 65521;
+    for chunk in data.chunks(5552) {
+        for &byte in chunk {
+            a += byte as u32;
+            b += a;
+        }
+        a %= MOD_ADLER;
+        b %= MOD_ADLER;
     }
     (b << 16) | a
 }
@@ -113,12 +126,18 @@ pub fn compute_adler32(data: &[u8]) -> u32 {
 fn replace_all_bytes(data: &mut [u8], target: &[u8], replacement: &[u8]) {
     assert_eq!(target.len(), replacement.len(), "Target and replacement lengths must match");
     let t_len = target.len();
-    if data.len() < t_len {
+    if t_len == 0 || data.len() < t_len {
         return;
     }
-    for i in 0..=data.len() - t_len {
-        if &data[i..i + t_len] == target {
+    let first = target[0];
+    let mut i = 0;
+    let limit = data.len() - t_len;
+    while i <= limit {
+        if data[i] == first && &data[i..i + t_len] == target {
             data[i..i + t_len].copy_from_slice(replacement);
+            i += t_len;
+        } else {
+            i += 1;
         }
     }
 }
@@ -373,26 +392,14 @@ pub fn patch_axml(
     Ok(result)
 }
 
-fn compute_crc32(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
-    for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
 fn append_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], payload: &[u8]) {
     out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     out.extend_from_slice(chunk_type);
     out.extend_from_slice(payload);
-    let mut crc_input = Vec::with_capacity(4 + payload.len());
-    crc_input.extend_from_slice(chunk_type);
-    crc_input.extend_from_slice(payload);
-    out.extend_from_slice(&compute_crc32(&crc_input).to_be_bytes());
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(chunk_type);
+    hasher.update(payload);
+    out.extend_from_slice(&hasher.finalize().to_be_bytes());
 }
 
 /// Builds a standards-compliant uncompressed zlib RGB PNG for adaptive icon backgrounds.
@@ -734,6 +741,16 @@ pub fn clone_apk(
             if is_sig || name == "stamp-cert-sha256" {
                 continue;
             }
+        }
+
+        let needs_patch = name == "AndroidManifest.xml"
+            || name == "res/xml/config.xml"
+            || name == "resources.arsc"
+            || name.ends_with("ic_launcher_background.png")
+            || name.ends_with(".dex");
+        if !needs_patch {
+            zip_out.raw_copy_file(entry)?;
+            continue;
         }
 
         let mut buf = Vec::with_capacity(entry.size() as usize);
@@ -1118,6 +1135,7 @@ pub async fn create_and_install_cloned_account(
                 anyhow::bail!("Échec de fusion des splits APK: {}\n{}", err, out);
             }
             send_log("[CLONAGE] ✅ APK autonome unifié fusionné avec succès !".into()).await;
+            let _ = tokio::fs::remove_dir_all(&splits_dir).await;
         }
 
         if let Some(ref ver) = current_device_version {
@@ -1150,7 +1168,9 @@ pub async fn create_and_install_cloned_account(
 
     // 4. Install via ADB
     send_log(format!("[CLONAGE] 🚀 Étape 4/4 : Déploiement ADB ultra-rapide sur l'appareil (Compte {})...", slot_num)).await;
-    let install_out = adb.install_apk_file(serial, &signed_apk_path).await?;
+    let install_res = adb.install_apk_file(serial, &signed_apk_path).await;
+    let _ = tokio::fs::remove_dir_all(&signed_dir).await;
+    let install_out = install_res?;
     if install_out.contains("Failure") || install_out.contains("Error") {
         anyhow::bail!("Échec de l'installation du clone: {}", install_out.trim());
     }

@@ -387,7 +387,7 @@ impl AdbClient {
                     .as_ref()
                     .and_then(|m| m.get(serial))
                     .and_then(|(ts, band)| {
-                        if ts.elapsed().as_secs() < 30 {
+                        if ts.elapsed().as_secs() < 120 {
                             Some(band.clone())
                         } else {
                             None
@@ -396,7 +396,9 @@ impl AdbClient {
             };
             if let Some(band) = cached_band {
                 conn_label = band;
-            } else if let Ok(wifi_out) = self.shell_async(serial, &["dumpsys", "wifi"]).await
+            } else if let Ok(wifi_out) = self
+                .shell_async(serial, &["dumpsys wifi | grep -m1 'Frequency:'"])
+                .await
                 && let Some(pos) = wifi_out.find("Frequency: ")
             {
                 let sub = &wifi_out[pos + 11..];

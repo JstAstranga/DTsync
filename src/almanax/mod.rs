@@ -1,7 +1,5 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::os::windows::process::CommandExt;
-use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -243,6 +241,9 @@ pub fn reconstruct_cached_almanax(
 
 /// Decodes common named and numeric HTML entities found in French Krosmoz Almanax pages.
 pub fn decode_html_entities(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_string();
+    }
     let named = raw
         .replace("&rsquo;", "’")
         .replace("&lsquo;", "‘")
@@ -390,59 +391,13 @@ pub fn is_valid_almanax_date(date_str: &str) -> bool {
         && b.iter().enumerate().all(|(i, &c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
-/// Fetch a single date's HTML using Windows native curl.exe with standard User-Agent
-pub fn fetch_day_html(date_str: &str) -> Result<String> {
-    if !is_valid_almanax_date(date_str) {
-        anyhow::bail!("Format de date Almanax invalide: {}", date_str);
-    }
-    let url = format!("https://www.krosmoz.com/fr/almanax/{}?game=dofustouch", date_str);
-
-    let curl_path = std::env::var("SystemRoot")
-        .map(|root| std::path::PathBuf::from(root).join("System32").join("curl.exe"))
-        .ok()
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::path::PathBuf::from("curl.exe"));
-
-    let output = Command::new(curl_path)
-        .args([
-            "-s",
-            "-L",
-            "--max-time",
-            "10",
-            "--proto",
-            "=https",
-            "-A",
-            USER_AGENT,
-            &url,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .with_context(|| format!("Échec d'exécution de curl.exe pour l'Almanax ({})", date_str))?;
-
-    if !output.status.success() {
-        anyhow::bail!("curl.exe a retourné un code d'erreur {:?}", output.status.code());
-    }
-
-    let html = String::from_utf8_lossy(&output.stdout).to_string();
-    if html.is_empty() {
-        anyhow::bail!("Réponse HTML vide reçue pour l'Almanax ({})", date_str);
-    }
-
-    Ok(html)
-}
-
 /// Fetch and parse a single day asynchronously using Windows curl.exe
 pub async fn fetch_day_html_async(date_str: &str) -> Result<String> {
     if !is_valid_almanax_date(date_str) {
         anyhow::bail!("Format de date Almanax invalide: {}", date_str);
     }
     let url = format!("https://www.krosmoz.com/fr/almanax/{}?game=dofustouch", date_str);
-
-    let curl_path = std::env::var("SystemRoot")
-        .map(|root| std::path::PathBuf::from(root).join("System32").join("curl.exe"))
-        .ok()
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::path::PathBuf::from("curl.exe"));
+    let curl_path = crate::storage::resolve_system32_curl();
 
     let mut cmd = tokio::process::Command::new(curl_path);
     cmd.args([
@@ -521,54 +476,6 @@ pub async fn fetch_almanax_days_async(dates: &[String]) -> Result<Vec<AlmanaxDay
         }
     }
 
-    if pairs.is_empty() {
-        anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
-    }
-    pairs.sort_by_key(|(idx, _)| *idx);
-    Ok(pairs.into_iter().map(|(_, day)| day).collect())
-}
-
-/// Fetch and parse multiple days concurrently using a bounded worker pool (up to 6 threads)
-pub fn fetch_almanax_days(dates: &[String]) -> Result<Vec<AlmanaxDay>> {
-    if dates.is_empty() {
-        anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
-    }
-
-    let next_idx = std::sync::atomic::AtomicUsize::new(0);
-    let collected: std::sync::Mutex<Vec<(usize, AlmanaxDay)>> =
-        std::sync::Mutex::new(Vec::with_capacity(dates.len()));
-    let workers = dates.len().clamp(1, 6);
-
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| {
-                loop {
-                    let offset = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(date_str) = dates.get(offset) else {
-                        break;
-                    };
-                    match fetch_day_html(date_str) {
-                        Ok(html) => match parse_touch_almanax_html(&html, date_str, offset as i32) {
-                            Ok(day) => {
-                                collected
-                                    .lock()
-                                    .unwrap_or_else(|p| p.into_inner())
-                                    .push((offset, day));
-                            }
-                            Err(e) => {
-                                eprintln!("[Almanax] Erreur parsing date {}: {}", date_str, e);
-                            }
-                        },
-                        Err(e) => {
-                            eprintln!("[Almanax] Erreur téléchargement date {}: {}", date_str, e);
-                        }
-                    }
-                }
-            });
-        }
-    });
-
-    let mut pairs = collected.into_inner().unwrap_or_else(|p| p.into_inner());
     if pairs.is_empty() {
         anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
     }

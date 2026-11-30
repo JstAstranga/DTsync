@@ -535,17 +535,25 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                 if let Some(teams) = val.get("teams").and_then(|v| {
                     serde_json::from_value::<Vec<window::team::TeamPreset>>(v.clone()).ok()
                 }) {
+                    let mut merged = window::team::load_teams();
                     for t in teams {
-                        let _ = window::team::save_team(t);
+                        if let Some(pos) = merged.iter().position(|x| x.id == t.id) {
+                            merged[pos] = t;
+                        } else {
+                            merged.push(t);
+                        }
                     }
-                    if let Ok(json) = serde_json::to_string(&window::team::load_teams()) {
+                    let _ = window::team::save_all_teams(&merged);
+                    if let Ok(json) = serde_json::to_string(&merged) {
                         let _ = ctx_c.proxy.send_event(UserEvent::TeamsList(json));
                     }
                 }
                 if let Some(presets) = val.get("presets").and_then(|v| v.as_object()) {
-                    for (k, v) in presets {
-                        let _ = window::save_custom_preset(k, v.clone());
-                    }
+                    let map: std::collections::HashMap<String, serde_json::Value> = presets
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    let _ = window::save_all_custom_presets(&map);
                     if let Ok(json) = serde_json::to_string(&window::load_custom_presets()) {
                         let _ = ctx_c.proxy.send_event(UserEvent::CustomPresets(json));
                     }
@@ -553,9 +561,7 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                 if let Some(aliases) = val.get("aliases").and_then(|v| {
                     serde_json::from_value::<std::collections::HashMap<u32, String>>(v.clone()).ok()
                 }) {
-                    for (uid, alias) in aliases {
-                        let _ = window::save_account_alias(uid, &alias);
-                    }
+                    let _ = window::save_all_account_aliases(&aliases);
                     let all_aliases = window::load_account_aliases();
                     let _ = ctx_c.proxy.send_event(UserEvent::AccountAliases(all_aliases));
                 }
