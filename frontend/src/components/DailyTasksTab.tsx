@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
@@ -58,6 +58,7 @@ export const DailyTasksTab: React.FC = () => {
   ]);
   const [customTimerLabel, setCustomTimerLabel] = useState('');
   const [customTimerMinutes, setCustomTimerMinutes] = useState('15');
+  const prevTimersRef = useRef<ManualTimer[]>(timers);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -66,7 +67,6 @@ export const DailyTasksTab: React.FC = () => {
         prev.map((tm) => {
           if (!tm.running) return tm;
           if (tm.remainingSec <= 1) {
-            showToast(`Minuteur terminé : ${tm.label}`, 'info', 5000);
             return { ...tm, remainingSec: 0, running: false };
           }
           return { ...tm, remainingSec: tm.remainingSec - 1 };
@@ -74,7 +74,18 @@ export const DailyTasksTab: React.FC = () => {
       );
     }, 1000);
     return () => window.clearInterval(id);
-  }, [showToast]);
+  }, []);
+
+  useEffect(() => {
+    const prevMap = new Map(prevTimersRef.current.map((tm) => [tm.id, tm]));
+    for (const tm of timers) {
+      const prev = prevMap.get(tm.id);
+      if (prev && prev.running && prev.remainingSec > 0 && !tm.running && tm.remainingSec === 0) {
+        showToast(`Minuteur terminé : ${tm.label}`, 'info', 5000);
+      }
+    }
+    prevTimersRef.current = timers;
+  }, [timers, showToast]);
 
   const accountColumns = React.useMemo(() => {
     const devs =
@@ -279,6 +290,14 @@ export const DailyTasksTab: React.FC = () => {
                 >
                   {t('timers_reset', 'Réinit.')}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setTimers((prev) => prev.filter((item) => item.id !== tm.id))}
+                  aria-label={`${t('btn_del_team', 'Supprimer')} ${tm.label}`}
+                  className="px-1.5 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                >
+                  ✕
+                </button>
               </div>
             </div>
           ))}
@@ -290,7 +309,7 @@ export const DailyTasksTab: React.FC = () => {
             const mins = Math.max(1, Math.min(180, parseInt(customTimerMinutes || '10', 10) || 10));
             const label = customTimerLabel.trim() || `Minuteur ${mins}m`;
             setTimers((prev) => [
-              ...prev.slice(-2),
+              ...prev,
               {
                 id: `custom_${Date.now()}`,
                 label,

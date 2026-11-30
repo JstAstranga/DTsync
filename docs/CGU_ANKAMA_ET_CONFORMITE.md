@@ -23,7 +23,7 @@ DTSync sert uniquement à afficher vos écrans Android sur PC et à passer rapid
 | **Jeu 100 % manuel** | Aucun bot, aucune macro, aucune action automatique : vous jouez chaque personnage vous-même. |
 | **Un seul compte contrôlé à la fois** | Chaque clic souris ou touche clavier n'agit que sur la **seule fenêtre active au premier plan**, jamais sur plusieurs comptes en même temps. |
 | **Aucun émulateur** | Le jeu tourne directement sur votre vrai smartphone ou tablette Android, pas sur un PC virtuel. |
-| **Application & connexion officielles** | Vos comptes restent connectés directement sur votre appareil Android avec vos identifiants légitimes, et le code source est entièrement ouvert. |
+| **Application & connexion officielles** | Sur profil principal et profils rattachés Android natifs (Professionnel / Island / Shelter / Dual App), le jeu s'exécute depuis l'application officielle Play Store intacte, sans aucune modification binaire ni lecture d'identifiants. L'outil optionnel de préparation locale d'emplacement isolé reste hors connexion serveur et ne doit pas être confondu avec une automatisation. |
 
 ---
 
@@ -42,7 +42,7 @@ DTSync propose uniquement des **raccourcis de changement de fenêtre Windows** (
 
 Pour afficher plusieurs comptes côte à côte sur un même moniteur PC depuis votre tablette ou téléphone :
 
-1. **Clonage local en 1 clic & profils attachés** : DTSync lance votre compte principal officiel (`User 0`) et permet de préparer directement en 1 clic jusqu'à 3 emplacements isolés depuis l'application déjà installée sur votre tablette (sans nécessiter d'outil tiers ni de Second Espace). Il reste également compatible avec un profil professionnel Android déjà configuré (ex. *Island* / *Shelter*).
+1. **Profils rattachés Android natifs (recommandé, zéro altération) & isolation locale optionnelle** : DTSync privilégie le compte principal officiel (`User 0`) et les profils attachés natifs d'Android (profil professionnel *Island* / *Shelter*, Dual App constructeur), qui exécutent l'APK officiel du Play Store sans aucune modification. Un utilitaire optionnel de préparation locale d'emplacement isolé existe également à titre de repli pour les appareils dépourvus de profils multiples natifs : il ajuste localement l'identifiant d'application et signe l'APK localement (ce qui modifie la signature locale du paquet et peut relever des règles d'intégrité client des CGU : privilégiez les profils natifs dès que votre appareil les propose). Évitez le Second Espace complet qui masque les autres fenêtres.
 2. **Affichages virtuels isolés (`--new-display`)** : Chaque session ouvre un affichage virtuel Android natif via `scrcpy` sur son propre port local (`127.0.0.1`), sans modifier les fichiers de jeu sur les serveurs.
 3. **Écran physique éteint & protection batterie** : L'option d'extinction de dalle (`--turn-screen-off`) et le bridage de charge à 80 % utilisent uniquement les commandes système Android standard pour préserver la batterie et éviter la surchauffe de votre matériel lors des longues sessions.
 

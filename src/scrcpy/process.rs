@@ -105,6 +105,82 @@ pub fn terminate_process_gracefully(pid: u32, max_wait_ms: u64) {
 pub fn terminate_process_gracefully(_pid: u32, _max_wait_ms: u64) {}
 
 #[cfg(windows)]
+pub fn terminate_pids_gracefully(pids: Vec<u32>, max_wait_ms: u64) {
+    use std::collections::HashSet;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
+
+    let targets: HashSet<u32> = pids.into_iter().filter(|&p| p > 1 && is_pid_alive(p)).collect();
+    if targets.is_empty() {
+        return;
+    }
+
+    struct BatchCloseCtx {
+        targets: HashSet<u32>,
+        posted_pids: HashSet<u32>,
+    }
+
+    unsafe extern "system" fn post_close_batch(hwnd: HWND, lparam: LPARAM) -> i32 {
+        unsafe {
+            let ctx = &mut *(lparam as *mut BatchCloseCtx);
+            let mut proc_id = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut proc_id);
+            if ctx.targets.contains(&proc_id) && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
+                ctx.posted_pids.insert(proc_id);
+            }
+            1
+        }
+    }
+
+    let mut ctx = BatchCloseCtx {
+        targets: targets.clone(),
+        posted_pids: HashSet::new(),
+    };
+    unsafe {
+        EnumWindows(Some(post_close_batch), &mut ctx as *mut _ as LPARAM);
+    }
+
+    for &pid in &targets {
+        if !ctx.posted_pids.contains(&pid) {
+            kill_process_by_pid(pid);
+        }
+    }
+
+    if !ctx.posted_pids.is_empty() && max_wait_ms > 0 {
+        let steps = (max_wait_ms / 25).max(1);
+        for _ in 0..steps {
+            if ctx.posted_pids.iter().all(|&pid| !is_pid_alive(pid)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    for pid in ctx.posted_pids {
+        if is_pid_alive(pid) {
+            kill_process_by_pid(pid);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn terminate_pids_gracefully(_pids: Vec<u32>, _max_wait_ms: u64) {}
+
+pub fn spawn_terminate_pids_gracefully(pids: Vec<u32>, max_wait_ms: u64) {
+    let valid: Vec<u32> = pids.into_iter().filter(|&p| p > 1).collect();
+    if valid.is_empty() {
+        return;
+    }
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(move || terminate_pids_gracefully(valid, max_wait_ms));
+    } else {
+        std::thread::spawn(move || terminate_pids_gracefully(valid, max_wait_ms));
+    }
+}
+
+#[cfg(windows)]
 pub fn trim_process_working_set() {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     unsafe {
@@ -301,16 +377,35 @@ impl ScrcpyManager {
         let physical_keyboard = self.is_physical_keyboard_enabled();
         let comfort = self.get_comfort_options();
 
-        // Terminate only this device's background screen-off keeper process to prevent resource contention
+        // Terminate only this device's background screen-off keeper process to prevent resource contention,
+        // remembering if the user had explicitly blanked the physical display beforehand (Choix 1).
         {
+            let ser_key = if serial.is_empty() {
+                self.default_serial
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone()
+                    .unwrap_or_default()
+            } else {
+                serial.to_string()
+            };
+            let was_screen_off = !self.is_device_mirror_active(&ser_key) && self.is_device_screen_off(&ser_key);
+            if was_screen_off && !ser_key.is_empty() {
+                self.rearm_screen_off_serials
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(ser_key);
+            }
             let mut off_guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            let mut pids_to_stop = Vec::new();
             if let Some(pid) = off_guard.remove(serial) {
-                kill_process_by_pid(pid);
+                pids_to_stop.push(pid);
             } else if off_guard.is_empty()
                 && let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
             {
-                kill_process_by_pid(pid);
+                pids_to_stop.push(pid);
             }
+            spawn_terminate_pids_gracefully(pids_to_stop, 150);
             self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(serial);
         }
 
@@ -351,7 +446,11 @@ impl ScrcpyManager {
             }
         }
         for a in args { cmd.arg(a); }
-        cmd.env("ADB", self.adb.absolute_adb_path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.env("ADB", self.adb.absolute_adb_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         let mut child: Child = cmd.spawn().with_context(|| format!("Failed to spawn scrcpy for {}", account_name))?;
         let child_pid_for_exit = child.id();

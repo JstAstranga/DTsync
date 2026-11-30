@@ -38,6 +38,14 @@ pub fn normalize_video_codec(codec: &str) -> &'static str {
     }
 }
 
+pub fn format_codec_label(codec: &str) -> &'static str {
+    match normalize_video_codec(codec) {
+        "h265" => "H.265",
+        "av1" => "AV1",
+        _ => "H.264",
+    }
+}
+
 pub fn normalize_audio_focus_mode(mode: &str) -> &'static str {
     match mode.trim().to_ascii_lowercase().as_str() {
         "active_only" | "active" | "focus" => "active_only",

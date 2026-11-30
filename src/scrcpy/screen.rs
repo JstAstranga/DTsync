@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use super::process::kill_process_by_pid;
+use super::process::{spawn_terminate_pids_gracefully, terminate_process_gracefully};
 use super::ScrcpyManager;
 
 #[cfg(windows)]
@@ -230,7 +230,7 @@ impl ScrcpyManager {
         if let Some(pid) = removed_pid.or(legacy_pid)
             && pid > 1
         {
-            kill_process_by_pid(pid);
+            spawn_terminate_pids_gracefully(vec![pid], 150);
         }
 
         // If mirror is active on this device, trigger Alt+o if screen is currently off
@@ -301,11 +301,7 @@ impl ScrcpyManager {
             }
             None
         };
-        if let Some(pid) = removed_pid.or(legacy_pid)
-            && pid > 1
-        {
-            kill_process_by_pid(pid);
-        }
+        let keeper_pid = removed_pid.or(legacy_pid).filter(|&p| p > 1);
         self.adb_screen_off_serials
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -319,6 +315,9 @@ impl ScrcpyManager {
 
         let adb_path = self.adb.adb_path.clone();
         move || {
+            if let Some(pid) = keeper_pid {
+                terminate_process_gracefully(pid, 150);
+            }
             let mut c = std::process::Command::new(&adb_path);
             #[cfg(windows)]
             {
@@ -420,7 +419,7 @@ impl ScrcpyManager {
             if let Some(pid) = had_pid
                 && pid > 1
             {
-                kill_process_by_pid(pid);
+                spawn_terminate_pids_gracefully(vec![pid], 150);
             }
             let _ = self.turn_tablet_screen_on(&ser);
             Ok(false) // Écran rallumé

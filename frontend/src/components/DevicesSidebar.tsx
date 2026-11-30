@@ -104,7 +104,7 @@ export const DevicesSidebar: React.FC = () => {
   };
   const [editingDeviceSerial, setEditingDeviceSerial] = useState<string | null>(null);
   const [editingDeviceText, setEditingDeviceText] = useState<string>('');
-  const [editingAccountUid, setEditingAccountUid] = useState<number | null>(null);
+  const [editingAccountKey, setEditingAccountKey] = useState<string | null>(null);
   const [editingAccountText, setEditingAccountText] = useState<string>('');
   const [draggedUid, setDraggedUid] = useState<number | null>(null);
   const [draggedDeviceSerial, setDraggedDeviceSerial] = useState<string | null>(null);
@@ -245,26 +245,29 @@ export const DevicesSidebar: React.FC = () => {
     setEditingDeviceSerial(null);
   };
 
-  const beginAccountEdit = (uid: number, currentTitle: string) => {
-    setEditingAccountUid(uid);
+  const beginAccountEdit = (scopedKey: string, currentTitle: string) => {
+    setEditingAccountKey(scopedKey);
     setEditingAccountText(currentTitle);
   };
 
   const commitAccountEdit = (uid: number, serial: string) => {
     const next = editingAccountText.trim();
-    setEditingAccountUid(null);
+    setEditingAccountKey(null);
     if (next) {
       saveAccountAlias(uid, next, serial);
     }
   };
 
-  const handleCardDrop = (targetUid: number, targetSerial: string) => {
+  const handleCardDrop = (targetUid: number, targetSerial: string, siblingUids: number[]) => {
     if (draggedUid === null || draggedDeviceSerial !== targetSerial || draggedUid === targetUid) {
       setDraggedUid(null);
       setDraggedDeviceSerial(null);
       return;
     }
-    const baseOrder = accountOrder.length > 0 ? [...accountOrder] : [0, 10, 13, 14];
+    const baseOrder = accountOrder.length > 0 ? [...accountOrder] : [...siblingUids];
+    for (const sUid of siblingUids) {
+      if (!baseOrder.includes(sUid)) baseOrder.push(sUid);
+    }
     if (!baseOrder.includes(draggedUid)) baseOrder.push(draggedUid);
     if (!baseOrder.includes(targetUid)) baseOrder.push(targetUid);
     const fromIdx = baseOrder.indexOf(draggedUid);
@@ -733,7 +736,7 @@ export const DevicesSidebar: React.FC = () => {
                           onDragOver={(e) => {
                             if (draggedDeviceSerial === dev.serial) e.preventDefault();
                           }}
-                          onDrop={() => handleCardDrop(uid, dev.serial)}
+                          onDrop={() => handleCardDrop(uid, dev.serial, siblingReadyUids)}
                           className={`account-card ${profileClass} ${
                             isRunning ? 'running' : ''
                           } rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-2 flex flex-col gap-1.5 transition-colors`}
@@ -834,7 +837,7 @@ export const DevicesSidebar: React.FC = () => {
                               )}
 
                               <div className="acc-title-wrapper min-w-0 flex items-center gap-1 flex-1">
-                                {editingAccountUid === uid ? (
+                                {editingAccountKey === scopedKey ? (
                                   <input
                                     id={`acc-title-${uid}`}
                                     type="text"
@@ -844,7 +847,7 @@ export const DevicesSidebar: React.FC = () => {
                                     onBlur={() => commitAccountEdit(uid, dev.serial)}
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') commitAccountEdit(uid, dev.serial);
-                                      if (e.key === 'Escape') setEditingAccountUid(null);
+                                      if (e.key === 'Escape') setEditingAccountKey(null);
                                     }}
                                     className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)]"
                                   />
@@ -852,7 +855,7 @@ export const DevicesSidebar: React.FC = () => {
                                   <button
                                     id={`acc-title-${uid}`}
                                     type="button"
-                                    onClick={() => beginAccountEdit(uid, aliasName)}
+                                    onClick={() => beginAccountEdit(scopedKey, aliasName)}
                                     aria-label={`${t('btn_edit_team', 'Modifier')} ${aliasName}`}
                                     className="acc-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
                                   >

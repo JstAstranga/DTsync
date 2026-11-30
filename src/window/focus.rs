@@ -11,9 +11,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetAncestor, GetForegroundWindow, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GA_ROOT,
+    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetAncestor, GetForegroundWindow,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, GA_ROOT,
     HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
 };
@@ -186,24 +186,51 @@ pub fn send_alt_o_to_mirror() -> bool {
     send_alt_o_to_mirror_for("")
 }
 
-unsafe fn get_root_window_title(hwnd: HWND) -> Option<String> {
-    if hwnd.is_null() { return None; }
-    unsafe {
-        let root = GetAncestor(hwnd, GA_ROOT);
-        let target = if !root.is_null() { root } else { hwnd };
-        let mut buf = [0u16; 512];
-        let read = GetWindowTextW(target, buf.as_mut_ptr(), 512);
-        if read > 0 {
-            Some(OsString::from_wide(&buf[..read as usize]).to_string_lossy().to_string())
-        } else {
-            None
-        }
+static MIRROR_PIDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<u32>>> =
+    std::sync::OnceLock::new();
+
+pub fn register_mirror_pid(pid: u32) {
+    if pid == 0 {
+        return;
     }
+    MIRROR_PIDS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(pid);
+}
+
+pub fn unregister_mirror_pid(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    if let Some(set) = MIRROR_PIDS.get() {
+        set.lock().unwrap_or_else(|p| p.into_inner()).remove(&pid);
+    }
+}
+
+pub fn is_registered_mirror_pid(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    MIRROR_PIDS
+        .get()
+        .and_then(|s| s.try_lock().ok().map(|guard| guard.contains(&pid)))
+        .unwrap_or(false)
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn is_mirror_window(hwnd: HWND) -> bool {
-    unsafe { get_root_window_title(hwnd).map(|t| is_mirror_title(&t)).unwrap_or(false) }
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let target = if !root.is_null() { root } else { hwnd };
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(target, &mut pid);
+        is_registered_mirror_pid(pid)
+    }
 }
 
 static MAIN_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -224,12 +251,10 @@ pub fn is_dtsync_window(hwnd: HWND) -> bool {
         }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(target, &mut pid);
-        if pid == std::process::id() && pid != 0 { return true; }
-        if let Some(t) = get_root_window_title(target)
-            && (t.contains("DTSync") || t.contains("Dofus Touch") || t.contains("DOFUS Touch") || t.contains("Miroir Tablette") || t.contains("Miroir Appareil")) {
-                return true;
-        }
-        false
+        pid != 0
+            && (pid == std::process::id()
+                || crate::window::placement::is_registered_game_pid(pid)
+                || is_registered_mirror_pid(pid))
     }
 }
 
@@ -336,8 +361,9 @@ fn focus_window_internal(hwnd: isize, keep_shift: bool) {
         let cur_thread = GetCurrentThreadId();
         let target_thread = GetWindowThreadProcessId(h, std::ptr::null_mut());
 
-        keybd_event(VK_MENU as u8, 0, 0, 0);
-        keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+        // Never inject VK_MENU (Alt) during focus switches: Shift+cycle would otherwise synthesize Alt+Shift
+        // and switch the Windows keyboard layout mid-combat.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
 
         if fg_thread != 0 && fg_thread != target_thread {
             AttachThreadInput(cur_thread, fg_thread, 1);
@@ -367,14 +393,14 @@ fn focus_window_internal(hwnd: isize, keep_shift: bool) {
 }
 
 static WIN11_COLORED_BORDERS_ENABLED: AtomicBool = AtomicBool::new(true);
-static LAST_SYNCED_FG_HWND: AtomicIsize = AtomicIsize::new(0);
+static LAST_SYNCED_FG_HWND: AtomicIsize = AtomicIsize::new(-1);
 type PipSavedRectMap =
     std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<isize, (i32, i32, i32, i32)>>>;
 static PIP_SAVED_RECTS: PipSavedRectMap = std::sync::OnceLock::new();
 
 pub fn set_win11_colored_borders(enabled: bool) {
     WIN11_COLORED_BORDERS_ENABLED.store(enabled, Ordering::Relaxed);
-    LAST_SYNCED_FG_HWND.store(0, Ordering::Relaxed);
+    LAST_SYNCED_FG_HWND.store(-1, Ordering::Relaxed);
     if !enabled {
         let mut all = list_game_windows();
         all.extend(list_mirror_windows());
@@ -465,7 +491,7 @@ pub fn sync_foreground_effects(fg_hwnd: isize) {
         0
     };
     let prev = LAST_SYNCED_FG_HWND.swap(root_fg, Ordering::Relaxed);
-    if prev == root_fg && root_fg != 0 {
+    if prev == root_fg {
         return;
     }
     sync_active_window_borders(root_fg);

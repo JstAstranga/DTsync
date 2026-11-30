@@ -496,11 +496,7 @@ pub(crate) async fn emit_vitals_snapshot(
     }
     let mut vitals = adb.get_vitals(serial).await;
     let bw = scrcpy.get_live_bandwidth_mbps();
-    let codec_label = if scrcpy.get_video_codec() == "h265" {
-        "H.265"
-    } else {
-        "H.264"
-    };
+    let codec_label = scrcpy::builder::format_codec_label(&scrcpy.get_video_codec());
     let target_mbps = scrcpy::builder::bitrate_mbps_for(
         *scrcpy.preset.lock().unwrap_or_else(|p| p.into_inner()),
         *scrcpy.display_preset.lock().unwrap_or_else(|p| p.into_inner()),

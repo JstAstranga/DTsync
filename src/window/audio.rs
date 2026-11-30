@@ -290,6 +290,66 @@ fn collect_all_scrcpy_window_pids(include_mirror: bool) -> HashSet<u32> {
     pids
 }
 
+#[cfg(windows)]
+#[derive(Clone, PartialEq, Eq)]
+struct AudioWorkerRequest {
+    sorted_pids: Vec<u32>,
+    active_arg: Option<u32>,
+    duck_pct: u32,
+}
+
+#[cfg(windows)]
+struct AudioWorkerState {
+    pending: Option<AudioWorkerRequest>,
+    sync_waiter: Option<std::sync::mpsc::SyncSender<()>>,
+}
+
+#[cfg(windows)]
+fn audio_worker_channel() -> &'static std::sync::Arc<(Mutex<AudioWorkerState>, std::sync::Condvar)> {
+    static CHAN: std::sync::OnceLock<std::sync::Arc<(Mutex<AudioWorkerState>, std::sync::Condvar)>> =
+        std::sync::OnceLock::new();
+    CHAN.get_or_init(|| {
+        let pair = std::sync::Arc::new((
+            Mutex::new(AudioWorkerState {
+                pending: None,
+                sync_waiter: None,
+            }),
+            std::sync::Condvar::new(),
+        ));
+        let pair_bg = pair.clone();
+        let _ = std::thread::Builder::new()
+            .name("dtsync-audio-focus".to_string())
+            .spawn(move || {
+                // Dedicated STA thread ensures CoInitializeEx(COINIT_APARTMENTTHREADED)
+                // never conflicts with Tokio/MTA workers (RPC_E_CHANGED_MODE).
+                let _com = CoInitGuard::enter();
+                let mut last_applied: Option<AudioWorkerRequest> = None;
+                loop {
+                    let (req_opt, waiter) = {
+                        let mut guard = pair_bg.0.lock().unwrap_or_else(|p| p.into_inner());
+                        while guard.pending.is_none() {
+                            guard = pair_bg.1.wait(guard).unwrap_or_else(|p| p.into_inner());
+                        }
+                        (guard.pending.take(), guard.sync_waiter.take())
+                    };
+                    if let Some(req) = req_opt
+                        && last_applied.as_ref() != Some(&req)
+                    {
+                        let pid_set: HashSet<u32> = req.sorted_pids.iter().copied().collect();
+                        let duck = (req.duck_pct as f32 / 100.0).clamp(0.0, 1.0);
+                        if apply_volumes_to_pids(&pid_set, req.active_arg, duck) {
+                            last_applied = Some(req);
+                        }
+                    }
+                    if let Some(tx) = waiter {
+                        let _ = tx.send(());
+                    }
+                }
+            });
+        pair
+    })
+}
+
 pub fn sync_game_audio_focus(fg_hwnd: isize) {
     let mode = get_audio_focus_mode();
     if mode == "off" {
@@ -331,16 +391,26 @@ pub fn sync_game_audio_focus(fg_hwnd: isize) {
             None
         };
 
-        // Wait: if user clicked dashboard or non-game window in active_only mode, duck all games smoothly
-        let duck_level = get_audio_duck_level();
+        let duck_pct = AUDIO_DUCK_LEVEL_PCT.load(Ordering::Relaxed);
         let active_arg = if mode == "active_only" && (fg_pid == 0 || !target_pids.contains(&fg_pid)) {
             Some(u32::MAX)
         } else {
             active_pid
         };
-        if apply_volumes_to_pids(&target_pids, active_arg, duck_level) {
-            HAS_DUCKED_AUDIO.store(true, Ordering::Relaxed);
+        let mut sorted_pids: Vec<u32> = target_pids.into_iter().collect();
+        sorted_pids.sort_unstable();
+        let req = AudioWorkerRequest {
+            sorted_pids,
+            active_arg,
+            duck_pct,
+        };
+        let pair = audio_worker_channel();
+        {
+            let mut guard = pair.0.lock().unwrap_or_else(|p| p.into_inner());
+            guard.pending = Some(req);
+            pair.1.notify_one();
         }
+        HAS_DUCKED_AUDIO.store(true, Ordering::Relaxed);
     }
 
     #[cfg(not(windows))]
@@ -352,7 +422,21 @@ pub fn restore_all_game_audio_volumes() {
     {
         let target_pids = collect_all_scrcpy_window_pids(true);
         if !target_pids.is_empty() {
-            let _ = apply_volumes_to_pids(&target_pids, None, 1.0);
+            let mut sorted_pids: Vec<u32> = target_pids.into_iter().collect();
+            sorted_pids.sort_unstable();
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let pair = audio_worker_channel();
+            {
+                let mut guard = pair.0.lock().unwrap_or_else(|p| p.into_inner());
+                guard.pending = Some(AudioWorkerRequest {
+                    sorted_pids,
+                    active_arg: None,
+                    duck_pct: 100,
+                });
+                guard.sync_waiter = Some(tx);
+                pair.1.notify_one();
+            }
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(250));
         }
         HAS_DUCKED_AUDIO.store(false, Ordering::Relaxed);
     }

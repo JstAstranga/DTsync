@@ -43,6 +43,7 @@ impl Default for WindowPlacements {
 static LAYOUT_PERSISTENCE_ENABLED: AtomicBool = AtomicBool::new(true);
 static AUTO_MAXIMIZE_ENABLED: AtomicBool = AtomicBool::new(false);
 static RESET_COOLDOWN: AtomicBool = AtomicBool::new(false);
+static PLACEMENT_RECORDER_STOP: AtomicBool = AtomicBool::new(false);
 static CACHED_PLACEMENTS: Mutex<Option<WindowPlacements>> = Mutex::new(None);
 static PLACEMENT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static PID_TO_DEVICE_USER: std::sync::OnceLock<Mutex<HashMap<u32, (String, u32)>>> =
@@ -62,6 +63,17 @@ pub fn unregister_pid_user(pid: u32) {
     if let Some(map) = PID_TO_DEVICE_USER.get() {
         map.lock().unwrap_or_else(|p| p.into_inner()).remove(&pid);
     }
+}
+
+/// Lock-free / non-blocking check for low-level Win32 hook callbacks (`WH_MOUSE_LL`/`WH_KEYBOARD_LL`).
+pub fn is_registered_game_pid(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    PID_TO_DEVICE_USER
+        .get()
+        .and_then(|m| m.try_lock().ok().map(|guard| guard.contains_key(&pid)))
+        .unwrap_or(false)
 }
 
 fn lookup_pid_user(pid: u32) -> Option<(String, u32)> {
@@ -543,9 +555,28 @@ pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
 
         if is_max {
             let (nx, ny, nw, nh) = if has_wp && (wp.rcNormalPosition.right - wp.rcNormalPosition.left) >= 200 {
+                // Convert WINDOWPLACEMENT workspace coordinates to virtual screen coordinates
+                // using rcWork - rcMonitor offset (handles top/left taskbars across monitors).
+                use windows_sys::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                let (dx, dy) = {
+                    let hmon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+                    if !hmon.is_null() {
+                        let mut mi: MONITORINFO = std::mem::zeroed();
+                        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                        if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                            (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top)
+                        } else {
+                            (0, 0)
+                        }
+                    } else {
+                        (0, 0)
+                    }
+                };
                 let w = (wp.rcNormalPosition.right - wp.rcNormalPosition.left) as u32;
                 let h = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top) as u32;
-                (wp.rcNormalPosition.left, wp.rcNormalPosition.top, w, h)
+                (wp.rcNormalPosition.left + dx, wp.rcNormalPosition.top + dy, w, h)
             } else {
                 (work_area.0, work_area.1, work_area.2, work_area.3)
             };
@@ -595,6 +626,12 @@ pub fn record_window_rect(hwnd: isize, account_key: &str) -> Option<WindowPlacem
 
 pub fn record_all_open_game_windows() {
     if !is_layout_persistence_enabled() {
+        return;
+    }
+    let has_tracked_pids = PID_TO_DEVICE_USER
+        .get()
+        .is_some_and(|m| !m.lock().unwrap_or_else(|p| p.into_inner()).is_empty());
+    if !has_tracked_pids {
         return;
     }
     if RESET_COOLDOWN.swap(false, Ordering::Relaxed) {
@@ -669,12 +706,20 @@ pub fn record_all_open_game_windows() {
     }
 }
 
+pub fn stop_periodic_placement_recorder() {
+    PLACEMENT_RECORDER_STOP.store(true, Ordering::Release);
+}
+
 pub fn start_periodic_placement_recorder() {
+    PLACEMENT_RECORDER_STOP.store(false, Ordering::Release);
     if let Err(e) = std::thread::Builder::new()
         .name("dtsync-window-placement-recorder".to_string())
         .spawn(|| {
-            loop {
+            while !PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
                 std::thread::sleep(std::time::Duration::from_millis(500));
+                if PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+                    break;
+                }
                 record_all_open_game_windows();
             }
         })

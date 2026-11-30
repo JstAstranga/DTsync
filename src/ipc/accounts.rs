@@ -28,11 +28,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             });
 
             ctx.rt_handle.spawn(async move {
-                let active_codec = if scrcpy_ref.get_video_codec() == "h265" {
-                    "H.265"
-                } else {
-                    "H.264"
-                };
+                let active_codec =
+                    crate::scrcpy::builder::format_codec_label(&scrcpy_ref.get_video_codec());
 
                 if let Some(uid) = uid_opt {
                     let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
@@ -752,11 +749,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             let proxy_ref = ctx.proxy.clone();
             let adb_ref = ctx.adb.clone();
             let paused_ref = ctx.paused_devices.clone();
-            let active_codec = if ctx.scrcpy.get_video_codec() == "h265" {
-                "H.265"
-            } else {
-                "H.264"
-            };
+            let active_codec =
+                crate::scrcpy::builder::format_codec_label(&ctx.scrcpy.get_video_codec());
 
             ctx.rt_handle.spawn(async move {
                 if team_id == "all" {
@@ -959,11 +953,14 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             .send_event(UserEvent::AccountState(m.user_id, false));
                     }
                     for s in touched_serials {
-                        let _ = ctx.scrcpy.stop_mirror(&s);
-                        let _ = ctx.scrcpy.power_off_tablet(&s);
+                        if !ctx.scrcpy.has_active_instance_on(&s) {
+                            let _ = ctx.scrcpy.stop_mirror(&s);
+                            let _ = ctx.scrcpy.power_off_tablet(&s);
+                        }
                     }
-                    crate::scrcpy::process::trim_process_working_set();
-                    let _ = ctx.proxy.send_event(UserEvent::MirrorState(false));
+                    let _ = ctx.proxy.send_event(UserEvent::MirrorState(
+                        ctx.scrcpy.is_mirror_active(),
+                    ));
                     let _ = ctx.proxy.send_event(UserEvent::Log(format!(
                         "[INFO] Équipe '{}' arrêtée.",
                         team.name

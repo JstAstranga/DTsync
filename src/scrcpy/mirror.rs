@@ -5,7 +5,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
 use super::builder::{self, extract_fps_value, DisplayModePreset, QualityPreset};
-use super::process::kill_process_by_pid;
+use super::process::{spawn_terminate_pids_gracefully, terminate_pids_gracefully};
 use super::ScrcpyManager;
 
 #[cfg(windows)]
@@ -72,16 +72,21 @@ impl ScrcpyManager {
         }
 
         // Terminate only this device's background screen-off keeper process to prevent dual scrcpy instances
-        {
+        let keeper_pids: Vec<u32> = {
+            let mut pids = Vec::new();
             let mut off_guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(pid) = off_guard.remove(&target_serial) {
-                kill_process_by_pid(pid);
+                pids.push(pid);
             } else if off_guard.is_empty()
                 && let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
             {
-                kill_process_by_pid(pid);
+                pids.push(pid);
             }
             self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
+            pids
+        };
+        if !keeper_pids.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || terminate_pids_gracefully(keeper_pids, 150)).await;
         }
 
         if !target_serial.is_empty() {
@@ -155,6 +160,7 @@ impl ScrcpyManager {
         };
 
         self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).insert(target_serial.clone(), pid);
+        crate::window::focus::register_mirror_pid(pid);
         self.assign_to_job(pid);
         *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
@@ -301,8 +307,10 @@ impl ScrcpyManager {
         let codec_watcher = video_codec.clone();
         let enc_flag_watch = encoder_unsupported;
 
+        let mirror_pid_watcher = pid;
         tokio::spawn(async move {
             let status = child.wait().await;
+            crate::window::focus::unregister_mirror_pid(mirror_pid_watcher);
             mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             scrcpy_mgr_watcher.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             let is_empty = mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
@@ -435,7 +443,8 @@ impl ScrcpyManager {
             self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).insert(ser.clone());
             self.mirror_retry_state.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
             if let Some(pid) = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser) {
-                kill_process_by_pid(pid);
+                crate::window::focus::unregister_mirror_pid(pid);
+                spawn_terminate_pids_gracefully(vec![pid], 220);
             }
             let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
             if is_empty {
@@ -461,9 +470,14 @@ impl ScrcpyManager {
                     }
                 }
             }
-            for (_, pid) in drained {
-                kill_process_by_pid(pid);
-            }
+            let mirror_pids: Vec<u32> = drained
+                .into_iter()
+                .map(|(_, pid)| {
+                    crate::window::focus::unregister_mirror_pid(pid);
+                    pid
+                })
+                .collect();
+            spawn_terminate_pids_gracefully(mirror_pids, 220);
             let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
             if is_empty {
                 *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;

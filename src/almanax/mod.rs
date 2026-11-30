@@ -314,6 +314,103 @@ pub fn fetch_day_html(date_str: &str) -> Result<String> {
     Ok(html)
 }
 
+/// Fetch and parse a single day asynchronously using Windows curl.exe
+pub async fn fetch_day_html_async(date_str: &str) -> Result<String> {
+    if !is_valid_almanax_date(date_str) {
+        anyhow::bail!("Format de date Almanax invalide: {}", date_str);
+    }
+    let url = format!("https://www.krosmoz.com/fr/almanax/{}?game=dofustouch", date_str);
+
+    let curl_path = std::env::var("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("System32").join("curl.exe"))
+        .ok()
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("curl.exe"));
+
+    let mut cmd = tokio::process::Command::new(curl_path);
+    cmd.args([
+        "-s",
+        "-f",
+        "-L",
+        "--max-time",
+        "10",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "-A",
+        USER_AGENT,
+        &url,
+    ])
+    .stdin(std::process::Stdio::null())
+    .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        cmd.output(),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("Délai dépassé pour l'Almanax ({})", date_str))?
+    .with_context(|| format!("Échec d'exécution de curl.exe pour l'Almanax ({})", date_str))?;
+
+    if !output.status.success() {
+        anyhow::bail!("curl.exe a retourné un code d'erreur {:?}", output.status.code());
+    }
+
+    let html = String::from_utf8_lossy(&output.stdout).to_string();
+    if html.is_empty() {
+        anyhow::bail!("Réponse HTML vide reçue pour l'Almanax ({})", date_str);
+    }
+
+    Ok(html)
+}
+
+/// Async bounded-concurrency Almanax fetcher (replaces blocking std::thread::scope pool)
+pub async fn fetch_almanax_days_async(dates: &[String]) -> Result<Vec<AlmanaxDay>> {
+    if dates.is_empty() {
+        anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
+    }
+
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut join_set = tokio::task::JoinSet::new();
+    for (offset, date_str) in dates.iter().cloned().enumerate() {
+        let permit_sem = sem.clone();
+        join_set.spawn(async move {
+            let Ok(_permit) = permit_sem.acquire_owned().await else {
+                return None;
+            };
+            match fetch_day_html_async(&date_str).await {
+                Ok(html) => match parse_touch_almanax_html(&html, &date_str, offset as i32) {
+                    Ok(day) => Some((offset, day)),
+                    Err(e) => {
+                        eprintln!("[Almanax] Erreur parsing date {}: {}", date_str, e);
+                        None
+                    }
+                },
+                Err(e) => {
+                    eprintln!("[Almanax] Erreur téléchargement date {}: {}", date_str, e);
+                    None
+                }
+            }
+        });
+    }
+
+    let mut pairs = Vec::with_capacity(dates.len());
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(Some(pair)) = res {
+            pairs.push(pair);
+        }
+    }
+
+    if pairs.is_empty() {
+        anyhow::bail!("Impossible de récupérer les données Almanax (aucune date valide).");
+    }
+    pairs.sort_by_key(|(idx, _)| *idx);
+    Ok(pairs.into_iter().map(|(_, day)| day).collect())
+}
+
 /// Fetch and parse multiple days concurrently using a bounded worker pool (up to 6 threads)
 pub fn fetch_almanax_days(dates: &[String]) -> Result<Vec<AlmanaxDay>> {
     if dates.is_empty() {

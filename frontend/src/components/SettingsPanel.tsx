@@ -225,6 +225,7 @@ export const SettingsPanel: React.FC = () => {
     deviceMirrorStates,
     deviceSourceFilter,
     toggleMirror,
+    toggleDeviceMirror,
     triggerPowerButton,
     triggerPurgeCache,
     triggerResetAdb,
@@ -554,7 +555,10 @@ export const SettingsPanel: React.FC = () => {
                 <button
                   id="codec-h264"
                   type="button"
-                  onClick={() => selectCodec('h264')}
+                  onClick={() => {
+                    setSelectedPresetName('');
+                    selectCodec('h264');
+                  }}
                   className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
                     videoCodec === 'h264'
                       ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
@@ -586,7 +590,10 @@ export const SettingsPanel: React.FC = () => {
                 <button
                   id="codec-h265"
                   type="button"
-                  onClick={() => selectCodec('h265')}
+                  onClick={() => {
+                    setSelectedPresetName('');
+                    selectCodec('h265');
+                  }}
                   className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
                     videoCodec === 'h265'
                       ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
@@ -618,7 +625,10 @@ export const SettingsPanel: React.FC = () => {
                 <button
                   id="codec-av1"
                   type="button"
-                  onClick={() => selectCodec('av1')}
+                  onClick={() => {
+                    setSelectedPresetName('');
+                    selectCodec('av1');
+                  }}
                   className={`p-2 rounded-lg border text-left cursor-pointer transition-colors ${
                     videoCodec === 'av1'
                       ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
@@ -706,7 +716,10 @@ export const SettingsPanel: React.FC = () => {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => selectPreset(item.id)}
+                      onClick={() => {
+                        setSelectedPresetName('');
+                        selectPreset(item.id);
+                      }}
                       className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors flex items-center justify-between gap-2 ${
                         active
                           ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
@@ -828,7 +841,10 @@ export const SettingsPanel: React.FC = () => {
                     <button
                       key={mode.id}
                       type="button"
-                      onClick={() => selectDisplayMode(mode.id)}
+                      onClick={() => {
+                        setSelectedPresetName('');
+                        selectDisplayMode(mode.id);
+                      }}
                       className={`${mode.cls} p-2.5 rounded-lg border text-left cursor-pointer transition-colors ${
                         active
                           ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
@@ -864,7 +880,10 @@ export const SettingsPanel: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setCameraZoom(opt.id)}
+                      onClick={() => {
+                        setSelectedPresetName('');
+                        setCameraZoom(opt.id);
+                      }}
                       className={`py-2 px-2 rounded-md border text-center cursor-pointer transition-colors ${
                         active
                           ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
@@ -1304,7 +1323,9 @@ export const SettingsPanel: React.FC = () => {
               <button
                 id="btn-mirror-maint"
                 type="button"
-                onClick={toggleMirror}
+                onClick={() =>
+                  maintMirrorTarget ? toggleDeviceMirror(maintMirrorTarget) : toggleMirror()
+                }
                 style={isMaintMirrorActive ? { borderColor: '#EF4444' } : undefined}
                 className={`btn-mirror ${
                   isMaintMirrorActive ? 'active' : ''

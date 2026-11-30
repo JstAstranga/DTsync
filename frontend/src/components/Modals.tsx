@@ -659,8 +659,10 @@ export const Modals: React.FC = () => {
                 </div>
                 <p className="text-[12.5px] text-[var(--text-secondary)] leading-[1.5]">
                   Android permet d&apos;ouvrir jusqu&apos;à 4 comptes côte à côte via le profil
-                  principal, le profil professionnel (Island / Shelter) et les applications isolées
-                  DTSync. Évitez le Second Espace complet qui masque les autres fenêtres.
+                  principal, le profil professionnel natif (Island / Shelter / Dual App) qui garde
+                  l&apos;APK Play Store 100 % intact (recommandé pour la conformité CGU), et, en
+                  repli, les emplacements isolés générés localement (identifiant/signature locale
+                  modifiés). Évitez le Second Espace complet qui masque les autres fenêtres.
                 </p>
               </div>
 

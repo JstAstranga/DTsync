@@ -5,7 +5,9 @@ use std::time::Duration;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
-use wry::WebViewBuilder;
+use wry::{WebContext, WebViewBuilder};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
 
 use dtsync::adb::{AdbClient, DeviceInfo, DeviceVitals};
 use dtsync::capture::CaptureManager;
@@ -82,7 +84,7 @@ fn main() -> anyhow::Result<()> {
         .with_window_icon(window_icon)
         .with_inner_size(tao::dpi::LogicalSize::new(1380.0, 800.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(1040.0, 580.0))
-        .with_visible(true)
+        .with_visible(false)
         .build(&event_loop) {
             Ok(w) => w,
             Err(e) => {
@@ -235,9 +237,19 @@ fn main() -> anyhow::Result<()> {
         last_mute_toggle_at: last_mute_toggle_at.clone(),
     };
 
-    // 5. Build WebView with zero white flash background and pre-injected settings
-    let webview = WebViewBuilder::new()
+    // 5. Build WebView with persistent UserDataFolder under %LOCALAPPDATA%\DTSync\WebView2
+    let webview_data_dir = if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        std::path::PathBuf::from(local_appdata).join("DTSync").join("WebView2")
+    } else {
+        std::env::temp_dir().join("DTSync_WebView2")
+    };
+    let _ = std::fs::create_dir_all(&webview_data_dir);
+    let mut web_context = WebContext::new(Some(webview_data_dir));
+
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_background_color((10, 15, 29, 255))
+        .with_browser_accelerator_keys(false)
+        .with_devtools(cfg!(debug_assertions))
         .with_initialization_script(format!(
             "window.__INITIAL_APP_SETTINGS__ = {};",
             initial_settings_json
@@ -1084,6 +1096,7 @@ fn main() -> anyhow::Result<()> {
                              rt_handle: &tokio::runtime::Handle,
                              loop_log_path: &std::path::PathBuf,
                              control_flow: &mut ControlFlow| {
+        window::placement::stop_periodic_placement_recorder();
         window::stop_global_input_hook();
         window::shutdown_tray_icon();
         window::audio::restore_all_game_audio_volumes();

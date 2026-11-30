@@ -359,4 +359,79 @@ describe('DTSync App rendered UI & accessibility', () => {
       win.chrome = prevChrome;
     }
   });
+
+  it('defers saved Wi-Fi auto-connect until first multiDevices snapshot and drains pre-mount queue without toggles', () => {
+    const win = window as unknown as {
+      __dtsyncQueue?: Array<[string, unknown[]]>;
+      chrome?: { webview?: { postMessage?: (raw: string) => void } };
+      updateSavedDevices?: (list: unknown[]) => void;
+      updateMultiDevices?: (list: unknown[]) => void;
+    };
+    const prevChrome = win.chrome;
+    const posted: Array<Record<string, unknown>> = [];
+    win.chrome = {
+      webview: {
+        postMessage: (raw: string) => {
+          try {
+            posted.push(JSON.parse(raw) as Record<string, unknown>);
+          } catch {
+            // ignore
+          }
+        },
+      },
+    };
+    win.__dtsyncQueue = [
+      ['updateBatteryProtectState', [true]],
+      ['updateMuteState', [true]],
+    ];
+
+    try {
+      render(<App />);
+
+      // Pre-mount battery/mute updates must not bounce back as toggle commands
+      expect(posted.some((p) => p.action === 'toggle_battery_protect')).toBe(false);
+      expect(posted.some((p) => p.action === 'toggle_mute')).toBe(false);
+      expect(posted.some((p) => p.action === 'set_app_setting')).toBe(false);
+
+      // Saved auto-connect arriving before multiDevices must NOT connect an already-online tablet
+      act(() => {
+        win.updateSavedDevices?.([
+          {
+            id: '192.168.1.99:5555',
+            name: 'Tab Online',
+            model: 'SM-T220',
+            ip: '192.168.1.99',
+            port: 5555,
+            connection_type: 'Wi-Fi',
+            last_seen: 1700000000,
+            auto_connect: true,
+          },
+        ]);
+      });
+      expect(posted.some((p) => p.action === 'connect_saved_device')).toBe(false);
+
+      act(() => {
+        win.updateMultiDevices?.([
+          {
+            serial: '192.168.1.99:5555',
+            model: 'SM-T220',
+            manufacturer: 'samsung',
+            form_factor: 'tablet',
+            connection_type: 'Wi-Fi',
+            is_connected: true,
+            is_mirror_active: false,
+            is_paused: false,
+            battery_percent: 80,
+            temperature_c: 31,
+            latency_ms: 8,
+            accounts: [],
+          },
+        ]);
+      });
+      expect(posted.some((p) => p.action === 'connect_saved_device')).toBe(false);
+    } finally {
+      win.chrome = prevChrome;
+      delete win.__dtsyncQueue;
+    }
+  });
 });

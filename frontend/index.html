@@ -228,9 +228,9 @@
       if (btn) btn.textContent = enabled ? '🔌 Déconnecter Wi-Fi' : '📶 Connexion Wi-Fi sans fil';
     }
     function toggleWifi() { sendAction('toggle_wifi_mode'); }
-    function updateBatteryProtectState(enabled) { _dtsyncQueueOrCall('toggleBatteryProtect', arguments); }
+    function updateBatteryProtectState(enabled) { _dtsyncQueueOrCall('updateBatteryProtectState', arguments); }
     function toggleBatteryProtect() { sendAction('toggle_battery_protect'); }
-    function updateMuteState(enabled) { _dtsyncQueueOrCall('toggleMute', arguments); }
+    function updateMuteState(enabled) { _dtsyncQueueOrCall('updateMuteState', arguments); }
     function toggleMute() { sendAction('toggle_mute'); }
     function triggerPowerButton() { sendAction('toggle_power_button'); }
     function triggerPurgeCache() { sendAction('purge_cache'); }
@@ -360,6 +360,12 @@
     window.updateAccountState = function() { _dtsyncQueueOrCall('updateAccountState', arguments); };
     window.updateLiveFps = function() { _dtsyncQueueOrCall('updateLiveFps', arguments); };
     window.updateActiveWindows = function() { _dtsyncQueueOrCall('updateActiveWindows', arguments); };
+    window.updateBatteryProtectState = updateBatteryProtectState;
+    window.updateMuteState = updateMuteState;
+    window.updateCaptureStatus = function() { _dtsyncQueueOrCall('updateCaptureStatus', arguments); };
+    window.updateUsbDebugStatus = function() { _dtsyncQueueOrCall('updateUsbDebugStatus', arguments); };
+    window.updateDiagnosticResult = function() { _dtsyncQueueOrCall('updateDiagnosticResult', arguments); };
+    window.updateAppUpdateAvailable = function() { _dtsyncQueueOrCall('updateAppUpdateAvailable', arguments); };
     window.updateAutoRotationState = updateAutoRotationState;
     window.initAppSettings = function() { _dtsyncQueueOrCall('initAppSettings', arguments); };
     window.appendLog = function() { _dtsyncQueueOrCall('appendLog', arguments); };

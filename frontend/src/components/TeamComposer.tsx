@@ -299,7 +299,7 @@ export const TeamComposer: React.FC = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                      anyMirrorActive ? 'bg-[var(--status-ok)]' : 'bg-[var(--text-muted)]'
+                      focusedMirrorActive ? 'bg-[var(--status-ok)]' : 'bg-[var(--text-muted)]'
                     }`}
                   />
                   <div className="min-w-0">
@@ -307,7 +307,7 @@ export const TeamComposer: React.FC = () => {
                       {primaryDisplayName}
                     </div>
                     <div className="text-[11px] text-[var(--text-secondary)]">
-                      {anyMirrorActive
+                      {focusedMirrorActive
                         ? t('zen_mirror_status_on', 'Miroir actif')
                         : t('zen_mirror_status_off', 'Miroir arrêté')}
                     </div>
@@ -410,7 +410,7 @@ export const TeamComposer: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => toggleRecording(false)}
+                    onClick={() => toggleRecording(false, focusedSerial || undefined)}
                     className={`h-8 px-3 rounded-md text-[12px] font-medium border flex items-center gap-1.5 cursor-pointer ${
                       captureStatus.is_recording
                         ? 'bg-red-500/15 border-red-500/50 text-red-300'

@@ -29,6 +29,7 @@ pub struct ScrcpyManager {
     pub screen_off_serials: Arc<Mutex<HashMap<String, u32>>>, // Serial -> keeper PID
     pub adb_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial ADB screen off state
     pub mirror_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial mirror screen off state
+    pub rearm_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Serials that had physical screen off prior to virtual display launch
     pub in_flight_launches: Arc<Mutex<std::collections::HashSet<(String, u32)>>>, // Guard against double-click concurrent launches
     pub user_stopped_mirrors: Arc<Mutex<std::collections::HashSet<String>>>, // Serials intentionally stopped by user
     pub mirror_retry_state: Arc<Mutex<HashMap<String, mirror::MirrorRetryTracker>>>, // Per-serial mirror crash backoff state
@@ -141,6 +142,7 @@ impl ScrcpyManager {
             screen_off_serials: Arc::new(Mutex::new(HashMap::new())),
             adb_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
             mirror_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            rearm_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
             in_flight_launches: Arc::new(Mutex::new(std::collections::HashSet::new())),
             user_stopped_mirrors: Arc::new(Mutex::new(std::collections::HashSet::new())),
             mirror_retry_state: Arc::new(Mutex::new(HashMap::new())),
@@ -475,6 +477,7 @@ impl ScrcpyManager {
                     let ser = serial.to_string();
                     let tx_opt = tx.clone();
                     let codec_label = codec_disp.to_string();
+                    let mgr_rearm = self.clone();
                     tokio::spawn(async move {
                         if let Some(ref t) = tx_opt {
                             let _ = t.send(format!("[AFFICHAGE] Affichage virtuel id={} créé pour Compte {} ({}). Lancement du jeu ({})...", disp_id, slot, pkg, codec_label)).await;
@@ -494,8 +497,31 @@ impl ScrcpyManager {
                             };
                             let _ = t.send(msg).await;
                         }
-                        // Trigger initial frame composition on virtual display to avoid Samsung AMOLED sleep
-                        let _ = adb.shell_async(&ser, &["input", "-d", &disp_id.to_string(), "tap", "200", "200"]).await;
+
+                        // Choix 1 (P1-1): Re-engage physical OLED screen-off after game launch ONLY if the user
+                        // had explicitly blanked the tablet beforehand and it is unlocked (never leave stayon stuck).
+                        let has_other_in_flight = mgr_rearm
+                            .in_flight_launches
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .iter()
+                            .any(|(s, _)| s == &ser);
+                        let should_rearm = !ser.is_empty()
+                            && !has_other_in_flight
+                            && !mgr_rearm.is_device_mirror_active(&ser)
+                            && mgr_rearm
+                                .rearm_screen_off_serials
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .remove(&ser);
+                        if should_rearm && !adb.is_device_locked(&ser).await {
+                            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                            if mgr_rearm.turn_tablet_screen_off(&ser).await.is_ok()
+                                && let Some(ref t) = tx_opt
+                            {
+                                let _ = t.send("[SCREEN_STATE] true".to_string()).await;
+                            }
+                        }
                     });
                 }
             }
@@ -640,7 +666,7 @@ impl ScrcpyManager {
             }
         }
         if let Some(pid) = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&key) {
-            process::kill_process_by_pid(pid);
+            process::spawn_terminate_pids_gracefully(vec![pid], 220);
         }
     }
 
@@ -702,15 +728,20 @@ impl ScrcpyManager {
     }
 
     pub fn stop_all(&self) {
-        let _ = self.stop_all_internal(true, true);
+        let (pids, _, _) = self.stop_all_internal(true, true);
+        process::spawn_terminate_pids_gracefully(pids, 220);
     }
 
     pub fn stop_all_on_exit(&self) {
-        let _ = self.stop_all_internal(false, true);
+        let (pids, _, _) = self.stop_all_internal(false, true);
+        process::terminate_pids_gracefully(pids, 220);
     }
 
     pub async fn stop_all_on_exit_async(&self) -> std::collections::HashSet<String> {
-        let (stop_handles, all_serials) = self.stop_all_internal(false, false);
+        let (pids, stop_handles, all_serials) = self.stop_all_internal(false, false);
+        if !pids.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || process::terminate_pids_gracefully(pids, 220)).await;
+        }
         for handle in stop_handles {
             let _ = handle.await;
         }
@@ -719,12 +750,14 @@ impl ScrcpyManager {
 
     fn stop_all_internal(
         &self,
-        trim_memory: bool,
+        _trim_memory: bool,
         fire_power_off: bool,
-    ) -> (Vec<tokio::task::JoinHandle<()>>, std::collections::HashSet<String>) {
+    ) -> (Vec<u32>, Vec<tokio::task::JoinHandle<()>>, std::collections::HashSet<String>) {
         crate::window::placement::record_all_open_game_windows();
         let mut all_serials: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut stop_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+        let mut pids_to_terminate: Vec<u32> = Vec::new();
+        self.rearm_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).clear();
         let mirror_entries: Vec<(String, u32)> = self
             .mirror_processes
             .lock()
@@ -745,7 +778,8 @@ impl ScrcpyManager {
             if !ser.is_empty() {
                 all_serials.insert(ser);
             }
-            process::kill_process_by_pid(pid);
+            crate::window::focus::unregister_mirror_pid(pid);
+            pids_to_terminate.push(pid);
         }
         self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).clear();
         let serial = self
@@ -768,7 +802,7 @@ impl ScrcpyManager {
         for ((ser, uid), pid) in dev_procs {
             had_active_procs = true;
             crate::window::placement::unregister_pid_user(pid);
-            process::kill_process_by_pid(pid);
+            pids_to_terminate.push(pid);
             if !ser.is_empty() {
                 all_serials.insert(ser.clone());
                 let (target_uid, pkg) = self.resolve_account_target(&ser, uid);
@@ -810,11 +844,11 @@ impl ScrcpyManager {
                 all_serials.insert(ser);
             }
             if pid > 1 {
-                process::kill_process_by_pid(pid);
+                pids_to_terminate.push(pid);
             }
         }
         if let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            process::kill_process_by_pid(pid);
+            pids_to_terminate.push(pid);
         }
         if fire_power_off {
             for ser in &all_serials {
@@ -824,9 +858,6 @@ impl ScrcpyManager {
         if self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
             *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
         }
-        if trim_memory {
-            process::trim_process_working_set();
-        }
-        (stop_handles, all_serials)
+        (pids_to_terminate, stop_handles, all_serials)
     }
 }

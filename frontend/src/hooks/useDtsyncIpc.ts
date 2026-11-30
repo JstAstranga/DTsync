@@ -38,7 +38,7 @@ import type {
   UsbDebugStatus,
   VideoCodecId,
 } from '../types/dtsync';
-import { postIpcAction, safeGetStorage, safeSetStorage } from '../utils/storage';
+import { hydrateLocalStorage, postIpcAction, safeGetStorage, safeSetStorage } from '../utils/storage';
 import { useI18n } from '../components/I18nProvider';
 
 export type ActiveModalId =
@@ -796,6 +796,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toastIdRef = useRef(0);
   const thermalWarnedRef = useRef(false);
   const startupAutoConnectDoneRef = useRef(false);
+  const multiDevicesArrivedRef = useRef(false);
+  const pendingSavedAutoConnectRef = useRef<SavedDevice[] | null>(null);
+  const startupAutoConnectTimerRef = useRef<number | null>(null);
   const lastFocusedBeforeModalRef = useRef<HTMLElement | null>(null);
   const wasDialogOpenRef = useRef(false);
 
@@ -1137,9 +1140,25 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       scopedAliasesRef.current = nextScoped;
       safeSetStorage('dtsync_scoped_account_aliases', JSON.stringify(nextScoped));
-      setAccountAliases((prev) => ({ ...prev, ...nextScoped }));
+      setAccountAliases((prev) => {
+        const next = { ...prev };
+        if (!clean) {
+          delete next[scopedKey];
+        } else {
+          next[scopedKey] = clean;
+        }
+        return next;
+      });
     } else {
-      setAccountAliases((prev) => ({ ...prev, [String(userId)]: clean }));
+      setAccountAliases((prev) => {
+        const next = { ...prev };
+        if (!clean) {
+          delete next[String(userId)];
+        } else {
+          next[String(userId)] = clean;
+        }
+        return next;
+      });
     }
     postIpcAction('save_account_alias', {
       user_id: userId,
@@ -1386,10 +1405,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setIsAutoTileAfterLaunch((prev) => {
       const next = !prev;
       safeSetStorage('dtsync_auto_tile_after_launch', String(next));
-      postIpcAction('set_app_setting', {
-        key: 'dtsync_auto_tile_after_launch',
-        value: String(next),
-      });
       return next;
     });
   }, []);
@@ -1422,7 +1437,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const serialized = JSON.stringify(next);
       safeSetStorage('dtsync_account_classes', serialized);
-      postIpcAction('set_app_setting', { key: 'dtsync_account_classes', value: serialized });
       postIpcAction('set_account_class', {
         user_id: uid,
         name: classId,
@@ -1443,7 +1457,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const serialized = JSON.stringify(next);
       safeSetStorage('dtsync_team_notes', serialized);
-      postIpcAction('set_app_setting', { key: 'dtsync_team_notes', value: serialized });
       return next;
     });
   }, []);
@@ -1662,7 +1675,16 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sendAction('set_preset', { preset: builtIn.preset });
         if (builtIn.codec) {
           setVideoCodec(builtIn.codec);
+          safeSetStorage('dtsync_video_codec', builtIn.codec);
           sendAction('set_video_codec', { codec: builtIn.codec });
+        }
+        if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+          postIpcAction('apply_config_all_devices', {
+            codec: builtIn.codec || liveRef.current.videoCodec,
+            preset: builtIn.preset,
+            mode: liveRef.current.displayMode,
+            zoom: liveRef.current.cameraZoom,
+          });
         }
         showToast(`Profil « ${builtIn.label} » appliqué`, 'success');
         return;
@@ -1670,19 +1692,32 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const data = customPresets[name];
       if (!data) return;
-      setQualityPreset(data.preset || name);
-      if (data.codec === 'h264' || data.codec === 'h265' || data.codec === 'av1') {
-        setVideoCodec(data.codec);
+      const nextPreset = (data.preset || name) as QualityPresetId;
+      const nextCodec: VideoCodecId =
+        data.codec === 'h264' || data.codec === 'h265' || data.codec === 'av1'
+          ? data.codec
+          : liveRef.current.videoCodec;
+      const nextMode = (data.mode || liveRef.current.displayMode) as DisplayModeId;
+      const nextZoom = data.zoom ? normalizeZoom(data.zoom) : liveRef.current.cameraZoom;
+      setQualityPreset(nextPreset);
+      setVideoCodec(nextCodec);
+      if (data.mode) setDisplayMode(nextMode);
+      if (data.zoom) setCameraZoomState(nextZoom);
+      sendAction('set_preset', { preset: nextPreset });
+      sendAction('set_video_codec', { codec: nextCodec });
+      sendAction('set_display_mode', { mode: nextMode });
+      if (data.zoom) sendAction('set_camera_zoom', { zoom: nextZoom });
+      if (liveRef.current.applyAllDevices && multiDevices.length > 1) {
+        postIpcAction('apply_config_all_devices', {
+          codec: nextCodec,
+          preset: nextPreset,
+          mode: nextMode,
+          zoom: nextZoom,
+        });
       }
-      if (data.mode) setDisplayMode(data.mode as DisplayModeId);
-      if (data.zoom) setCameraZoomState(normalizeZoom(data.zoom));
-      sendAction('set_preset', { preset: data.preset });
-      sendAction('set_video_codec', { codec: data.codec });
-      sendAction('set_display_mode', { mode: data.mode });
-      if (data.zoom) sendAction('set_camera_zoom', { zoom: normalizeZoom(data.zoom) });
       showToast(`Profil "${name}" appliqué`, 'success');
     },
-    [customPresets, sendAction, showToast],
+    [customPresets, multiDevices.length, sendAction, showToast],
   );
 
   const saveCustomPreset = useCallback(
@@ -2091,14 +2126,14 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (settings.dtsync_auto_tile_after_launch !== undefined) {
         const enabled = settings.dtsync_auto_tile_after_launch === 'true';
         setIsAutoTileAfterLaunch(enabled);
-        safeSetStorage('dtsync_auto_tile_after_launch', String(enabled));
+        hydrateLocalStorage('dtsync_auto_tile_after_launch', String(enabled));
       }
       if (settings.dtsync_team_notes) {
         try {
           const parsedNotes = JSON.parse(settings.dtsync_team_notes) as Record<string, string>;
           if (parsedNotes && typeof parsedNotes === 'object') {
             setTeamNotes(parsedNotes);
-            safeSetStorage('dtsync_team_notes', JSON.stringify(parsedNotes));
+            hydrateLocalStorage('dtsync_team_notes', JSON.stringify(parsedNotes));
           }
         } catch {
           // Ignore invalid JSON team notes
@@ -2109,7 +2144,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const parsedCls = JSON.parse(settings.dtsync_account_classes) as Record<string, string>;
           if (parsedCls && typeof parsedCls === 'object') {
             setAccountClasses(parsedCls);
-            safeSetStorage('dtsync_account_classes', JSON.stringify(parsedCls));
+            hydrateLocalStorage('dtsync_account_classes', JSON.stringify(parsedCls));
           }
         } catch {
           // Ignore invalid JSON account classes
@@ -2120,7 +2155,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (cycleRaw) {
         const parsed = parseSavedHotkey(cycleRaw, '²', 0xde);
         setCycleHotkey(parsed.name);
-        postIpcAction('set_cycle_hotkey', { vk: parsed.vk, key_name: parsed.name });
       }
 
       const slotDefaults: Array<[number, string, number]> = [
@@ -2150,9 +2184,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           settings[`krosmosync_slot_${slot}_hotkey`];
         const parsed = parseSavedHotkey(raw, defName, defVk);
         nextSlots[slot] = parsed.name;
-        if (raw) {
-          postIpcAction('set_slot_hotkey', { slot, vk: parsed.vk, key_name: parsed.name });
-        }
       });
       setSlotHotkeys(nextSlots);
     };
@@ -2242,12 +2273,45 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setAccountsDetected(Array.isArray(list) ? list : []);
     };
     win.updateAutoRotationState = (auto: boolean) => setIsAutoRotation(Boolean(auto));
+    const flushStartupAutoConnect = (
+      nextList: SavedDevice[],
+      connected: MultiDeviceItem[],
+      currentWifiIp: string,
+    ) => {
+      if (startupAutoConnectDoneRef.current || nextList.length === 0) return;
+      startupAutoConnectDoneRef.current = true;
+      pendingSavedAutoConnectRef.current = null;
+      if (startupAutoConnectTimerRef.current !== null) {
+        window.clearTimeout(startupAutoConnectTimerRef.current);
+        startupAutoConnectTimerRef.current = null;
+      }
+      nextList.forEach((dev) => {
+        if (!dev.auto_connect || !dev.ip) return;
+        const alreadyOnline =
+          (currentWifiIp && currentWifiIp === dev.ip) ||
+          connected.some(
+            (d) => d.is_connected && (d.serial === dev.id || d.serial.startsWith(`${dev.ip}:`)),
+          );
+        if (!alreadyOnline) {
+          postIpcAction('connect_saved_device', { ip: dev.ip, port: dev.port || 5555 });
+        }
+      });
+    };
+
     win.updateMultiDevices = (list: MultiDeviceItem[]) => {
       if ((win._isEditingDeviceName as boolean) === true) {
         return;
       }
       const arr = Array.isArray(list) ? list : [];
+      multiDevicesArrivedRef.current = true;
       setMultiDevices(arr);
+      if (pendingSavedAutoConnectRef.current) {
+        flushStartupAutoConnect(
+          pendingSavedAutoConnectRef.current,
+          arr,
+          liveRef.current.deviceInfo.wifi_ip || '',
+        );
+      }
       if (arr.length > 0) {
         setTargetDeviceSerial((prev) => prev || arr[0].serial);
       }
@@ -2287,17 +2351,27 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextList = Array.isArray(list) ? list : [];
       setSavedDevices(nextList);
       if (!startupAutoConnectDoneRef.current && nextList.length > 0) {
-        startupAutoConnectDoneRef.current = true;
-        const connected = liveRef.current.multiDevices;
-        nextList.forEach((dev) => {
-          if (!dev.auto_connect || !dev.ip) return;
-          const alreadyOnline = connected.some(
-            (d) => d.is_connected && (d.serial === dev.id || d.serial.startsWith(`${dev.ip}:`)),
+        if (multiDevicesArrivedRef.current) {
+          flushStartupAutoConnect(
+            nextList,
+            liveRef.current.multiDevices,
+            liveRef.current.deviceInfo.wifi_ip || '',
           );
-          if (!alreadyOnline) {
-            postIpcAction('connect_saved_device', { ip: dev.ip, port: dev.port || 5555 });
+        } else {
+          pendingSavedAutoConnectRef.current = nextList;
+          if (startupAutoConnectTimerRef.current === null) {
+            startupAutoConnectTimerRef.current = window.setTimeout(() => {
+              startupAutoConnectTimerRef.current = null;
+              if (pendingSavedAutoConnectRef.current) {
+                flushStartupAutoConnect(
+                  pendingSavedAutoConnectRef.current,
+                  liveRef.current.multiDevices,
+                  liveRef.current.deviceInfo.wifi_ip || '',
+                );
+              }
+            }, 2200);
           }
-        });
+        }
       }
     };
     win.updateTeamsList = (list: TeamPreset[]) => {
@@ -2492,6 +2566,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       0xde,
     );
     postIpcAction('set_cycle_hotkey', { vk: initCycle.vk, key_name: initCycle.name });
+    return () => {
+      if (startupAutoConnectTimerRef.current !== null) {
+        window.clearTimeout(startupAutoConnectTimerRef.current);
+        startupAutoConnectTimerRef.current = null;
+      }
+    };
   }, [
     appendLog,
     showToast,
@@ -2586,14 +2666,14 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const order = liveRef.current.accountOrder;
         if (order.length > 0) {
           sorted.sort((a, b) => {
-            const ia = order.indexOf(a.user_id ?? a.slot);
-            const ib = order.indexOf(b.user_id ?? b.slot);
+            const ia = order.indexOf(a.user_id ?? (a.slot - 1) * 10);
+            const ib = order.indexOf(b.user_id ?? (b.slot - 1) * 10);
             return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
           });
         }
         for (const acc of sorted) {
           orderedAccounts.push({
-            userId: acc.user_id ?? acc.slot,
+            userId: acc.user_id ?? (acc.slot - 1) * 10,
             slot: acc.slot,
             serial: dev.serial,
           });

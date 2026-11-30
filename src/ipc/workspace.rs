@@ -9,10 +9,10 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
             if let Some(c) = &msg.codec {
                 ctx.scrcpy.set_video_codec(c);
                 let _ = window::save_app_setting("dtsync_video_codec", c);
-                let label = if ctx.scrcpy.get_video_codec() == "h265" {
-                    "H.265 (HEVC)"
-                } else {
-                    "H.264 (AVC)"
+                let label = match scrcpy::builder::normalize_video_codec(&ctx.scrcpy.get_video_codec()) {
+                    "h265" => "H.265 (HEVC)",
+                    "av1" => "AV1",
+                    _ => "H.264 (AVC)",
                 };
                 let _ = ctx.proxy.send_event(UserEvent::Log(format!(
                     "[INFO] Codec vidéo réglé sur {}.",
@@ -297,10 +297,7 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                 }
 
                 let dates_clone = target_dates.clone();
-                match tokio::task::spawn_blocking(move || crate::almanax::fetch_almanax_days(&dates_clone))
-                    .await
-                    .unwrap_or_else(|e| Err(anyhow::anyhow!("Erreur thread Almanax : {}", e)))
-                {
+                match crate::almanax::fetch_almanax_days_async(&dates_clone).await {
                     Ok(days) => {
                         if let Ok(json_str) = serde_json::to_string(&days) {
                             // Never poison the daily cache with truncated/partial fetches when only 1-2 days succeeded.

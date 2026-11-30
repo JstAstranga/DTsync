@@ -16,6 +16,7 @@ use super::focus::{
 };
 
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static HOOK_STARTING: AtomicBool = AtomicBool::new(false);
 static HOOK_STOPPING: AtomicBool = AtomicBool::new(false);
 static HOOK_DONE_SYNC: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
 
@@ -247,7 +248,15 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
 
 pub fn start_global_input_hook() {
     HOOK_STOPPING.store(false, Ordering::Release);
+    if HOOK_THREAD_ID.load(Ordering::Acquire) != 0
+        || HOOK_STARTING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return;
+    }
     if HOOK_THREAD_ID.load(Ordering::Acquire) != 0 {
+        HOOK_STARTING.store(false, Ordering::Release);
         return;
     }
 
@@ -256,7 +265,7 @@ pub fn start_global_input_hook() {
         *done = false;
     }
 
-    let _ = std::thread::Builder::new()
+    let spawn_res = std::thread::Builder::new()
         .name("dtsync-global-input-hook".to_string())
         .spawn(|| unsafe {
             let mut msg = std::mem::zeroed();
@@ -264,6 +273,7 @@ pub fn start_global_input_hook() {
             PeekMessageW(&mut msg, std::ptr::null_mut(), WM_USER, WM_USER, PM_NOREMOVE);
             let tid = GetCurrentThreadId();
             HOOK_THREAD_ID.store(tid, Ordering::Release);
+            HOOK_STARTING.store(false, Ordering::Release);
 
             let mouse_hook = SetWindowsHookExW(
                 WH_MOUSE_LL,
@@ -294,12 +304,16 @@ pub fn start_global_input_hook() {
             }
 
             HOOK_THREAD_ID.store(0, Ordering::Release);
+            HOOK_STARTING.store(false, Ordering::Release);
             let pair = hook_done_pair();
             if let Ok(mut done) = pair.0.lock() {
                 *done = true;
                 pair.1.notify_all();
             }
         });
+    if spawn_res.is_err() {
+        HOOK_STARTING.store(false, Ordering::Release);
+    }
 }
 
 /// Immediately unregisters `WH_MOUSE_LL` and `WH_KEYBOARD_LL` before process teardown so

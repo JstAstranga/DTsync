@@ -56,7 +56,7 @@ export function safeGetStorage(key: string): string | null {
   return window.inMemoryStorage[key] ?? null;
 }
 
-export function safeSetStorage(key: string, value: string): void {
+export function hydrateLocalStorage(key: string, value: string): void {
   if (!window.inMemoryStorage) {
     window.inMemoryStorage = {};
   }
@@ -72,6 +72,9 @@ export function safeSetStorage(key: string, value: string): void {
   } catch {
     // Fallback to inMemoryStorage already populated above
   }
+}
 
+export function safeSetStorage(key: string, value: string): void {
+  hydrateLocalStorage(key, value);
   postIpcAction('save_app_setting', { key, value });
 }

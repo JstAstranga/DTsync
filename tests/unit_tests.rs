@@ -4398,6 +4398,42 @@ fn test_tablet2k_wide_black_bars_dpi_avoids_four_sided_letterboxing() {
     );
 }
 
+#[test]
+fn test_format_codec_label_and_no_unsolicited_tap_in_scrcpy_mod() {
+    use dtsync::scrcpy::builder::format_codec_label;
+
+    assert_eq!(format_codec_label("av1"), "AV1");
+    assert_eq!(format_codec_label("h265"), "H.265");
+    assert_eq!(format_codec_label("hevc"), "H.265");
+    assert_eq!(format_codec_label("h264"), "H.264");
+
+    let mod_src = include_str!("../src/scrcpy/mod.rs");
+    assert!(
+        !mod_src.contains(r#""tap", "200", "200""#),
+        "Virtual display launch must never emit unsolicited tap 200 200 (P1-4 ToS guard)"
+    );
+}
+
+#[test]
+fn test_register_mirror_and_game_pid_fast_paths() {
+    use dtsync::window::focus::{is_registered_mirror_pid, register_mirror_pid, unregister_mirror_pid};
+    use dtsync::window::placement::{is_registered_game_pid, register_pid_user, unregister_pid_user};
+
+    let fake_mirror_pid = 999_881;
+    let fake_game_pid = 999_882;
+    register_mirror_pid(fake_mirror_pid);
+    register_pid_user(fake_game_pid, "DEMO_USB_01", 0);
+
+    assert!(is_registered_mirror_pid(fake_mirror_pid));
+    assert!(is_registered_game_pid(fake_game_pid));
+
+    unregister_mirror_pid(fake_mirror_pid);
+    unregister_pid_user(fake_game_pid);
+
+    assert!(!is_registered_mirror_pid(fake_mirror_pid));
+    assert!(!is_registered_game_pid(fake_game_pid));
+}
+
 
 
 
