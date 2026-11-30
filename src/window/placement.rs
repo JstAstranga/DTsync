@@ -57,6 +57,7 @@ pub fn register_pid_user(pid: u32, serial: &str, user_id: u32) {
     map.lock()
         .unwrap_or_else(|p| p.into_inner())
         .insert(pid, (serial.to_string(), user_id));
+    super::audio::invalidate_audio_focus_cache();
 }
 
 pub fn unregister_pid_user(pid: u32) {
@@ -76,7 +77,7 @@ pub fn is_registered_game_pid(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-fn lookup_pid_user(pid: u32) -> Option<(String, u32)> {
+pub(crate) fn lookup_pid_user(pid: u32) -> Option<(String, u32)> {
     if pid == 0 {
         return None;
     }

@@ -25,12 +25,15 @@ pub struct ScrcpyManager {
     pub screen_off_pid: Arc<Mutex<Option<u32>>>,         // PID of scrcpy keeper holding tablet screen off
     pub adb_screen_is_off: Arc<Mutex<bool>>,             // Screen off observed via ADB power state (without keeper PID)
     pub mirror_processes: Arc<Mutex<HashMap<String, u32>>>, // Serial -> PID of device mirror process
+    pub allocated_mirror_ports: Arc<Mutex<HashMap<String, u16>>>, // Serial -> mirror port (27220..=27250)
     pub mirror_screen_off: Arc<Mutex<bool>>,             // Track if physical screen was turned off while mirror is active
     pub screen_off_serials: Arc<Mutex<HashMap<String, u32>>>, // Serial -> keeper PID
+    pub allocated_screen_off_ports: Arc<Mutex<HashMap<String, u16>>>, // Serial -> keeper port (27197..=27216)
     pub adb_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial ADB screen off state
     pub mirror_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Per-serial mirror screen off state
     pub rearm_screen_off_serials: Arc<Mutex<std::collections::HashSet<String>>>, // Serials that had physical screen off prior to virtual display launch
     pub in_flight_launches: Arc<Mutex<std::collections::HashSet<(String, u32)>>>, // Guard against double-click concurrent launches
+    pub user_stopped_instances: Arc<Mutex<std::collections::HashSet<(String, u32)>>>, // (serial, uid) intentionally stopped by user
     pub user_stopped_mirrors: Arc<Mutex<std::collections::HashSet<String>>>, // Serials intentionally stopped by user
     pub mirror_retry_state: Arc<Mutex<HashMap<String, mirror::MirrorRetryTracker>>>, // Per-serial mirror crash backoff state
     pub hidden_devices: Arc<Mutex<std::collections::HashSet<String>>>, // Serials removed/hidden by user while USB remains plugged
@@ -141,12 +144,15 @@ impl ScrcpyManager {
             screen_off_pid: Arc::new(Mutex::new(None)),
             adb_screen_is_off: Arc::new(Mutex::new(false)),
             mirror_processes: Arc::new(Mutex::new(HashMap::new())),
+            allocated_mirror_ports: Arc::new(Mutex::new(HashMap::new())),
             mirror_screen_off: Arc::new(Mutex::new(false)),
             screen_off_serials: Arc::new(Mutex::new(HashMap::new())),
+            allocated_screen_off_ports: Arc::new(Mutex::new(HashMap::new())),
             adb_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
             mirror_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
             rearm_screen_off_serials: Arc::new(Mutex::new(std::collections::HashSet::new())),
             in_flight_launches: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            user_stopped_instances: Arc::new(Mutex::new(std::collections::HashSet::new())),
             user_stopped_mirrors: Arc::new(Mutex::new(std::collections::HashSet::new())),
             mirror_retry_state: Arc::new(Mutex::new(HashMap::new())),
             hidden_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -604,6 +610,68 @@ impl ScrcpyManager {
         candidate
     }
 
+    pub fn allocate_mirror_port_for_device(&self, serial: &str) -> u16 {
+        let mut hash: u32 = 0;
+        for b in serial.bytes() {
+            hash = hash.wrapping_mul(31).wrapping_add(b as u32);
+        }
+        let procs = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner());
+        let mut ports = self
+            .allocated_mirror_ports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        ports.retain(|s, _| procs.get(s).is_some_and(|&pid| pid != 0));
+        if let Some(&existing) = ports.get(serial) {
+            return existing;
+        }
+        let used: std::collections::HashSet<u16> = ports
+            .iter()
+            .filter(|(s, _)| s.as_str() != serial)
+            .map(|(_, &p)| p)
+            .collect();
+        let band_len = 31u16; // 27220..=27250
+        let start = (hash % band_len as u32) as u16;
+        let mut chosen = 27220 + start;
+        for offset in 0..band_len {
+            let candidate = 27220 + ((start + offset) % band_len);
+            if !used.contains(&candidate) {
+                chosen = candidate;
+                break;
+            }
+        }
+        ports.insert(serial.to_string(), chosen);
+        chosen
+    }
+
+    pub fn allocate_screen_off_port_for_device(&self, serial: &str) -> u16 {
+        let base = screen::screen_off_port_for_serial(serial);
+        let procs = self
+            .screen_off_serials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut ports = self
+            .allocated_screen_off_ports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        ports.retain(|s, _| procs.get(s).is_some_and(|&pid| pid != 0));
+        let used: std::collections::HashSet<u16> = ports
+            .iter()
+            .filter(|(s, _)| s.as_str() != serial)
+            .map(|(_, &p)| p)
+            .collect();
+        let start = base.saturating_sub(27197);
+        let mut chosen = base;
+        for offset in 0..20u16 {
+            let candidate = 27197 + ((start + offset) % 20);
+            if !used.contains(&candidate) {
+                chosen = candidate;
+                break;
+            }
+        }
+        ports.insert(serial.to_string(), chosen);
+        chosen
+    }
+
     pub async fn sync_clone_package_for_slot(&self, serial: &str, user_id: u32) {
         if serial.is_empty() || !(2..=4).contains(&user_id) {
             return;
@@ -654,23 +722,56 @@ impl ScrcpyManager {
         }
     }
 
-    pub fn stop_device_instance(&self, serial: &str, user_id: u32) {
-        crate::window::placement::record_all_open_game_windows();
+    fn stop_device_instance_inner(
+        &self,
+        serial: &str,
+        user_id: u32,
+        record_placements: bool,
+    ) -> Option<u32> {
+        if record_placements {
+            crate::window::placement::record_all_open_game_windows();
+        }
         let key = (serial.to_string(), user_id);
-        self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+        self.user_stopped_instances
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key.clone());
+        self.active_device_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&key);
         let keep_game_on_close = self.get_comfort_options().keep_game_on_close;
         if !serial.is_empty() && !keep_game_on_close {
             let adb = self.adb.clone();
             let ser = serial.to_string();
             let (target_uid, pkg) = self.resolve_account_target(&ser, user_id);
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move { let _ = adb.stop_package(&ser, target_uid, &pkg).await; });
+                handle.spawn(async move {
+                    let _ = adb.stop_package(&ser, target_uid, &pkg).await;
+                });
             } else {
                 let _ = self.adb.stop_dofus_sync(serial, target_uid);
             }
         }
-        if let Some(pid) = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&key) {
-            self.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+        if let Some(pid) = self
+            .active_device_processes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&key)
+        {
+            self.allocated_device_ports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&key);
+            crate::window::placement::unregister_pid_user(pid);
+            Some(pid)
+        } else {
+            None
+        }
+    }
+
+    pub fn stop_device_instance(&self, serial: &str, user_id: u32) {
+        if let Some(pid) = self.stop_device_instance_inner(serial, user_id, true) {
             process::spawn_terminate_pids_gracefully(vec![pid], 220);
         }
     }
@@ -682,8 +783,14 @@ impl ScrcpyManager {
             let dev_procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
             dev_procs.keys().filter(|k| k.0 == serial).cloned().collect()
         };
+        let mut pids = Vec::with_capacity(keys_to_remove.len());
         for (ser, uid) in keys_to_remove {
-            self.stop_device_instance(&ser, uid);
+            if let Some(pid) = self.stop_device_instance_inner(&ser, uid, false) {
+                pids.push(pid);
+            }
+        }
+        if !pids.is_empty() {
+            process::spawn_terminate_pids_gracefully(pids, 220);
         }
         let _ = self.power_off_tablet(serial);
         process::trim_process_working_set();
@@ -725,8 +832,14 @@ impl ScrcpyManager {
                 }
             }
         } else {
+            let mut pids = Vec::with_capacity(matching_keys.len());
             for (ser, uid) in matching_keys {
-                self.stop_device_instance(&ser, uid);
+                if let Some(pid) = self.stop_device_instance_inner(&ser, uid, false) {
+                    pids.push(pid);
+                }
+            }
+            if !pids.is_empty() {
+                process::spawn_terminate_pids_gracefully(pids, 220);
             }
         }
 
@@ -810,6 +923,14 @@ impl ScrcpyManager {
         let keep_game_on_close = self.get_comfort_options().keep_game_on_close;
         for ((ser, uid), pid) in dev_procs {
             had_active_procs = true;
+            self.user_stopped_instances
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert((ser.clone(), uid));
+            self.allocated_device_ports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&(ser.clone(), uid));
             crate::window::placement::unregister_pid_user(pid);
             pids_to_terminate.push(pid);
             if !ser.is_empty() {

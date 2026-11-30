@@ -429,12 +429,11 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 };
                 if class_id.is_empty() {
                     class_map.remove(&key);
-                    class_map.remove(&uid.to_string());
+                    if explicit_ser.is_none() {
+                        class_map.remove(&uid.to_string());
+                    }
                 } else {
                     class_map.insert(key, class_id.to_string());
-                    if explicit_ser.is_some() {
-                        class_map.insert(uid.to_string(), class_id.to_string());
-                    }
                 }
                 if let Ok(json) = serde_json::to_string(&class_map) {
                     let _ = window::save_app_setting("dtsync_account_classes", &json);
@@ -457,7 +456,19 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             true
         }
         "toggle_pip" => {
-            match window::focus::toggle_active_or_account_pip(msg.user_id, msg.enabled) {
+            let slot_override = msg.user_id.map(|uid| {
+                let explicit_ser = msg
+                    .device_serial
+                    .as_deref()
+                    .or(msg.serial.as_deref())
+                    .unwrap_or_default();
+                ctx.scrcpy.get_account_slot_for_device(explicit_ser, uid) as u32
+            });
+            match window::focus::toggle_active_or_account_pip_with_slot(
+                msg.user_id,
+                slot_override,
+                msg.enabled,
+            ) {
                 Ok(is_pip) => {
                     let _ = ctx.proxy.send_event(UserEvent::Log(if is_pip {
                         "[ACTION] Mode Mini-Fenêtre (PiP) activé.".into()

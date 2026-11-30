@@ -1535,7 +1535,10 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                             combined.contains("successfully paired") || combined.contains("already paired")
                         });
 
-                    if is_paired && run_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    if is_paired
+                        && run_flag.load(std::sync::atomic::Ordering::Relaxed)
+                        && seq_flag.load(std::sync::atomic::Ordering::SeqCst) == my_seq
+                    {
                         let _ = proxy_task
                             .send_event(UserEvent::QrPairingStatus("connecting".to_string()));
                         let mut connect_port = 5555u16;
@@ -1569,6 +1572,11 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                             }
                         }
 
+                        if !run_flag.load(std::sync::atomic::Ordering::Relaxed)
+                            || seq_flag.load(std::sync::atomic::Ordering::SeqCst) != my_seq
+                        {
+                            return;
+                        }
                         let endpoint = format!("{}:{}", target_ip, connect_port);
                         scrcpy_task.unhide_device(&endpoint);
                         match adb_task.connect_wifi_endpoint(&endpoint).await {
@@ -1603,7 +1611,9 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                                 let _ = proxy_task.send_event(UserEvent::QrPairingStatus("error".to_string()));
                             }
                         }
-                    } else if run_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    } else if run_flag.load(std::sync::atomic::Ordering::Relaxed)
+                        && seq_flag.load(std::sync::atomic::Ordering::SeqCst) == my_seq
+                    {
                         let _ = proxy_task.send_event(UserEvent::QrPairingStatus("error".to_string()));
                     }
                 }

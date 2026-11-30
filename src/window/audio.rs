@@ -1,11 +1,16 @@
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 static AUDIO_FOCUS_MODE: Mutex<String> = Mutex::new(String::new());
 static AUDIO_DUCK_LEVEL_PCT: AtomicU32 = AtomicU32::new(20);
 static HAS_DUCKED_AUDIO: AtomicBool = AtomicBool::new(false);
+static AUDIO_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn invalidate_audio_focus_cache() {
+    AUDIO_GENERATION.fetch_add(1, Ordering::AcqRel);
+}
 
 pub fn set_audio_focus_mode(mode: &str) {
     let norm = crate::scrcpy::builder::normalize_audio_focus_mode(mode);
@@ -56,9 +61,9 @@ struct CoInitGuard {
 
 #[cfg(windows)]
 impl CoInitGuard {
-    fn enter() -> Self {
-        use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-        let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+    fn enter_mta() -> Self {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
         // S_OK (0) or S_FALSE (1) require matching CoUninitialize()
         Self {
             needs_uninit: hr == 0 || hr == 1,
@@ -117,25 +122,11 @@ impl Drop for ComPtr {
 }
 
 #[cfg(windows)]
-fn apply_volumes_to_pids(
-    target_pids: &HashSet<u32>,
-    active_pid: Option<u32>,
-    duck_level: f32,
-) -> bool {
+fn create_device_enumerator() -> Option<ComPtr> {
     use windows_sys::core::GUID;
-    use windows_sys::Win32::Media::Audio::{eMultimedia, eRender, MMDeviceEnumerator};
+    use windows_sys::Win32::Media::Audio::MMDeviceEnumerator;
     use windows_sys::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-
-    if target_pids.is_empty() {
-        return false;
-    }
-
     const IID_IMMDEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
-    const IID_IAUDIO_SESSION_MANAGER2: GUID = GUID::from_u128(0x77aa99a0_1bd6_484f_8bc7_2c654c9a9b6f);
-    const IID_IAUDIO_SESSION_CONTROL2: GUID = GUID::from_u128(0xbfb7ff88_7239_4fc9_8fa2_07c950be9c6d);
-    const IID_ISIMPLE_AUDIO_VOLUME: GUID = GUID::from_u128(0x87ce5498_68d6_44e5_9215_6da47ef883d8);
-
-    let _co = CoInitGuard::enter();
 
     let mut enum_raw: *mut c_void = std::ptr::null_mut();
     let hr = unsafe {
@@ -147,10 +138,31 @@ fn apply_volumes_to_pids(
             &mut enum_raw,
         )
     };
-    if hr < 0 || enum_raw.is_null() {
+    if hr >= 0 && !enum_raw.is_null() {
+        Some(ComPtr(enum_raw))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn apply_volumes_to_pids(
+    enumerator: &ComPtr,
+    target_pids: &HashSet<u32>,
+    active_pid: Option<u32>,
+    duck_level: f32,
+) -> bool {
+    use windows_sys::core::GUID;
+    use windows_sys::Win32::Media::Audio::{eMultimedia, eRender};
+    use windows_sys::Win32::System::Com::CLSCTX_ALL;
+
+    if target_pids.is_empty() {
         return false;
     }
-    let enumerator = ComPtr(enum_raw);
+
+    const IID_IAUDIO_SESSION_MANAGER2: GUID = GUID::from_u128(0x77aa99a0_1bd6_484f_8bc7_2c654c9a9b6f);
+    const IID_IAUDIO_SESSION_CONTROL2: GUID = GUID::from_u128(0xbfb7ff88_7239_4fc9_8fa2_07c950be9c6d);
+    const IID_ISIMPLE_AUDIO_VOLUME: GUID = GUID::from_u128(0x87ce5498_68d6_44e5_9215_6da47ef883d8);
 
     // IMMDeviceEnumerator::GetDefaultAudioEndpoint (vtable slot 4)
     type GetDefaultEndpointFn =
@@ -286,12 +298,13 @@ struct AudioWorkerRequest {
     sorted_pids: Vec<u32>,
     active_arg: Option<u32>,
     duck_pct: u32,
+    generation: u64,
 }
 
 #[cfg(windows)]
 struct AudioWorkerState {
     pending: Option<AudioWorkerRequest>,
-    sync_waiter: Option<std::sync::mpsc::SyncSender<()>>,
+    sync_waiters: Vec<std::sync::mpsc::SyncSender<()>>,
 }
 
 #[cfg(windows)]
@@ -302,7 +315,7 @@ fn audio_worker_channel() -> &'static std::sync::Arc<(Mutex<AudioWorkerState>, s
         let pair = std::sync::Arc::new((
             Mutex::new(AudioWorkerState {
                 pending: None,
-                sync_waiter: None,
+                sync_waiters: Vec::new(),
             }),
             std::sync::Condvar::new(),
         ));
@@ -310,28 +323,36 @@ fn audio_worker_channel() -> &'static std::sync::Arc<(Mutex<AudioWorkerState>, s
         let _ = std::thread::Builder::new()
             .name("dtsync-audio-focus".to_string())
             .spawn(move || {
-                // Dedicated STA thread ensures CoInitializeEx(COINIT_APARTMENTTHREADED)
-                // never conflicts with Tokio/MTA workers (RPC_E_CHANGED_MODE).
-                let _com = CoInitGuard::enter();
+                // Dedicated MTA worker keeps Core Audio COM agile across default device switches without a hidden STA pump.
+                let _co = CoInitGuard::enter_mta();
+                let mut enumerator = create_device_enumerator();
                 let mut last_applied: Option<AudioWorkerRequest> = None;
                 loop {
-                    let (req_opt, waiter) = {
+                    let (req_opt, waiters) = {
                         let mut guard = pair_bg.0.lock().unwrap_or_else(|p| p.into_inner());
                         while guard.pending.is_none() {
                             guard = pair_bg.1.wait(guard).unwrap_or_else(|p| p.into_inner());
                         }
-                        (guard.pending.take(), guard.sync_waiter.take())
+                        (
+                            guard.pending.take(),
+                            std::mem::take(&mut guard.sync_waiters),
+                        )
                     };
                     if let Some(req) = req_opt
                         && last_applied.as_ref() != Some(&req)
                     {
-                        let pid_set: HashSet<u32> = req.sorted_pids.iter().copied().collect();
-                        let duck = (req.duck_pct as f32 / 100.0).clamp(0.0, 1.0);
-                        if apply_volumes_to_pids(&pid_set, req.active_arg, duck) {
-                            last_applied = Some(req);
+                        if enumerator.is_none() {
+                            enumerator = create_device_enumerator();
+                        }
+                        if let Some(ref enum_ptr) = enumerator {
+                            let pid_set: HashSet<u32> = req.sorted_pids.iter().copied().collect();
+                            let duck = (req.duck_pct as f32 / 100.0).clamp(0.0, 1.0);
+                            if apply_volumes_to_pids(enum_ptr, &pid_set, req.active_arg, duck) {
+                                last_applied = Some(req);
+                            }
                         }
                     }
-                    if let Some(tx) = waiter {
+                    for tx in waiters {
                         let _ = tx.send(());
                     }
                 }
@@ -408,6 +429,7 @@ pub fn sync_game_audio_focus_with_windows(
             sorted_pids,
             active_arg,
             duck_pct,
+            generation: AUDIO_GENERATION.load(Ordering::Acquire),
         };
         let pair = audio_worker_channel();
         {
@@ -437,8 +459,9 @@ pub fn restore_all_game_audio_volumes() {
                     sorted_pids,
                     active_arg: None,
                     duck_pct: 100,
+                    generation: AUDIO_GENERATION.load(Ordering::Acquire),
                 });
-                guard.sync_waiter = Some(tx);
+                guard.sync_waiters.push(tx);
                 pair.1.notify_one();
             }
             let _ = rx.recv_timeout(std::time::Duration::from_millis(250));

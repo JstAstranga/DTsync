@@ -4715,4 +4715,59 @@ fn test_wave1_security_hardening_invariants() {
     assert!(oauth_src.contains("replace_pending_oauth_restore"));
 }
 
+#[test]
+fn test_mirror_and_screen_off_port_allocation_avoids_collisions() {
+    let adb = dtsync::adb::AdbClient {
+        adb_path: std::path::PathBuf::from("adb.exe"),
+    };
+    let mgr = dtsync::scrcpy::ScrcpyManager::new(adb).expect("ScrcpyManager::new");
+
+    // Pre-mark two colliding/active serials in mirror_processes & screen_off_serials
+    {
+        let mut mirrors = mgr.mirror_processes.lock().unwrap();
+        mirrors.insert("TAB_1".to_string(), 1001);
+        mirrors.insert("TAB_2".to_string(), 1002);
+    }
+    let p_m1 = mgr.allocate_mirror_port_for_device("TAB_1");
+    let p_m2 = mgr.allocate_mirror_port_for_device("TAB_2");
+    assert!((27220..=27250).contains(&p_m1));
+    assert!((27220..=27250).contains(&p_m2));
+    assert_ne!(p_m1, p_m2, "Concurrent device mirrors must never share a port");
+
+    {
+        let mut keepers = mgr.screen_off_serials.lock().unwrap();
+        keepers.insert("TAB_1".to_string(), 2001);
+        keepers.insert("TAB_2".to_string(), 2002);
+    }
+    let p_k1 = mgr.allocate_screen_off_port_for_device("TAB_1");
+    let p_k2 = mgr.allocate_screen_off_port_for_device("TAB_2");
+    assert!((27197..=27216).contains(&p_k1));
+    assert!((27197..=27216).contains(&p_k2));
+    assert_ne!(p_k1, p_k2, "Concurrent screen-off keepers must never share a port");
+}
+
+#[test]
+fn test_wave2_hooks_audio_and_lifecycle_invariants() {
+    let hooks_src = include_str!("../src/window/hooks.rs");
+    let audio_src = include_str!("../src/window/audio.rs");
+    let builder_src = include_str!("../src/scrcpy/builder.rs");
+    let process_src = include_str!("../src/scrcpy/process.rs");
+    let mirror_src = include_str!("../src/scrcpy/mirror.rs");
+    let tray_src = include_str!("../src/window/tray.rs");
+    let tiling_src = include_str!("../src/window/tiling.rs");
+
+    assert!(hooks_src.contains("GetAsyncKeyState"));
+    assert!(hooks_src.contains("ensure_hook_worker"));
+    assert!(audio_src.contains("COINIT_MULTITHREADED"));
+    assert!(audio_src.contains("sync_waiters"));
+    assert!(audio_src.contains("invalidate_audio_focus_cache"));
+    assert!(builder_src.contains("get_placement_for_device_user(serial, user_id)"));
+    assert!(process_src.contains("user_stopped_instances"));
+    assert!(mirror_src.contains("stderr_handle"));
+    assert!(tray_src.contains("NIM_MODIFY"));
+    assert!(tiling_src.contains("HWND_NOTOPMOST"));
+    assert!(tiling_src.contains("clear_all_pip_states"));
+}
+
+
 

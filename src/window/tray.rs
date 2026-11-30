@@ -43,6 +43,8 @@ pub fn set_tray_lang(lang: &str) {
         _ => 0,
     };
     TRAY_LANG.store(code, Ordering::Relaxed);
+    #[cfg(windows)]
+    win_impl::refresh_tray_tooltip();
 }
 
 fn tray_labels() -> (&'static str, &'static str, &'static str, &'static str) {
@@ -81,7 +83,8 @@ mod win_impl {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows_sys::Win32::UI::Shell::{
-        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
@@ -464,6 +467,26 @@ mod win_impl {
             });
         if spawn_res.is_err() {
             TRAY_STARTING.store(false, Ordering::Release);
+        }
+    }
+
+    pub fn refresh_tray_tooltip() {
+        let hwnd_val = TRAY_HWND.load(Ordering::Acquire);
+        if hwnd_val == 0 {
+            return;
+        }
+        unsafe {
+            let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hWnd = hwnd_val as HWND;
+            nid.uID = 1;
+            nid.uFlags = NIF_TIP;
+            let (_, _, _, s_tip) = tray_labels();
+            let tip: Vec<u16> = s_tip.encode_utf16().collect();
+            for (i, ch) in tip.iter().take(nid.szTip.len().saturating_sub(1)).enumerate() {
+                nid.szTip[i] = *ch;
+            }
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 

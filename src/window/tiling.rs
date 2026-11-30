@@ -143,10 +143,11 @@ pub fn calculate_tile_layout_workarea(
 
 #[cfg(windows)]
 pub fn tile_focus_vignettes() -> usize {
-    use super::focus::list_game_windows;
+    use super::focus::{clear_all_pip_states, list_game_windows};
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, SetWindowPos, ShowWindow, SW_RESTORE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        GetForegroundWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
+        SW_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     };
 
     let mut games = list_game_windows();
@@ -161,6 +162,7 @@ pub fn tile_focus_vignettes() -> usize {
         games.insert(0, active);
     }
 
+    clear_all_pip_states();
     let (wx, wy, ww, wh) = get_window_monitor_work_area(games[0].0);
     let count = games.len();
     for (idx, (hwnd_val, _)) in games.iter().enumerate() {
@@ -170,14 +172,17 @@ pub fn tile_focus_vignettes() -> usize {
             ShowWindow(hwnd, SW_RESTORE);
             SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                HWND_NOTOPMOST,
                 wx + rx,
                 wy + ry,
                 w as i32,
                 h as i32,
-                SWP_NOZORDER | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
+    }
+    unsafe {
+        SetForegroundWindow(games[0].0 as HWND);
     }
     count
 }
@@ -211,10 +216,11 @@ pub fn get_window_monitor_work_area(hwnd_val: isize) -> (i32, i32, u32, u32) {
 
 #[cfg(windows)]
 pub fn tile_all_game_windows() -> usize {
-    use super::focus::list_game_windows;
+    use super::focus::{clear_all_pip_states, list_game_windows};
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, ShowWindow, SW_RESTORE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        GetForegroundWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
+        SW_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     };
 
     let games = list_game_windows();
@@ -222,6 +228,14 @@ pub fn tile_all_game_windows() -> usize {
         return 0;
     }
 
+    let prev_fg = unsafe { GetForegroundWindow() } as isize;
+    let restore_fg = games
+        .iter()
+        .find(|(h, _)| *h == prev_fg)
+        .map(|(h, _)| *h)
+        .unwrap_or(games[0].0);
+
+    clear_all_pip_states();
     let (wx, wy, ww, wh) = get_window_monitor_work_area(games[0].0);
     let count = games.len();
 
@@ -232,14 +246,17 @@ pub fn tile_all_game_windows() -> usize {
             ShowWindow(hwnd, SW_RESTORE);
             SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                HWND_NOTOPMOST,
                 x,
                 y,
                 w as i32,
                 h as i32,
-                SWP_NOZORDER | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
+    }
+    unsafe {
+        SetForegroundWindow(restore_fg as HWND);
     }
 
     count

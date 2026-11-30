@@ -64,8 +64,8 @@ enum HookAction {
 
 static HOOK_WORKER_TX: OnceLock<SyncSender<HookAction>> = OnceLock::new();
 
-fn dispatch_hook_action(action: HookAction) {
-    let tx = HOOK_WORKER_TX.get_or_init(|| {
+fn ensure_hook_worker() -> &'static SyncSender<HookAction> {
+    HOOK_WORKER_TX.get_or_init(|| {
         let (sender, receiver) = mpsc::sync_channel::<HookAction>(16);
         let _ = std::thread::Builder::new()
             .name("dtsync-hook-focus-worker".to_string())
@@ -88,8 +88,11 @@ fn dispatch_hook_action(action: HookAction) {
                 }
             });
         sender
-    });
-    let _ = tx.try_send(action);
+    })
+}
+
+fn dispatch_hook_action(action: HookAction) {
+    let _ = ensure_hook_worker().try_send(action);
 }
 
 // Customizable cycle hotkey VK code (default: 0xDE = '²' on French AZERTY)
@@ -180,13 +183,13 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
         let vk = kbd.vkCode;
 
         let ctrl_down = unsafe {
-            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) as u16 & 0x8000) != 0
+            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x11) as u16 & 0x8000) != 0
         };
         let shift_down = unsafe {
-            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) as u16 & 0x8000) != 0
+            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) as u16 & 0x8000) != 0
         };
         let alt_down = unsafe {
-            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x12) as u16 & 0x8000) != 0
+            (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x12) as u16 & 0x8000) != 0
         };
 
         if let Some(qa) = is_quick_shortcut_match(vk, ctrl_down, shift_down, alt_down) {
@@ -225,7 +228,7 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
             if !is_mirror && (is_game_or_dashboard_active() || is_dtsync_window(hwnd_under_cursor)) {
                 if is_cycle {
                     let shift_down = unsafe {
-                        (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) as u16 & 0x8000) != 0
+                        (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) as u16 & 0x8000) != 0
                     };
                     if shift_down {
                         dispatch_hook_action(HookAction::CyclePrevKeepShift);
@@ -247,6 +250,22 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
 }
 
 pub fn start_global_input_hook() {
+    let _ = ensure_hook_worker();
+    let pair = hook_done_pair();
+    if let Ok(mut done) = pair.0.lock() {
+        let deadline = std::time::Duration::from_millis(150);
+        while !*done && HOOK_THREAD_ID.load(Ordering::Acquire) == 0 {
+            let (guard, timeout_res) = pair
+                .1
+                .wait_timeout(done, deadline)
+                .unwrap_or_else(|p| p.into_inner());
+            done = guard;
+            if timeout_res.timed_out() {
+                break;
+            }
+        }
+    }
+
     HOOK_STOPPING.store(false, Ordering::Release);
     if HOOK_THREAD_ID.load(Ordering::Acquire) != 0
         || HOOK_STARTING
@@ -260,7 +279,6 @@ pub fn start_global_input_hook() {
         return;
     }
 
-    let pair = hook_done_pair();
     if let Ok(mut done) = pair.0.lock() {
         *done = false;
     }

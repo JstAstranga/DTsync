@@ -119,7 +119,8 @@ impl ScrcpyManager {
         let physical_keyboard = self.is_physical_keyboard_enabled();
         let comfort = self.get_comfort_options();
 
-        let args = builder::build_mirror_args_with_options(
+        let mirror_port = self.allocate_mirror_port_for_device(&target_serial);
+        let args = builder::build_mirror_args_with_options_and_port(
             &target_serial,
             preset,
             &video_codec,
@@ -127,6 +128,7 @@ impl ScrcpyManager {
             physical_keyboard,
             is_locked,
             &comfort,
+            Some(mirror_port),
         );
 
         let mut cmd = Command::new(&self.scrcpy_path);
@@ -260,7 +262,7 @@ impl ScrcpyManager {
         let ser_err = target_serial.clone();
         let enc_flag_err = encoder_unsupported.clone();
 
-        if let Some(err) = stderr {
+        let stderr_handle = stderr.map(|err| {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(err).lines();
                 while let Ok(Some(line)) = reader.next_line().await {
@@ -285,8 +287,8 @@ impl ScrcpyManager {
                         }
                     }
                 }
-            });
-        }
+            })
+        });
 
         if let Some(out) = stdout {
             tokio::spawn(async move {
@@ -319,38 +321,51 @@ impl ScrcpyManager {
             let status = child.wait().await;
             crate::window::focus::unregister_mirror_pid(mirror_pid_watcher);
             mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
+            scrcpy_mgr_watcher
+                .allocated_mirror_ports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&serial_watcher);
             scrcpy_mgr_watcher.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             let is_empty = mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
             if is_empty {
                 *scrcpy_mgr_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
             }
+            if let Some(h) = stderr_handle {
+                let _ = tokio::time::timeout(tokio::time::Duration::from_millis(250), h).await;
+            }
             let was_user_stopped = scrcpy_mgr_watcher.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             let exit_code = status.as_ref().ok().and_then(|s| s.code());
             let is_clean_exit = was_user_stopped || exit_code == Some(0);
 
-            if !is_clean_exit && codec_watcher != "h264" {
-                tokio::time::sleep(tokio::time::Duration::from_millis(80)).await;
-                if enc_flag_watch.load(std::sync::atomic::Ordering::Acquire) {
-                    scrcpy_mgr_watcher
-                        .mirror_retry_state
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .remove(&serial_watcher);
-                    let still_connected = serial_watcher.is_empty()
-                        || scrcpy_mgr_watcher
-                            .adb
-                            .list_devices_async()
-                            .await
-                            .map(|devs| devs.iter().any(|d| d.serial == serial_watcher))
-                            .unwrap_or(false);
-                    if still_connected
-                        && let Ok(()) = Box::pin(
-                            scrcpy_mgr_watcher.launch_mirror(&serial_watcher, log_tx_watcher.clone()),
-                        )
+            if !is_clean_exit && codec_watcher != "h264"
+                && enc_flag_watch.load(std::sync::atomic::Ordering::Acquire)
+            {
+                scrcpy_mgr_watcher
+                    .mirror_retry_state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&serial_watcher);
+                let still_connected = serial_watcher.is_empty()
+                    || scrcpy_mgr_watcher
+                        .adb
+                        .list_devices_async()
                         .await
-                    {
-                        return;
-                    }
+                        .map(|devs| devs.iter().any(|d| d.serial == serial_watcher))
+                        .unwrap_or(false);
+                let stopped_now = scrcpy_mgr_watcher
+                    .user_stopped_mirrors
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .contains(&serial_watcher);
+                if still_connected
+                    && !stopped_now
+                    && let Ok(()) = Box::pin(
+                        scrcpy_mgr_watcher.launch_mirror(&serial_watcher, log_tx_watcher.clone()),
+                    )
+                    .await
+                {
+                    return;
                 }
             }
 

@@ -400,7 +400,7 @@ pub fn build_instance_args_with_options(
 
     // Window Layout Persistence: check if persistence is enabled and a saved placement exists
     let saved_placement = if crate::window::placement::is_layout_persistence_enabled() {
-        crate::window::placement::get_placement_for_user(user_id)
+        crate::window::placement::get_placement_for_device_user(serial, user_id)
             .or_else(|| crate::window::placement::get_placement_for_account(account_name))
     } else {
         None
@@ -451,6 +451,29 @@ pub fn build_mirror_args_with_options(
     physical_keyboard: bool,
     is_locked: bool,
     comfort: &ScrcpyComfortOptions,
+) -> Vec<String> {
+    build_mirror_args_with_options_and_port(
+        serial,
+        preset,
+        video_codec,
+        display_preset,
+        physical_keyboard,
+        is_locked,
+        comfort,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_mirror_args_with_options_and_port(
+    serial: &str,
+    preset: QualityPreset,
+    video_codec: &str,
+    display_preset: DisplayModePreset,
+    physical_keyboard: bool,
+    is_locked: bool,
+    comfort: &ScrcpyComfortOptions,
+    port_override: Option<u16>,
 ) -> Vec<String> {
     let dev_label = if serial.is_empty() { "Tablette".to_string() } else { serial.to_string() };
     let window_title = format!("DTSync - Miroir ({})", dev_label);
@@ -519,7 +542,11 @@ pub fn build_mirror_args_with_options(
     args.push("--legacy-paste".to_string());
     push_common_comfort_args(&mut args, comfort, true, serial);
     args.push("--print-fps".to_string());
-    args.push("--port=27220:27250".to_string());
+    if let Some(p) = port_override {
+        args.push(format!("--port={}", p));
+    } else {
+        args.push("--port=27220:27250".to_string());
+    }
 
     args
 }

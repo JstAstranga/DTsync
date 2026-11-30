@@ -144,6 +144,7 @@ pub fn register_tracked_window(hwnd: isize, pid: u32, is_mirror: bool) {
                 pid,
             },
         );
+        super::audio::invalidate_audio_focus_cache();
     }
     #[cfg(not(windows))]
     let _ = (pid, is_mirror);
@@ -707,18 +708,32 @@ pub fn poll_foreground_window_sync() {
     sync_foreground_effects(fg);
 }
 
+pub fn clear_all_pip_states() {
+    if let Some(map) = PIP_SAVED_RECTS.get() {
+        map.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
+}
+
 pub fn toggle_active_or_account_pip(user_id: Option<u32>, enabled: Option<bool>) -> anyhow::Result<bool> {
+    toggle_active_or_account_pip_with_slot(user_id, None, enabled)
+}
+
+pub fn toggle_active_or_account_pip_with_slot(
+    user_id: Option<u32>,
+    slot_override: Option<u32>,
+    enabled: Option<bool>,
+) -> anyhow::Result<bool> {
     let games = list_game_windows();
     let mirrors = list_mirror_windows();
     let fg = unsafe { GetForegroundWindow() } as isize;
     let target_hwnd = if let Some(uid) = user_id {
-        let slot = match uid {
+        let slot = slot_override.unwrap_or(match uid {
             0 | 1 => 1,
             2 | 10 => 2,
             3 | 13 | 999 => 3,
             4 | 150 => 4,
             other => other,
-        };
+        });
         let tag = format!("(F{})", slot);
         games
             .iter()
@@ -896,12 +911,7 @@ pub fn update_game_window_titles_order_with_classes(
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
-            SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-            GWL_EXSTYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, SetWindowTextW};
 
         let windows = list_game_windows();
         if windows.is_empty() {
@@ -938,12 +948,14 @@ pub fn update_game_window_titles_order_with_classes(
             })
         };
 
-        // Map each user ID to its matching HWND before updating any titles
-        let mut uid_to_hwnd: std::collections::HashMap<u32, HWND> = std::collections::HashMap::new();
+        // Map each user ID to its matching HWND and PID before updating any titles
+        let mut uid_to_hwnd: std::collections::HashMap<u32, (HWND, u32)> = std::collections::HashMap::new();
         for &uid in order.iter() {
             let alias = aliases.get(&uid).map(|s| s.as_str()).unwrap_or("");
             if let Some(hwnd) = find_window_for_uid(uid, alias) {
-                uid_to_hwnd.insert(uid, hwnd);
+                let mut proc_id = 0u32;
+                unsafe { GetWindowThreadProcessId(hwnd, &mut proc_id); }
+                uid_to_hwnd.insert(uid, (hwnd, proc_id));
             }
         }
 
@@ -959,8 +971,18 @@ pub fn update_game_window_titles_order_with_classes(
                 13 => "Clone 2".to_string(),
                 other => format!("User {}", other),
             });
+            let scoped_serial = uid_to_hwnd
+                .get(&uid)
+                .and_then(|&(_, proc_id)| super::placement::lookup_pid_user(proc_id))
+                .map(|(ser, _)| ser);
             let class_tag = classes
-                .and_then(|map| map.get(&uid.to_string()))
+                .and_then(|map| {
+                    scoped_serial
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .and_then(|ser| map.get(&format!("{}:{}", ser, uid)))
+                        .or_else(|| map.get(&uid.to_string()))
+                })
                 .map(|cid| class_display_label(cid))
                 .filter(|lbl| !lbl.is_empty());
             let new_title = if let Some(c_lbl) = class_tag {
@@ -969,7 +991,7 @@ pub fn update_game_window_titles_order_with_classes(
                 format!("DTSync - {} (F{})", alias, slot)
             };
 
-            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
+            if let Some(&(hwnd, _)) = uid_to_hwnd.get(&uid) {
                 let mut wide: Vec<u16> = new_title.encode_utf16().collect();
                 wide.push(0);
                 unsafe {
@@ -984,86 +1006,159 @@ pub fn update_game_window_titles_order_with_classes(
             }
         }
 
-        // Re-order taskbar tabs: cycle in exact slot order (Slot 1, Slot 2, Slot 3)
-        // In Windows 11 Shell, stripping WS_EX_APPWINDOW and applying WS_EX_TOOLWINDOW
-        // detaches the window from the Taskbar completely. Then re-applying WS_EX_APPWINDOW
-        // and showing in sequence re-inserts the taskbar buttons in physical order [ F1 ] [ F2 ] [ F3 ]!
-        let fg = unsafe { GetForegroundWindow() };
-
-        struct HiddenWindowsRestoreGuard {
-            entries: Vec<(HWND, isize)>,
-        }
-        impl Drop for HiddenWindowsRestoreGuard {
-            fn drop(&mut self) {
-                for &(hwnd, orig_style) in &self.entries {
-                    unsafe {
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_style);
-                        SetWindowPos(
-                            hwnd,
-                            0 as _,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                        );
-                        ShowWindow(hwnd, SW_SHOWNA);
-                    }
-                }
-            }
-        }
-
-        // 1. Unregister all game windows from the taskbar (with RAII restore guard against unwinds)
-        let mut hidden_guard = HiddenWindowsRestoreGuard {
-            entries: Vec::with_capacity(order.len()),
-        };
-        for &uid in order.iter() {
-            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
-                unsafe {
-                    let orig_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    hidden_guard.entries.push((hwnd, orig_style));
-                    ShowWindow(hwnd, SW_HIDE);
-                    let tool_style = (orig_style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool_style);
-                    SetWindowPos(hwnd, 0 as _, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-                }
-            }
-        }
-
-        // Short yield to allow Windows Shell message queue to process taskbar button detachment
-        std::thread::sleep(std::time::Duration::from_millis(30));
-
-        // 2. Re-register windows in exact slot order (Slot 1, Slot 2, Slot 3)
-        for &uid in order.iter() {
-            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
-                unsafe {
-                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let app_style = (style & !(WS_EX_TOOLWINDOW as isize)) | (WS_EX_APPWINDOW as isize);
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, app_style);
-                    SetWindowPos(hwnd, 0 as _, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-                    ShowWindow(hwnd, SW_SHOWNA);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        }
-        hidden_guard.entries.clear();
-
-        // 3. Restore active foreground window so focus isn't lost
-        if !fg.is_null() && unsafe { IsWindowVisible(fg) } != 0 {
-            unsafe {
-                SetForegroundWindow(fg);
-            }
-        }
-
-        // 4. Align Z-order on desktop: apply HWND_TOP from last to first so slot 1 is top
-        for &uid in order.iter().rev() {
-            if let Some(&hwnd) = uid_to_hwnd.get(&uid) {
-                unsafe {
-                    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
-            }
+        let ordered_hwnds: Vec<isize> = order
+            .iter()
+            .filter_map(|uid| uid_to_hwnd.get(uid).map(|&(h, _)| h as isize))
+            .collect();
+        if ordered_hwnds.len() > 1 {
+            enqueue_taskbar_reorder(ordered_hwnds);
         }
     }
+}
+
+#[cfg(windows)]
+fn enqueue_taskbar_reorder(ordered_hwnds: Vec<isize>) {
+    use std::sync::mpsc::{self, SyncSender};
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOP, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
+        WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+
+    static REORDER_TX: OnceLock<SyncSender<Vec<isize>>> = OnceLock::new();
+    let tx = REORDER_TX.get_or_init(|| {
+        let (sender, receiver) = mpsc::sync_channel::<Vec<isize>>(4);
+        let _ = std::thread::Builder::new()
+            .name("dtsync-taskbar-reorder".to_string())
+            .spawn(move || {
+                while let Ok(mut batch) = receiver.recv() {
+                    while let Ok(newer) = receiver.try_recv() {
+                        batch = newer;
+                    }
+                    let fg = unsafe { GetForegroundWindow() };
+
+                    struct HiddenWindowsRestoreGuard {
+                        entries: Vec<(HWND, isize)>,
+                    }
+                    impl Drop for HiddenWindowsRestoreGuard {
+                        fn drop(&mut self) {
+                            for &(hwnd, orig_style) in &self.entries {
+                                unsafe {
+                                    if IsWindow(hwnd) == 0 {
+                                        continue;
+                                    }
+                                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_style);
+                                    SetWindowPos(
+                                        hwnd,
+                                        0 as _,
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        SWP_NOMOVE
+                                            | SWP_NOSIZE
+                                            | SWP_NOZORDER
+                                            | SWP_NOACTIVATE
+                                            | SWP_FRAMECHANGED,
+                                    );
+                                    ShowWindow(hwnd, SW_SHOWNA);
+                                }
+                            }
+                        }
+                    }
+
+                    let mut hidden_guard = HiddenWindowsRestoreGuard {
+                        entries: Vec::with_capacity(batch.len()),
+                    };
+                    for &h_val in &batch {
+                        let hwnd = h_val as HWND;
+                        if unsafe { IsWindow(hwnd) == 0 } {
+                            continue;
+                        }
+                        unsafe {
+                            let orig_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                            hidden_guard.entries.push((hwnd, orig_style));
+                            ShowWindow(hwnd, SW_HIDE);
+                            let tool_style = (orig_style | WS_EX_TOOLWINDOW as isize)
+                                & !(WS_EX_APPWINDOW as isize);
+                            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool_style);
+                            SetWindowPos(
+                                hwnd,
+                                0 as _,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE
+                                    | SWP_NOSIZE
+                                    | SWP_NOZORDER
+                                    | SWP_NOACTIVATE
+                                    | SWP_FRAMECHANGED,
+                            );
+                        }
+                    }
+
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+
+                    for &h_val in &batch {
+                        let hwnd = h_val as HWND;
+                        if unsafe { IsWindow(hwnd) == 0 } {
+                            continue;
+                        }
+                        unsafe {
+                            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                            let app_style = (style & !(WS_EX_TOOLWINDOW as isize))
+                                | (WS_EX_APPWINDOW as isize);
+                            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, app_style);
+                            SetWindowPos(
+                                hwnd,
+                                0 as _,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE
+                                    | SWP_NOSIZE
+                                    | SWP_NOZORDER
+                                    | SWP_NOACTIVATE
+                                    | SWP_FRAMECHANGED,
+                            );
+                            ShowWindow(hwnd, SW_SHOWNA);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    hidden_guard.entries.clear();
+
+                    if !fg.is_null() && unsafe { IsWindowVisible(fg) } != 0 {
+                        unsafe {
+                            SetForegroundWindow(fg);
+                        }
+                    }
+
+                    for &h_val in batch.iter().rev() {
+                        let hwnd = h_val as HWND;
+                        if unsafe { IsWindow(hwnd) == 0 } {
+                            continue;
+                        }
+                        unsafe {
+                            SetWindowPos(
+                                hwnd,
+                                HWND_TOP,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
+                    }
+                }
+            });
+        sender
+    });
+    let _ = tx.try_send(ordered_hwnds);
 }
 
 #[cfg(not(windows))]

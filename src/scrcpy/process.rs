@@ -281,6 +281,10 @@ impl ScrcpyManager {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
         let instance_key = (serial.to_string(), user_id);
+        self.user_stopped_instances
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&instance_key);
         let already_running = {
             let mut dev_procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
             let mut ports = self.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner());
@@ -532,6 +536,37 @@ impl ScrcpyManager {
         let stderr = child.stderr.take();
         let encoder_unsupported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
+        // Stderr monitoring spawned before exit watcher so watcher can await flush without fixed sleep
+        let mgr_err = self.clone();
+        let ser_err = serial.to_string();
+        let tx_err = log_tx.clone();
+        let enc_flag_err = encoder_unsupported.clone();
+        let stderr_handle = stderr.map(|err| {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(err).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    if mgr_err
+                        .check_and_mark_unsupported_encoder(&line, &ser_err, &tx_err)
+                        .await
+                        .is_some()
+                    {
+                        enc_flag_err.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    mgr_err.handle_scrcpy_output_line(&line, user_id, &ser_err, codec_display, &tx_err, true).await;
+                }
+            })
+        });
+
+        let mgr_out = self.clone();
+        let ser_out = serial.to_string();
+        let tx_out = log_tx.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                mgr_out.handle_scrcpy_output_line(&line, user_id, &ser_out, codec_display, &tx_out, false).await;
+            }
+        });
+
         // Process watcher task
         let dev_act_watch = self.active_device_processes.clone();
         let dev_disp_watch = self.active_device_displays.clone();
@@ -540,7 +575,7 @@ impl ScrcpyManager {
         let ser_watch = serial.to_string();
         let acc_watch = account_name.to_string();
         let codec_watch = video_codec.clone();
-        let enc_flag_watch = encoder_unsupported.clone();
+        let enc_flag_watch = encoder_unsupported;
         tokio::spawn(async move {
             let status = child.wait().await;
             if let Some(pid) = child_pid_for_exit {
@@ -551,30 +586,44 @@ impl ScrcpyManager {
             mgr_watch.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
             dev_disp_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
 
+            if let Some(h) = stderr_handle {
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(250), h).await;
+            }
+            let was_user_stopped = mgr_watch
+                .user_stopped_instances
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&(ser_watch.clone(), user_id));
             let exit_code = status.as_ref().ok().and_then(|s| s.code());
-            if exit_code != Some(0) && codec_watch != "h264" {
-                // Allow stderr reader a brief moment to process the MediaCodec failure line
-                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-                if enc_flag_watch.load(std::sync::atomic::Ordering::Acquire) {
-                    let still_connected = ser_watch.is_empty()
-                        || mgr_watch
-                            .adb
-                            .list_devices_async()
-                            .await
-                            .map(|devs| devs.iter().any(|d| d.serial == ser_watch))
-                            .unwrap_or(false);
-                    if still_connected
-                        && let Ok(()) = Box::pin(mgr_watch.launch_instance_with_slot(
-                            &ser_watch,
-                            user_id,
-                            &acc_watch,
-                            slot,
-                            tx_watch.clone(),
-                        ))
+            if !was_user_stopped
+                && exit_code != Some(0)
+                && codec_watch != "h264"
+                && enc_flag_watch.load(std::sync::atomic::Ordering::Acquire)
+            {
+                let still_connected = ser_watch.is_empty()
+                    || mgr_watch
+                        .adb
+                        .list_devices_async()
                         .await
-                    {
-                        return;
-                    }
+                        .map(|devs| devs.iter().any(|d| d.serial == ser_watch))
+                        .unwrap_or(false);
+                let stopped_now = mgr_watch
+                    .user_stopped_instances
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .contains(&(ser_watch.clone(), user_id));
+                if still_connected
+                    && !stopped_now
+                    && let Ok(()) = Box::pin(mgr_watch.launch_instance_with_slot(
+                        &ser_watch,
+                        user_id,
+                        &acc_watch,
+                        slot,
+                        tx_watch.clone(),
+                    ))
+                    .await
+                {
+                    return;
                 }
             }
 
@@ -593,37 +642,6 @@ impl ScrcpyManager {
                     let _ = tx.send("[SCREEN_STATE] true".to_string()).await;
                     let _ = tx.send("[LIVE_FPS] --".to_string()).await;
                 }
-            }
-        });
-
-        // Stderr and stdout output monitoring
-        let mgr_err = self.clone();
-        let ser_err = serial.to_string();
-        let tx_err = log_tx.clone();
-        let enc_flag_err = encoder_unsupported;
-        if let Some(err) = stderr {
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(err).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if mgr_err
-                        .check_and_mark_unsupported_encoder(&line, &ser_err, &tx_err)
-                        .await
-                        .is_some()
-                    {
-                        enc_flag_err.store(true, std::sync::atomic::Ordering::Release);
-                    }
-                    mgr_err.handle_scrcpy_output_line(&line, user_id, &ser_err, codec_display, &tx_err, true).await;
-                }
-            });
-        }
-
-        let mgr_out = self.clone();
-        let ser_out = serial.to_string();
-        let tx_out = log_tx;
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                mgr_out.handle_scrcpy_output_line(&line, user_id, &ser_out, codec_display, &tx_out, false).await;
             }
         });
 

@@ -129,7 +129,8 @@ impl ScrcpyManager {
                 cmd.env("SCRCPY_ICON_PATH", &icon);
             }
         }
-        for arg in super::builder::build_screen_off_args_with_port(ser, screen_off_port_for_serial(ser)) {
+        let port = self.allocate_screen_off_port_for_device(ser);
+        for arg in super::builder::build_screen_off_args_with_port(ser, port) {
             cmd.arg(arg);
         }
         cmd.env("ADB", self.adb.absolute_adb_path());
