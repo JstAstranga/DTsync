@@ -4549,13 +4549,13 @@ fn test_p4_polish_components_and_boot_shell_guards() {
 
 #[test]
 fn test_almanax_format_day_label_has_no_plus_offset_suffix() {
-    use dtsync::almanax::format_day_label;
+    use dtsync::almanax::format_day_label_with_date;
 
-    assert_eq!(format_day_label(0), "Aujourd'hui");
-    assert_eq!(format_day_label(1), "Demain");
-    assert_eq!(format_day_label(2), "Dans 2 jours");
-    assert_eq!(format_day_label(3), "Dans 3 jours");
-    assert!(!format_day_label(1).contains("+1"));
-    assert!(!format_day_label(2).contains("+2"));
+    assert_eq!(format_day_label_with_date(0, "2026-12-01"), "Aujourd'hui");
+    assert_eq!(format_day_label_with_date(1, "2026-12-02"), "Demain · 2 Déc.");
+    assert_eq!(format_day_label_with_date(2, "2026-12-03"), "3 Déc.");
+    assert_eq!(format_day_label_with_date(3, "2026-12-04"), "4 Déc.");
+    assert!(!format_day_label_with_date(2, "2026-12-03").contains("Dans "));
+    assert!(!format_day_label_with_date(1, "2026-12-02").contains("+1"));
 }
 

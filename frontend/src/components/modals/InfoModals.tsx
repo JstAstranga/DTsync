@@ -5,7 +5,7 @@ import { IconX } from '../Icons';
 import { formatAlmanaxDayLabel } from '../../utils/almanax';
 
 export const InfoModals: React.FC = () => {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const {
     activeModal,
     closeModal,
@@ -97,7 +97,7 @@ export const InfoModals: React.FC = () => {
           >
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 id="almanax-detail-modal-title" className="text-[15.5px] font-semibold text-[var(--text-primary)]">
-                {formatAlmanaxDayLabel(selectedAlmanaxDay, selectedAlmanaxDay.date)}
+                {formatAlmanaxDayLabel(selectedAlmanaxDay, lang, selectedAlmanaxDay.date)}
               </h3>
               <button
                 type="button"

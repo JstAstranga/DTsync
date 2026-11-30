@@ -181,7 +181,7 @@ export const AlmanaxTab: React.FC = () => {
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-1.5">
               <div className="text-[11px] font-semibold text-[var(--accent)] truncate">
-                {formatAlmanaxDayLabel(todayAlmanax, t('today_label', "Aujourd'hui"))} · {todayAlmanax.meryde_name}
+                {formatAlmanaxDayLabel(todayAlmanax, lang, t('today_label', "Aujourd'hui"))} · {todayAlmanax.meryde_name}
               </div>
               {classifyAlmanaxBonus(todayAlmanax.bonus_title, todayAlmanax.bonus_desc) && (
                 <span className="px-1.5 rounded text-[10.5px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 shrink-0">
@@ -309,7 +309,7 @@ export const AlmanaxTab: React.FC = () => {
                   )}
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] truncate">
-                  {formatAlmanaxDayLabel(day, day.date)} · {day.bonus_title}
+                  {formatAlmanaxDayLabel(day, lang, day.date)} · {day.bonus_title}
                 </div>
               </div>
             </button>

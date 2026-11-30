@@ -352,7 +352,7 @@ export const AlmanaxDrawer: React.FC = () => {
                           isToday ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {formatAlmanaxDayLabel(day, day.date)}
+                        {formatAlmanaxDayLabel(day, lang, day.date)}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {highlight && (

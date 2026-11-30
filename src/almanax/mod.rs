@@ -165,8 +165,8 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
         }
     }
 
-    // Format day label in French
-    let day_label = format_day_label(offset);
+    // Format day label with exact date in French
+    let day_label = format_day_label_with_date(offset, date_str);
     let meryde_decoded = decode_html_entities(&meryde_name);
     let tags = extract_almanax_tags(&bonus_title, &bonus_desc);
 
@@ -186,11 +186,37 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
     })
 }
 
+pub fn format_short_date_fr(date_str: &str) -> Option<String> {
+    if !is_valid_almanax_date(date_str) {
+        return None;
+    }
+    let month: usize = date_str[5..7].parse().ok()?;
+    let day_num: u32 = date_str[8..10].parse().ok()?;
+    const MONTHS_FR: [&str; 12] = [
+        "Janv.", "Févr.", "Mars", "Avr.", "Mai", "Juin",
+        "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc.",
+    ];
+    let month_name = MONTHS_FR.get(month.checked_sub(1)?)?;
+    Some(format!("{} {}", day_num, month_name))
+}
+
+pub fn format_day_label_with_date(offset: i32, date_str: &str) -> String {
+    let short_date = format_short_date_fr(date_str);
+    match offset {
+        0 => "Aujourd'hui".to_string(),
+        1 => match short_date {
+            Some(d) => format!("Demain · {}", d),
+            None => "Demain".to_string(),
+        },
+        _ => short_date.unwrap_or_else(|| date_str.to_string()),
+    }
+}
+
 pub fn format_day_label(offset: i32) -> String {
     match offset {
         0 => "Aujourd'hui".to_string(),
         1 => "Demain".to_string(),
-        n => format!("Dans {} jours", n),
+        n => format!("J+{}", n),
     }
 }
 
@@ -204,7 +230,7 @@ pub fn reconstruct_cached_almanax(
         if let Some(found) = cached_days.iter().find(|d| &d.date == d_str) {
             let mut cloned = found.clone();
             cloned.day_offset = idx as i32;
-            cloned.day_label = format_day_label(idx as i32);
+            cloned.day_label = format_day_label_with_date(idx as i32, d_str);
             out.push(cloned);
         }
     }

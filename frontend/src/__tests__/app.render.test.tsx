@@ -645,11 +645,13 @@ describe('DTSync App rendered UI & accessibility', () => {
     // Zero-device strip hides once a tablet is connected
     expect(container.querySelector('#zero-device-guided-steps')).toBeNull();
 
-    // 2. Almanax compact tab strips (+1j)/(+2j) and provides Copier 30j button
+    // 2. Almanax shows exact dates (Aujourd'hui · 1 Déc., Demain · 2 Déc., 3 Déc.) with no Dans X jours / +Nj
     fireEvent.click(container.querySelector('#tab-btn-almanax') as HTMLButtonElement);
+    expect(container.querySelector('#almanax-today-card')?.textContent).toContain("Aujourd'hui · 1 Déc.");
     const forecastText = container.querySelector('#almanax-forecast-container')?.textContent || '';
-    expect(forecastText).toContain('Demain');
-    expect(forecastText).toContain('Dans 2 jours');
+    expect(forecastText).toContain('Demain · 2 Déc.');
+    expect(forecastText).toContain('3 Déc.');
+    expect(forecastText).not.toContain('Dans 2 jours');
     expect(forecastText).not.toContain('+1j');
     expect(forecastText).not.toContain('+2j');
     expect(container.querySelector('#btn-copy-almanax-tab-list')?.textContent).toContain('Copier 30j');

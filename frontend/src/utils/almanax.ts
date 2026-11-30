@@ -18,10 +18,38 @@ export const ALMANAX_FILTER_TAGS = [
   'Bricoleur',
 ] as const;
 
+const MONTHS_BY_LANG: Record<LangCode, readonly string[]> = {
+  fr: ['Janv.', 'Févr.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.'],
+  en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  es: ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'],
+};
+
+function formatShortCalendarDate(dateStr: string | undefined, lang: LangCode): string | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const monthIdx = Number(dateStr.slice(5, 7)) - 1;
+  const dayNum = Number(dateStr.slice(8, 10));
+  const monthLabel = MONTHS_BY_LANG[lang]?.[monthIdx];
+  if (!monthLabel || !Number.isFinite(dayNum) || dayNum <= 0) return null;
+  return lang === 'en' ? `${monthLabel} ${dayNum}` : `${dayNum} ${monthLabel}`;
+}
+
 export function formatAlmanaxDayLabel(
-  day: Pick<AlmanaxDay, 'day_label' | 'date'>,
+  day: Pick<AlmanaxDay, 'day_label' | 'date' | 'day_offset'>,
+  lang: LangCode = 'fr',
   fallback = '',
 ): string {
+  const shortDate = formatShortCalendarDate(day.date, lang);
+  if (shortDate) {
+    if (day.day_offset === 0) {
+      const todayWord = lang === 'en' ? 'Today' : lang === 'es' ? 'Hoy' : "Aujourd'hui";
+      return `${todayWord} · ${shortDate}`;
+    }
+    if (day.day_offset === 1) {
+      const tomorrowWord = lang === 'en' ? 'Tomorrow' : lang === 'es' ? 'Mañana' : 'Demain';
+      return `${tomorrowWord} · ${shortDate}`;
+    }
+    return shortDate;
+  }
   const raw = (day.day_label || fallback || day.date || '').trim();
   return raw.replace(/\s*\(\+\d+j?\)/gi, '').trim();
 }
@@ -46,7 +74,7 @@ export async function copyAlmanaxShoppingList(opts: {
 
   const lines = days.map((d) => {
     const total = d.item_quantity * multiplier;
-    return `- ${formatAlmanaxDayLabel(d, d.date)} : ${total}x ${d.item_name}`;
+    return `- ${formatAlmanaxDayLabel(d, lang, d.date)} : ${total}x ${d.item_name}`;
   });
   const text = [header, ...lines].join('\n');
 
