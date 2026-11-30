@@ -10,6 +10,7 @@ export const MiniHudBar: React.FC = () => {
   const {
     isMiniHudMode,
     setMiniHudMode,
+    isWifiMode,
     isMirrorActive,
     toggleMirror,
     isScreenOff,
@@ -89,6 +90,19 @@ export const MiniHudBar: React.FC = () => {
       ? 'text-amber-300'
       : 'text-[var(--text-primary)]';
 
+  const hasConnectedDev =
+    deviceInfo.is_connected || multiDevices.some((d) => d.is_connected && !d.is_paused);
+  const hasWifi =
+    isWifiMode ||
+    multiDevices.some(
+      (d) =>
+        d.is_connected &&
+        !d.is_paused &&
+        (d.serial.includes(':') || d.connection_type.toLowerCase().includes('wi-fi')),
+    );
+  const latVal = typeof vitals.latency_ms === 'number' ? vitals.latency_ms : null;
+  const isHighLatency = latVal !== null && latVal >= 60;
+
   return (
     <div
       id="mini-hud-bar"
@@ -96,7 +110,38 @@ export const MiniHudBar: React.FC = () => {
     >
       <div className="rounded-xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-3 text-[12px] tabular-nums flex-wrap">
-          <span className="font-semibold text-[var(--accent)]">DTSync HUD</span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+            {hasConnectedDev && (
+              <span
+                id="mini-hud-net-dot"
+                title={
+                  isHighLatency
+                    ? t('hud_net_high_lat', 'Latence Wi-Fi/USB élevée ({ms} ms)').replace(
+                        '{ms}',
+                        String(latVal),
+                      )
+                    : hasWifi
+                      ? 'Wi-Fi'
+                      : 'USB'
+                }
+                className={`w-2 h-2 rounded-full ${
+                  isHighLatency ? 'bg-amber-400' : 'bg-emerald-400'
+                }`}
+              />
+            )}
+            <span>DTSync HUD</span>
+            {hasConnectedDev && (
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                  isHighLatency
+                    ? 'bg-amber-500/15 border-amber-500/45 text-amber-300'
+                    : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {hasWifi ? 'Wi-Fi' : 'USB'}
+              </span>
+            )}
+          </span>
           <span className="text-[var(--text-secondary)]">
             BAT{' '}
             <strong className="text-[var(--text-primary)]">
@@ -117,8 +162,8 @@ export const MiniHudBar: React.FC = () => {
           </span>
           <span className="text-[var(--text-secondary)]">
             LAT{' '}
-            <strong className="text-[var(--text-primary)]">
-              {typeof vitals.latency_ms === 'number' ? `${vitals.latency_ms} ms` : '-- ms'}
+            <strong className={isHighLatency ? 'text-amber-300' : 'text-[var(--text-primary)]'}>
+              {latVal !== null ? `${latVal} ms` : '-- ms'}
             </strong>
           </span>
         </div>

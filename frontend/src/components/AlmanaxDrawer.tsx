@@ -3,24 +3,11 @@ import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { IconX } from './Icons';
 import { classifyAlmanaxBonus } from '../types/dtsync';
-
-const DRAWER_FILTER_TAGS = [
-  'Tous',
-  'XP',
-  'Drop',
-  'Économie',
-  'Alchimiste',
-  'Paysan',
-  'Chasseur',
-  'Mineur',
-  'Bûcheron',
-  'Pêcheur',
-  'Forgeron',
-  'Tailleur',
-  'Cordonnier',
-  'Bijoutier',
-  'Bricoleur',
-] as const;
+import {
+  ALMANAX_FILTER_TAGS,
+  copyAlmanaxShoppingList,
+  formatAlmanaxDayLabel,
+} from '../utils/almanax';
 
 export const AlmanaxDrawer: React.FC = () => {
   const { lang, t } = useI18n();
@@ -110,38 +97,15 @@ export const AlmanaxDrawer: React.FC = () => {
 
   const todayChecked = Boolean(dailyPlanner.checks['almanax_1']);
 
-  const handleCopyShoppingList = async () => {
-    if (filteredDays.length === 0) return;
-    const header =
-      lang === 'en'
-        ? `Almanax Shopping List (${filteredDays.length}d, x${almanaxMultiplier}):`
-        : lang === 'es'
-          ? `Lista de compras Almanax (${filteredDays.length}d, x${almanaxMultiplier}):`
-          : `Liste de courses Almanax (${filteredDays.length}j, x${almanaxMultiplier}) :`;
-    const lines = filteredDays.map((d) => {
-      const total = d.item_quantity * almanaxMultiplier;
-      return `- ${d.day_label || d.date} : ${total}x ${d.item_name}`;
+  const handleCopyShoppingList = () =>
+    copyAlmanaxShoppingList({
+      days: filteredDays,
+      multiplier: almanaxMultiplier,
+      rangeDays: horizonDays,
+      lang,
+      t,
+      showToast,
     });
-    const text = [header, ...lines].join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    showToast(
-      t('toast_almanax_copied', 'Liste de courses {days}j copiée ({count} lignes) !')
-        .replace('{days}', String(horizonDays))
-        .replace('{count}', String(lines.length)),
-      'success',
-    );
-  };
 
   useEffect(() => {
     if (!isAlmanaxDrawerOpen || almanaxDays.length > 0) {
@@ -312,7 +276,7 @@ export const AlmanaxDrawer: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1 flex-wrap">
-            {DRAWER_FILTER_TAGS.map((tag) => (
+            {ALMANAX_FILTER_TAGS.map((tag) => (
               <button
                 key={tag}
                 type="button"
@@ -388,7 +352,7 @@ export const AlmanaxDrawer: React.FC = () => {
                           isToday ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {day.day_label || day.date}
+                        {formatAlmanaxDayLabel(day, day.date)}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {highlight && (

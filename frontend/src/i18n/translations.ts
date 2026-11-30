@@ -250,6 +250,10 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     zero_no_dev_short: 'Aucun appareil Android détecté pour le moment.',
     zero_center_desc:
       'Branchez votre appareil Android en USB (avec Débogage USB activé) ou connectez-le sans fil en 10 secondes via QR Code.',
+    zero_step_1: 'Brancher en USB ou Wi-Fi',
+    zero_step_2: 'Autoriser le débogage RSA',
+    zero_step_3: 'Lancer vos comptes en 1 clic',
+    hud_net_high_lat: 'Latence Wi-Fi/USB élevée ({ms} ms)',
     btn_wifi_qr: 'Connecter via Wi-Fi / QR',
     btn_usb_guide_steps: 'Guide USB étape par étape',
     btn_stop_mirror_label: 'Arrêter Miroir',
@@ -732,6 +736,10 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     zero_no_dev_short: 'No Android device detected yet.',
     zero_center_desc:
       'Plug your Android device via USB (USB Debugging enabled) or pair wirelessly in 10 seconds via QR Code.',
+    zero_step_1: 'Plug via USB or Wi-Fi',
+    zero_step_2: 'Accept RSA debugging prompt',
+    zero_step_3: 'Launch accounts in 1 click',
+    hud_net_high_lat: 'High Wi-Fi/USB latency ({ms} ms)',
     btn_wifi_qr: 'Connect via Wi-Fi / QR',
     btn_usb_guide_steps: 'Step-by-step USB Guide',
     btn_stop_mirror_label: 'Stop Mirror',
@@ -1214,6 +1222,10 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     zero_no_dev_short: 'Ningún dispositivo Android detectado aún.',
     zero_center_desc:
       'Conecte su dispositivo Android por USB (Depuración USB activa) o empareje sin cables en 10 s vía Código QR.',
+    zero_step_1: 'Conectar por USB o Wi-Fi',
+    zero_step_2: 'Autorizar depuración RSA',
+    zero_step_3: 'Iniciar cuentas en 1 clic',
+    hud_net_high_lat: 'Latencia Wi-Fi/USB alta ({ms} ms)',
     btn_wifi_qr: 'Conectar vía Wi-Fi / QR',
     btn_usb_guide_steps: 'Guía USB paso a paso',
     btn_stop_mirror_label: 'Detener Espejo',

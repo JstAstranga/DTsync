@@ -549,4 +549,116 @@ describe('DTSync App rendered UI & accessibility', () => {
       window.localStorage?.removeItem('dtsync_account_classes');
     }
   });
+
+  it('shows 3-step zero-device guide, strips (+1j/+2j/+3j) in Almanax, provides compact tab Copy 7j/30j, and shows Mini-HUD network/latency dot', () => {
+    const { container } = render(<App />);
+
+    // 1. Zero-device onboarding 3-step strip visible at 0 devices
+    const guidedSteps = container.querySelector('#zero-device-guided-steps');
+    expect(guidedSteps).not.toBeNull();
+    expect(guidedSteps?.textContent).toContain('Brancher en USB ou Wi-Fi');
+    expect(guidedSteps?.textContent).toContain('Autoriser le débogage RSA');
+    expect(guidedSteps?.textContent).toContain('Lancer vos comptes en 1 clic');
+
+    const win = window as unknown as {
+      updateAlmanaxData?: (days: unknown[]) => void;
+      updateMultiDevices?: (list: unknown[]) => void;
+      updateVitals?: (v: unknown) => void;
+    };
+
+    act(() => {
+      win.updateAlmanaxData?.([
+        {
+          date: '2026-12-01',
+          day_offset: 0,
+          day_label: "Aujourd'hui",
+          meryde_name: 'M0',
+          meryde_desc: '',
+          bonus_title: 'Craft',
+          bonus_desc: '',
+          quest_name: 'Q0',
+          item_name: 'Bois 0',
+          item_quantity: 2,
+          item_icon_url: 'https://example.com/0.png',
+          tags: ['Bricoleur'],
+        },
+        {
+          date: '2026-12-02',
+          day_offset: 1,
+          day_label: 'Demain (+1j)',
+          meryde_name: 'M1',
+          meryde_desc: '',
+          bonus_title: 'XP',
+          bonus_desc: '',
+          quest_name: 'Q1',
+          item_name: 'Bois 1',
+          item_quantity: 3,
+          item_icon_url: 'https://example.com/1.png',
+          tags: ['XP'],
+        },
+        {
+          date: '2026-12-03',
+          day_offset: 2,
+          day_label: 'Dans 2 jours (+2j)',
+          meryde_name: 'M2',
+          meryde_desc: '',
+          bonus_title: 'Drop',
+          bonus_desc: '',
+          quest_name: 'Q2',
+          item_name: 'Bois 2',
+          item_quantity: 4,
+          item_icon_url: 'https://example.com/2.png',
+          tags: ['Drop'],
+        },
+      ]);
+      win.updateMultiDevices?.([
+        {
+          serial: '192.168.1.50:38123',
+          model: 'Galaxy Tab S9',
+          custom_name: '',
+          manufacturer: 'Samsung',
+          form_factor: 'tablet',
+          connection_type: 'Wi-Fi',
+          is_connected: true,
+          is_mirror_active: false,
+          is_paused: false,
+          battery_percent: 85,
+          temperature_c: 34,
+          latency_ms: 75,
+          accounts: [],
+        },
+      ]);
+      win.updateVitals?.({
+        battery_percent: 85,
+        is_charging: false,
+        temperature_c: 34,
+        latency_ms: 75,
+        free_ram_gb: '4.2',
+        cpu_percent: 20,
+        gpu_percent: 15,
+        fps: 60,
+        bandwidth_mbps: '8.0',
+        connection_type: 'Wi-Fi',
+      });
+    });
+
+    // Zero-device strip hides once a tablet is connected
+    expect(container.querySelector('#zero-device-guided-steps')).toBeNull();
+
+    // 2. Almanax compact tab strips (+1j)/(+2j) and provides Copier 30j button
+    fireEvent.click(container.querySelector('#tab-btn-almanax') as HTMLButtonElement);
+    const forecastText = container.querySelector('#almanax-forecast-container')?.textContent || '';
+    expect(forecastText).toContain('Demain');
+    expect(forecastText).toContain('Dans 2 jours');
+    expect(forecastText).not.toContain('+1j');
+    expect(forecastText).not.toContain('+2j');
+    expect(container.querySelector('#btn-copy-almanax-tab-list')?.textContent).toContain('Copier 30j');
+
+    // 3. Mini-HUD shows Wi-Fi pill and amber network dot when latency_ms >= 60
+    fireEvent.click(container.querySelector('#btn-toggle-mini-hud') as HTMLButtonElement);
+    const netDot = container.querySelector('#mini-hud-net-dot');
+    expect(netDot).not.toBeNull();
+    expect(netDot?.className).toContain('bg-amber-400');
+    expect(container.querySelector('#mini-hud-bar')?.textContent).toContain('Wi-Fi');
+  });
 });

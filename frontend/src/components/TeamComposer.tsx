@@ -667,6 +667,28 @@ export const TeamComposer: React.FC = () => {
                   {t('zero_center_desc', 'Branchez votre appareil Android en USB (avec Débogage USB activé) ou connectez-le sans fil en 10 secondes via QR Code.')}
                 </p>
               </div>
+              <div
+                id="zero-device-guided-steps"
+                className="w-full max-w-lg grid grid-cols-3 gap-2 text-left"
+              >
+                {[
+                  { num: '1', text: t('zero_step_1', 'Brancher en USB ou Wi-Fi') },
+                  { num: '2', text: t('zero_step_2', 'Autoriser le débogage RSA') },
+                  { num: '3', text: t('zero_step_3', 'Lancer vos comptes en 1 clic') },
+                ].map((step) => (
+                  <div
+                    key={step.num}
+                    className="rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2.5 py-2 flex items-center gap-2"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-[var(--bg-card)] border border-[var(--accent-border)] text-[11px] font-semibold text-[var(--accent)] flex items-center justify-center shrink-0">
+                      {step.num}
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)] leading-tight">
+                      {step.text}
+                    </span>
+                  </div>
+                ))}
+              </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"

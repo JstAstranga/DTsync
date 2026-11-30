@@ -189,8 +189,8 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
 pub fn format_day_label(offset: i32) -> String {
     match offset {
         0 => "Aujourd'hui".to_string(),
-        1 => "Demain (+1j)".to_string(),
-        n => format!("Dans {} jours (+{}j)", n, n),
+        1 => "Demain".to_string(),
+        n => format!("Dans {} jours", n),
     }
 }
 
