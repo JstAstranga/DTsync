@@ -138,6 +138,29 @@ impl ScrcpyManager {
                 .contains(&ser)
     }
 
+    /// Synchronizes hardware sleep state detected via `dumpsys power` into per-serial tracking
+    /// so intermediate poll ticks (`poll_tick % 3 != 1`) never flip-flop `Dalle OFF` back to false.
+    pub fn sync_polled_adb_screen_state(&self, serial: &str, is_awake: bool) {
+        let ser = self.resolve_screen_serial(serial);
+        if ser.is_empty() || self.is_device_mirror_active(&ser) {
+            return;
+        }
+        let has_keeper = self
+            .screen_off_serials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(&ser);
+        let mut adb_set = self
+            .adb_screen_off_serials
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if !is_awake {
+            adb_set.insert(ser);
+        } else if !has_keeper {
+            adb_set.remove(&ser);
+        }
+    }
+
     pub async fn start_tablet_screen_off(&self, serial: &str) -> Result<()> {
         self.turn_tablet_screen_off(serial).await
     }

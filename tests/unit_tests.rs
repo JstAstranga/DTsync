@@ -4978,6 +4978,28 @@ fn test_spec003_team_bundles_shortcuts_tiling_and_watchdog_invariants() {
     assert!(dev_ipc.contains("\"take_team_screenshots\""));
 }
 
+#[test]
+fn test_polled_adb_screen_off_persists_between_probe_ticks_without_oscillation() {
+    let adb = dtsync::adb::AdbClient {
+        adb_path: std::path::PathBuf::from("adb.exe"),
+    };
+    let mgr = dtsync::scrcpy::ScrcpyManager::new(adb).expect("ScrcpyManager::new");
+
+    // Tick 1 (poll_tick % 3 == 1): TAB_A is physically asleep (is_awake = false)
+    mgr.sync_polled_adb_screen_state("TAB_A", false);
+    assert!(mgr.is_device_screen_off("TAB_A"));
+    // Tablet B must remain unaffected (strict per-serial isolation)
+    assert!(!mgr.is_device_screen_off("TAB_B"));
+
+    // Ticks 2 & 3 (poll_tick % 3 != 1): is_device_screen_off must stay true (no 3-4s flip-flop!)
+    assert!(mgr.is_device_screen_off("TAB_A"));
+    assert!(mgr.is_device_screen_off("TAB_A"));
+
+    // Next probe tick sees user woke TAB_A up physically -> clears immediately
+    mgr.sync_polled_adb_screen_state("TAB_A", true);
+    assert!(!mgr.is_device_screen_off("TAB_A"));
+}
+
 
 
 

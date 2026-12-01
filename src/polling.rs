@@ -404,13 +404,11 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                 } else {
                     vitals.live_bandwidth_mbps = Some(format!("Prêt ({} · {})", conn_tag, codec_label));
                 }
-                let is_screen_off = if scrcpy.is_device_mirror_active(&first.serial) {
-                    scrcpy.is_device_screen_off(&first.serial)
-                } else if poll_tick % 3 == 1 {
-                    scrcpy.is_device_screen_off(&first.serial) || !adb.is_screen_awake(&first.serial).await
-                } else {
-                    scrcpy.is_device_screen_off(&first.serial)
-                };
+                if !scrcpy.is_device_mirror_active(&first.serial) && poll_tick % 3 == 1 {
+                    let awake = adb.is_screen_awake(&first.serial).await;
+                    scrcpy.sync_polled_adb_screen_state(&first.serial, awake);
+                }
+                let is_screen_off = scrcpy.is_device_screen_off(&first.serial);
                 if !scrcpy.is_device_mirror_active(&first.serial) {
                     *scrcpy.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = is_screen_off;
                 }

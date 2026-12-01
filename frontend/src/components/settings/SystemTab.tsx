@@ -417,6 +417,10 @@ export const SystemTab: React.FC<SystemTabProps> = ({
           id="btn-whitelist-battery"
           type="button"
           onClick={triggerWhitelistBattery}
+          title={t(
+            'whitelist_battery_tip',
+            'Empêche Android de mettre DOFUS Touch et ses clones en veille quand vous jouez sur PC',
+          )}
           className="col-span-2 py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           {t('btn_whitelist_battery', 'Batterie sans limite (Doze)')}
