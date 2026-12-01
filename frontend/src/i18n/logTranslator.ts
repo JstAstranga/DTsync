@@ -484,6 +484,26 @@ const LOG_RULES: readonly LogRule[] = [
     es: 'No se pudo ajustar la batería ($1): $2',
   },
   {
+    pattern: /^Aucun appareil connecté pour la liste blanche batterie\.$/,
+    en: 'No connected device for Android battery whitelist.',
+    es: 'Ningún dispositivo conectado para la lista blanca de batería.',
+  },
+  {
+    pattern: /^Liste blanche batterie Android \(Doze\) activée pour (\d+) paquet\(s\) sur (.+)\.$/,
+    en: 'Android battery whitelist (Doze) enabled for $1 package(s) on $2.',
+    es: 'Lista blanca de batería Android (Doze) activada para $1 paquete(s) en $2.',
+  },
+  {
+    pattern: /^Liste blanche batterie Android \(Doze\) désactivée pour (\d+) paquet\(s\) sur (.+)\.$/,
+    en: 'Android battery whitelist (Doze) disabled for $1 package(s) on $2.',
+    es: 'Lista blanca de batería Android (Doze) desactivada para $1 paquete(s) en $2.',
+  },
+  {
+    pattern: /^Liste blanche batterie impossible sur (.+) : (.+)$/,
+    en: 'Battery whitelist failed on $1: $2',
+    es: 'Error en lista blanca de batería en $1: $2',
+  },
+  {
     pattern: /^Aucun appareil connecté pour vider le cache\.$/,
     en: 'No connected device to clear cache.',
     es: 'Ningún dispositivo conectado para limpiar la caché.',

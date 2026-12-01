@@ -6,6 +6,8 @@ import { LEGACY_THEME_OPTIONS } from '../theme/themes';
 import { IconActivity, IconBook, IconChevronDown, IconDiscord, IconHeart, IconShieldCheck, IconWifi } from './Icons';
 import { RecordingPill } from './RecordingPill';
 import { postIpcAction } from '../utils/storage';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { isWifiConnection } from '../utils/devices';
 import brandIconUrl from '../assets/brand_icon.png';
 import type { LangCode, ThemeId } from '../types/dtsync';
 
@@ -242,18 +244,7 @@ export const HeaderTelemetry: React.FC = () => {
   };
 
   const handleCopyDiscord = async () => {
-    try {
-      await navigator.clipboard.writeText(DISCORD_HANDLE);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = DISCORD_HANDLE;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
+    await copyTextToClipboard(DISCORD_HANDLE);
     showToast(
       t('toast_discord_copied', 'Pseudo Discord copié : jstastranger'),
       'success',
@@ -274,7 +265,7 @@ export const HeaderTelemetry: React.FC = () => {
       (d) =>
         d.is_connected &&
         !d.is_paused &&
-        (d.serial.includes(':') || d.connection_type.toLowerCase().includes('wi-fi')),
+        isWifiConnection(d.connection_type, d.serial),
     );
 
   const usbReadyHeader = usbDebugStatus?.state === 'usb_ready';

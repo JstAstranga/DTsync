@@ -39,6 +39,7 @@ import type {
   VideoCodecId,
 } from '../types/dtsync';
 import { hydrateLocalStorage, postIpcAction, safeGetStorage, safeSetStorage } from '../utils/storage';
+import { buildEffectiveDevices, sortAccountsByOrder } from '../utils/devices';
 import { useI18n } from '../components/I18nProvider';
 import {
   areActiveGameWindowsEqual,
@@ -139,6 +140,7 @@ export interface DtsyncContextValue {
   isScreenOff: boolean;
   isWifiMode: boolean;
   isBatteryProtected: boolean;
+  isBatteryUnrestricted: boolean;
   isMuted: boolean;
   isAutoRotation: boolean;
   isLayoutPersistent: boolean;
@@ -260,6 +262,7 @@ export interface DtsyncContextValue {
   toggleTabletScreen: () => void;
   toggleWifi: () => void;
   toggleBatteryProtect: () => void;
+  toggleBatteryUnrestricted: () => void;
   toggleMute: () => void;
   toggleAutoRotation: () => void;
   rotateScreen: (rotation: 0 | 1) => void;
@@ -275,7 +278,6 @@ export interface DtsyncContextValue {
   triggerPowerButton: () => void;
   triggerPurgeCache: () => void;
   triggerResetAdb: () => void;
-  triggerWhitelistBattery: () => void;
   tileWindows: (mode?: 'grid' | 'focus') => void;
   resetPlacements: () => void;
   captureStatus: CaptureStatusPayload;
@@ -555,6 +557,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isBatteryProtected, setIsBatteryProtected] = useState(
     () => safeGetStorage('dtsync_battery_protect') === 'true',
   );
+  const [isBatteryUnrestricted, setIsBatteryUnrestricted] = useState(
+    () => safeGetStorage('dtsync_battery_unrestricted') === 'true',
+  );
   const [isMuted, setIsMuted] = useState(false);
   const [isAutoRotation, setIsAutoRotation] = useState(
     () => safeGetStorage('dtsync_auto_rotation') !== 'false',
@@ -711,6 +716,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     rebindingSlot,
     isWifiMode,
     isBatteryProtected,
+    isBatteryUnrestricted,
     isMuted,
     isAutoRotation,
     isLayoutPersistent,
@@ -750,6 +756,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     rebindingSlot,
     isWifiMode,
     isBatteryProtected,
+    isBatteryUnrestricted,
     isMuted,
     isAutoRotation,
     isLayoutPersistent,
@@ -1303,10 +1310,25 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toggleBatteryProtect = useCallback(() => {
     const next = !liveRef.current.isBatteryProtected;
+    liveRef.current.isBatteryProtected = next;
     setIsBatteryProtected(next);
     safeSetStorage('dtsync_battery_protect', String(next));
     postIpcAction('toggle_battery_protect', { enabled: next, ...getTargetPayload() });
   }, [getTargetPayload]);
+
+  const toggleBatteryUnrestricted = useCallback(() => {
+    const next = !liveRef.current.isBatteryUnrestricted;
+    liveRef.current.isBatteryUnrestricted = next;
+    setIsBatteryUnrestricted(next);
+    safeSetStorage('dtsync_battery_unrestricted', String(next));
+    postIpcAction('set_battery_unrestricted', { enabled: next, ...getTargetPayload() });
+    showToast(
+      next
+        ? tRef.current('toast_battery_unrestricted_on', 'Batterie sans limite (Doze) activée')
+        : tRef.current('toast_battery_unrestricted_off', 'Optimisation batterie Android rétablie'),
+      next ? 'success' : 'info',
+    );
+  }, [getTargetPayload, showToast]);
 
   const toggleMute = useCallback(() => {
     const next = !liveRef.current.isMuted;
@@ -1465,14 +1487,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('reset_adb');
     showToast(tRef.current('toast_adb_reset', 'Serveur ADB réinitialisé'), 'info');
   }, [showToast]);
-
-  const triggerWhitelistBattery = useCallback(() => {
-    postIpcAction('whitelist_battery_apps', getTargetPayload());
-    showToast(
-      tRef.current('toast_whitelist_battery', 'Liste blanche batterie Android envoyée'),
-      'success',
-    );
-  }, [getTargetPayload, showToast]);
 
   const tileWindows = useCallback((mode: 'grid' | 'focus' = 'grid') => {
     postIpcAction(mode === 'focus' ? 'tile_focus' : 'tile_windows', { mode });
@@ -2127,6 +2141,11 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (settings.dtsync_battery_protect !== undefined) {
         setIsBatteryProtected(settings.dtsync_battery_protect === 'true');
       }
+      if (settings.dtsync_battery_unrestricted !== undefined) {
+        const unrestricted = settings.dtsync_battery_unrestricted === 'true';
+        liveRef.current.isBatteryUnrestricted = unrestricted;
+        setIsBatteryUnrestricted(unrestricted);
+      }
       const fpsThrottlingRaw = settings.dtsync_fps_throttling ?? settings.krosmosync_fps_throttling;
       if (fpsThrottlingRaw !== undefined) {
         setIsFpsThrottling(fpsThrottlingRaw !== 'false');
@@ -2576,6 +2595,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     win.updateWifiState = (enabled: boolean) => setIsWifiMode(Boolean(enabled));
     win.toggleBatteryProtect = toggleBatteryProtect;
     win.updateBatteryProtectState = (enabled: boolean) => setIsBatteryProtected(Boolean(enabled));
+    win.toggleBatteryUnrestricted = toggleBatteryUnrestricted;
+    win.updateBatteryUnrestrictedState = (enabled: boolean) => {
+      const next = Boolean(enabled);
+      liveRef.current.isBatteryUnrestricted = next;
+      setIsBatteryUnrestricted(next);
+    };
     win.toggleMute = toggleMute;
     win.updateMuteState = (enabled: boolean) => setIsMuted(Boolean(enabled));
     win.toggleLayoutPersistence = toggleLayoutPersistence;
@@ -2704,6 +2729,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toggleTabletScreen,
     toggleWifi,
     toggleBatteryProtect,
+    toggleBatteryUnrestricted,
     toggleMute,
     toggleLayoutPersistence,
     toggleAutoMaximize,
@@ -2714,7 +2740,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     triggerPowerButton,
     triggerPurgeCache,
     triggerResetAdb,
-    triggerWhitelistBattery,
     regenerateQrCode,
     disconnectDevice,
     disconnectAllDevices,
@@ -2775,23 +2800,16 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Build flattened ordered list of ready accounts across connected devices
       const orderedAccounts: Array<{ userId: number; slot: number; serial: string }> = [];
-      const multi = liveRef.current.multiDevices;
-      const devs =
-        multi.length > 0
-          ? multi
-          : liveRef.current.deviceInfo.is_connected
-            ? [{ serial: liveRef.current.deviceInfo.serial, accounts: liveRef.current.accountsDetected }]
-            : [];
+      const devs = buildEffectiveDevices(
+        liveRef.current.multiDevices,
+        liveRef.current.deviceInfo,
+        liveRef.current.accountsDetected,
+      );
       for (const dev of devs) {
-        const sorted = [...(dev.accounts || [])].filter((a) => a.state === 'Ready');
-        const order = liveRef.current.accountOrder;
-        if (order.length > 0) {
-          sorted.sort((a, b) => {
-            const ia = order.indexOf(a.user_id ?? (a.slot - 1) * 10);
-            const ib = order.indexOf(b.user_id ?? (b.slot - 1) * 10);
-            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-          });
-        }
+        const sorted = sortAccountsByOrder(
+          (dev.accounts || []).filter((a) => a.state === 'Ready'),
+          liveRef.current.accountOrder,
+        );
         for (const acc of sorted) {
           orderedAccounts.push({
             userId: acc.user_id ?? (acc.slot - 1) * 10,
@@ -2940,6 +2958,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isScreenOff,
       isWifiMode,
       isBatteryProtected,
+      isBatteryUnrestricted,
       isMuted,
       isAutoRotation,
       isLayoutPersistent,
@@ -3051,6 +3070,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleTabletScreen,
       toggleWifi,
       toggleBatteryProtect,
+      toggleBatteryUnrestricted,
       toggleMute,
       toggleAutoRotation,
       rotateScreen,
@@ -3066,7 +3086,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       triggerPowerButton,
       triggerPurgeCache,
       triggerResetAdb,
-      triggerWhitelistBattery,
       tileWindows,
       resetPlacements,
       captureStatus,
@@ -3153,6 +3172,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isScreenOff,
       isWifiMode,
       isBatteryProtected,
+      isBatteryUnrestricted,
       isMuted,
       isAutoRotation,
       isLayoutPersistent,
@@ -3258,6 +3278,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleTabletScreen,
       toggleWifi,
       toggleBatteryProtect,
+      toggleBatteryUnrestricted,
       toggleMute,
       toggleAutoRotation,
       rotateScreen,
@@ -3273,7 +3294,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       triggerPowerButton,
       triggerPurgeCache,
       triggerResetAdb,
-      triggerWhitelistBattery,
       tileWindows,
       resetPlacements,
       captureStatus,

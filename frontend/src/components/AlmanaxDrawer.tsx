@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
-import { IconX } from './Icons';
+import { IconCheck, IconX } from './Icons';
 import { classifyAlmanaxBonus } from '../types/dtsync';
 import {
   ALMANAX_FILTER_TAGS,
+  computeAlmanaxTeamScale,
   copyAlmanaxShoppingList,
   formatAlmanaxDayLabel,
   matchesAlmanaxFilter,
@@ -112,21 +113,13 @@ export const AlmanaxDrawer: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isAlmanaxDrawerOpen, almanaxDays.length]);
 
-  const readyFleetCount =
-    multiDevices.length > 0
-      ? multiDevices
-          .flatMap((d) => d.accounts || [])
-          .filter((a) => a.state === 'Ready' || a.action_type === 'launch').length
-      : accountsDetected.filter((a) => a.state === 'Ready' || a.action_type === 'launch').length;
-  const activePresetTeam =
-    activeTeamId && activeTeamId !== 'all' ? teams.find((item) => item.id === activeTeamId) : null;
-  const teamScale = Math.max(
-    1,
-    (activePresetTeam ? activePresetTeam.members.length : readyFleetCount) || 4,
+  const { teamScale, allTeamChecked } = computeAlmanaxTeamScale(
+    multiDevices,
+    accountsDetected,
+    teams,
+    activeTeamId,
+    dailyPlanner,
   );
-  const allTeamChecked = Array.from({ length: teamScale }, (_, idx) =>
-    Boolean(dailyPlanner.checks[`almanax_${idx + 1}`]),
-  ).every(Boolean);
 
   return (
     <>
@@ -208,16 +201,21 @@ export const AlmanaxDrawer: React.FC = () => {
             <button
               type="button"
               onClick={() => checkAlmanaxForTeam(teamScale)}
-              className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
+              className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors inline-flex items-center gap-1 ${
                 allTeamChecked || todayChecked
                   ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
                   : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
               }`}
               title={`Cocher / décocher l'Almanax pour toute l'équipe (${teamScale} persos)`}
             >
-              {allTeamChecked || todayChecked
-                ? t('almanax_done_btn', '✓ Fait')
-                : t('almanax_mark_done', 'Fait ?')}
+              {allTeamChecked || todayChecked ? (
+                <>
+                  <IconCheck size={11} />
+                  <span>{t('almanax_done_btn', 'Fait')}</span>
+                </>
+              ) : (
+                t('almanax_mark_done', 'Fait ?')
+              )}
             </button>
 
             <button

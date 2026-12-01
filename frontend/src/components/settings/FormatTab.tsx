@@ -156,7 +156,7 @@ export const FormatTab: React.FC<FormatTabProps> = ({
 
         <PillSwitchRow
           id="btn-toggle-persistence"
-          label={t('persistence_title', 'Mémoriser taille & position').replace(/^🔘\s*/, '')}
+          label={t('persistence_title', 'Mémoriser taille & position')}
           sublabel={t('persistence_sub', 'Restaure exactement taille et position de chaque compte')}
           checked={isLayoutPersistent}
           onToggle={toggleLayoutPersistence}

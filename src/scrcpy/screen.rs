@@ -255,17 +255,16 @@ impl ScrcpyManager {
             .map_err(|e| anyhow::anyhow!("Échec extinction écran scrcpy: {}", e))
     }
 
-    pub fn turn_tablet_screen_on(&self, serial: &str) -> Result<()> {
-        let ser = self.resolve_screen_serial(serial);
+    fn take_screen_off_keeper_pid(&self, ser: &str) -> Option<u32> {
         let (removed_pid, is_remaining_empty) = {
             let mut guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
-            let r = guard.remove(&ser);
+            let r = guard.remove(ser);
             (r, guard.is_empty())
         };
         self.adb_screen_off_serials
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .remove(&ser);
+            .remove(ser);
         let any_adb_off = !self
             .adb_screen_off_serials
             .lock()
@@ -282,9 +281,12 @@ impl ScrcpyManager {
             }
             None
         };
-        if let Some(pid) = removed_pid.or(legacy_pid)
-            && pid > 1
-        {
+        removed_pid.or(legacy_pid).filter(|&p| p > 1)
+    }
+
+    pub fn turn_tablet_screen_on(&self, serial: &str) -> Result<()> {
+        let ser = self.resolve_screen_serial(serial);
+        if let Some(pid) = self.take_screen_off_keeper_pid(&ser) {
             spawn_terminate_pids_gracefully(vec![pid], 150);
         }
 
@@ -339,31 +341,7 @@ impl ScrcpyManager {
 
     fn prepare_power_off_task(&self, serial: &str) -> impl FnOnce() + Send + 'static {
         let ser = self.resolve_screen_serial(serial);
-        let (removed_pid, is_remaining_empty) = {
-            let mut guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
-            let r = guard.remove(&ser);
-            (r, guard.is_empty())
-        };
-        let legacy_pid = if removed_pid.is_none() && is_remaining_empty {
-            self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
-        } else {
-            let mut lp = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
-            if *lp == removed_pid && removed_pid.is_some() {
-                *lp = None;
-            }
-            None
-        };
-        let keeper_pid = removed_pid.or(legacy_pid).filter(|&p| p > 1);
-        self.adb_screen_off_serials
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&ser);
-        let any_adb_off = !self
-            .adb_screen_off_serials
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty();
-        *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = any_adb_off;
+        let keeper_pid = self.take_screen_off_keeper_pid(&ser);
 
         let saved_stayon = SAVED_STAY_ON
             .lock()

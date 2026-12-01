@@ -93,7 +93,12 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
         }
         "save_app_setting" => {
             if let Some(k) = &msg.key {
-                let v = msg.value.as_deref().unwrap_or_default();
+                let raw_v = msg.value.as_deref().unwrap_or_default();
+                let v = if k == "dtsync_battery_unrestricted" {
+                    if raw_v == "true" { "true" } else { "false" }
+                } else {
+                    raw_v
+                };
                 let _ = window::save_app_setting(k, v);
                 apply_live_setting(ctx, k, v);
             }
@@ -101,9 +106,22 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
         }
         "save_app_settings" => {
             if let Some(settings) = &msg.settings {
+                let prev_battery_unrestricted = settings
+                    .contains_key("dtsync_battery_unrestricted")
+                    .then(|| {
+                        window::load_app_settings()
+                            .get("dtsync_battery_unrestricted")
+                            .is_some_and(|v| v == "true")
+                    });
                 let _ = window::save_app_settings_bulk(settings);
                 for (k, v) in settings {
                     apply_live_setting(ctx, k, v);
+                }
+                if let Some(raw_val) = settings.get("dtsync_battery_unrestricted") {
+                    let target_enabled = raw_val == "true";
+                    if prev_battery_unrestricted != Some(target_enabled) {
+                        sync_battery_unrestricted_if_connected(ctx, target_enabled);
+                    }
                 }
             }
             true
@@ -575,9 +593,22 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
                 if let Some(settings) = val.get("settings").and_then(|v| {
                     serde_json::from_value::<std::collections::HashMap<String, String>>(v.clone()).ok()
                 }) {
+                    let prev_battery_unrestricted = settings
+                        .contains_key("dtsync_battery_unrestricted")
+                        .then(|| {
+                            window::load_app_settings()
+                                .get("dtsync_battery_unrestricted")
+                                .is_some_and(|v| v == "true")
+                        });
                     let _ = window::save_app_settings_bulk(&settings);
                     for (k, v) in &settings {
                         apply_live_setting(&ctx_c, k, v);
+                    }
+                    if let Some(raw_val) = settings.get("dtsync_battery_unrestricted") {
+                        let target_enabled = raw_val == "true";
+                        if prev_battery_unrestricted != Some(target_enabled) {
+                            sync_battery_unrestricted_if_connected(&ctx_c, target_enabled);
+                        }
                     }
                     if let Ok(json) = serde_json::to_string(&window::load_app_settings()) {
                         let _ = ctx_c.proxy.send_event(UserEvent::AppSettings(json));
@@ -707,11 +738,11 @@ pub fn parse_newer_github_release(json_body: &str, current_version: &str) -> Opt
     )
 }
 
-fn parse_quality_preset(raw: &str) -> scrcpy::QualityPreset {
-    match raw {
+pub(crate) fn parse_quality_preset(raw: &str) -> scrcpy::QualityPreset {
+    match raw.trim().to_ascii_lowercase().as_str() {
         "ultra" | "120" | "120fps" => scrcpy::QualityPreset::Ultra,
-        "balanced" => scrcpy::QualityPreset::Balanced,
-        "eco" => scrcpy::QualityPreset::Eco,
+        "balanced" | "equilibre" | "45" => scrcpy::QualityPreset::Balanced,
+        "eco" | "30" => scrcpy::QualityPreset::Eco,
         _ => scrcpy::QualityPreset::Performance,
     }
 }
@@ -734,18 +765,46 @@ fn parse_camera_zoom(raw: &str) -> CameraZoomMode {
     }
 }
 
+fn sync_battery_unrestricted_if_connected(ctx: &IpcContext, enabled: bool) {
+    let adb_ref = ctx.adb.clone();
+    let scrcpy_ref = ctx.scrcpy.clone();
+    let proxy_ref = ctx.proxy.clone();
+    ctx.rt_handle.spawn(async move {
+        let Ok(devs) = adb_ref.list_devices_async().await else {
+            return;
+        };
+        let mut dedup = crate::adb::DeviceDeduplicator::default();
+        for dev in devs {
+            if scrcpy_ref.is_device_hidden(&dev.serial) {
+                continue;
+            }
+            let info = adb_ref.get_device_info(&dev.serial).await;
+            if (!info.hw_serial.is_empty() && scrcpy_ref.is_device_hidden(&info.hw_serial))
+                || (!info.wifi_ip.is_empty() && scrcpy_ref.is_device_hidden(&info.wifi_ip))
+                || !dedup.accept(&dev.serial, &info.hw_serial, &info.wifi_ip)
+            {
+                continue;
+            }
+            if let Ok(count) = adb_ref
+                .set_battery_optimization_whitelist(&dev.serial, enabled)
+                .await
+            {
+                let status_txt = if enabled { "activée" } else { "désactivée" };
+                let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                    "[SUCCESS] Liste blanche batterie (Doze) {} pour {} paquet(s) sur {}.",
+                    status_txt, count, dev.serial
+                )));
+            }
+        }
+    });
+}
+
 fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
     match key {
         "dtsync_video_codec" => ctx.scrcpy.set_video_codec(value),
-        "dtsync_quality_preset" => {
-            let preset = match value.to_lowercase().as_str() {
-                "ultra" | "120" => crate::scrcpy::QualityPreset::Ultra,
-                "balanced" | "equilibre" | "45" => crate::scrcpy::QualityPreset::Balanced,
-                "eco" | "30" => crate::scrcpy::QualityPreset::Eco,
-                _ => crate::scrcpy::QualityPreset::Performance,
-            };
-            ctx.scrcpy.set_preset(preset);
-        }
+        "dtsync_quality_preset" => ctx.scrcpy.set_preset(parse_quality_preset(value)),
+        // Persisted via save_app_setting; Android ADB whitelist is applied on explicit toggle or bulk/import sync
+        "dtsync_battery_unrestricted" => {}
         "dtsync_display_mode" => ctx.scrcpy.set_display_preset(parse_display_mode(value)),
         "dtsync_camera_zoom" => ctx.scrcpy.set_camera_zoom(parse_camera_zoom(value)),
         "dtsync_physical_keyboard" => ctx.scrcpy.set_physical_keyboard(value != "false"),

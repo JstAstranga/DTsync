@@ -187,11 +187,7 @@ impl ScrcpyManager {
             QualityPreset::Eco => 30,
         };
         let res_label = if display_preset == DisplayModePreset::Tablet2K { "2K (Tablette Haut de Gamme)" } else if display_preset == DisplayModePreset::Tablet1080p { "Full HD 1080p" } else if display_preset == DisplayModePreset::Tablet4_3 { "16:10" } else if display_preset == DisplayModePreset::Phone900p { "900p" } else if display_preset == DisplayModePreset::Phone720p { "720p" } else { "1080p" };
-        let codec_display = match video_codec.as_str() {
-            "h265" => "H.265",
-            "av1" => "AV1",
-            _ => "H.264",
-        };
+        let codec_display = builder::format_codec_label(&video_codec);
         let dev_label = if target_serial.is_empty() { "Tablette".to_string() } else { target_serial.clone() };
 
         if let Some(ref tx) = log_tx {
@@ -319,14 +315,17 @@ impl ScrcpyManager {
         tokio::spawn(async move {
             let status = child.wait().await;
             crate::window::focus::unregister_mirror_pid(mirror_pid_watcher);
-            mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
+            let is_empty = {
+                let mut procs = mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner());
+                procs.remove(&serial_watcher);
+                procs.is_empty()
+            };
             scrcpy_mgr_watcher
                 .allocated_mirror_ports
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(&serial_watcher);
             scrcpy_mgr_watcher.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
-            let is_empty = mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
             if is_empty {
                 *scrcpy_mgr_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
             }

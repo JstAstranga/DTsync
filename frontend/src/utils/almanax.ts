@@ -1,4 +1,37 @@
-import type { AlmanaxDay, LangCode } from '../types/dtsync';
+import type {
+  AlmanaxDay,
+  DailyPlannerState,
+  DetectedAccountStatus,
+  LangCode,
+  MultiDeviceItem,
+  TeamPreset,
+} from '../types/dtsync';
+import { copyTextToClipboard } from './clipboard';
+
+export function computeAlmanaxTeamScale(
+  multiDevices: MultiDeviceItem[],
+  accountsDetected: DetectedAccountStatus[],
+  teams: TeamPreset[],
+  activeTeamId: string,
+  dailyPlanner: DailyPlannerState,
+): { teamScale: number; allTeamChecked: boolean } {
+  const readyFleetCount =
+    multiDevices.length > 0
+      ? multiDevices
+          .flatMap((d) => d.accounts || [])
+          .filter((a) => a.state === 'Ready' || a.action_type === 'launch').length
+      : accountsDetected.filter((a) => a.state === 'Ready' || a.action_type === 'launch').length;
+  const activePresetTeam =
+    activeTeamId && activeTeamId !== 'all' ? teams.find((item) => item.id === activeTeamId) : null;
+  const teamScale = Math.max(
+    1,
+    (activePresetTeam ? activePresetTeam.members.length : readyFleetCount) || 4,
+  );
+  const allTeamChecked = Array.from({ length: teamScale }, (_, idx) =>
+    Boolean(dailyPlanner.checks[`almanax_${idx + 1}`]),
+  ).every(Boolean);
+  return { teamScale, allTeamChecked };
+}
 
 export const ALMANAX_FILTER_TAGS = [
   'Tous',
@@ -116,18 +149,7 @@ export async function copyAlmanaxShoppingList(opts: {
   }
   const text = [header, ...lines, ...hdvSection].join('\n');
 
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-  }
+  await copyTextToClipboard(text);
 
   showToast(
     t('toast_almanax_copied', 'Liste de courses {days}j copiée ({count} lignes) !')

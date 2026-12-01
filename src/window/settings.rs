@@ -68,6 +68,7 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
     map.entry("dtsync_physical_keyboard".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_ime_policy_local".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_battery_protect".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_battery_unrestricted".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_fps_throttling".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_auto_oauth_routing".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_audio_focus_mode".to_string()).or_insert_with(|| "off".to_string());
@@ -104,15 +105,17 @@ pub fn load_app_settings() -> HashMap<String, String> {
     map
 }
 
+fn load_or_cached_settings_unlocked() -> HashMap<String, String> {
+    let guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    match guard.as_ref() {
+        Some(m) => m.clone(),
+        None => load_app_settings_unlocked(),
+    }
+}
+
 pub fn save_app_setting(key: &str, value: &str) -> Result<()> {
     let _wg = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map = {
-        let guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
-        match guard.as_ref() {
-            Some(m) => m.clone(),
-            None => load_app_settings_unlocked(),
-        }
-    };
+    let mut map = load_or_cached_settings_unlocked();
     map.insert(key.to_string(), value.to_string());
 
     let path = get_settings_path();
@@ -124,13 +127,7 @@ pub fn save_app_setting(key: &str, value: &str) -> Result<()> {
 
 pub fn save_app_settings_bulk(updates: &HashMap<String, String>) -> Result<()> {
     let _wg = SETTINGS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map = {
-        let guard = CACHED_SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
-        match guard.as_ref() {
-            Some(m) => m.clone(),
-            None => load_app_settings_unlocked(),
-        }
-    };
+    let mut map = load_or_cached_settings_unlocked();
     for (k, v) in updates {
         map.insert(k.clone(), v.clone());
     }
@@ -152,6 +149,7 @@ mod tests {
         assert!(settings.contains_key("dtsync_display_mode"));
         assert!(settings.contains_key("dtsync_quality_preset"));
         assert!(settings.contains_key("dtsync_theme"));
+        assert!(settings.contains_key("dtsync_battery_unrestricted"));
 
         let _ = save_app_setting("test_key_temp", "val_123");
         let updated = load_app_settings();

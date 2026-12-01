@@ -124,7 +124,7 @@ export const UsbAndAccountModals: React.FC<UsbAndAccountModalsProps> = ({
                 onClick={closeModal}
                 className="px-4 py-2 rounded-md text-[12.5px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
               >
-                {t('usb_guide_close_btn', "✓ J'ai compris, fermer")}
+                {t('usb_guide_close_btn', "J'ai compris, fermer")}
               </button>
             </div>
           </div>

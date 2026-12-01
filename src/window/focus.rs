@@ -21,7 +21,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 #[cfg(windows)]
 pub async fn wait_visible_hwnd_by_pid(pid: u32, max_attempts: usize) -> Option<isize> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
-    use windows_sys::Win32::System::Threading::{OpenProcess, GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GW_OWNER};
 
     unsafe extern "system" fn enum_by_pid(hwnd: HWND, lparam: LPARAM) -> i32 {
@@ -41,25 +40,9 @@ pub async fn wait_visible_hwnd_by_pid(pid: u32, max_attempts: usize) -> Option<i
         }
     }
 
-    fn pid_alive(pid: u32) -> bool {
-        if pid == 0 {
-            return false;
-        }
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if handle.is_null() {
-                return false;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(handle, &mut code) != 0;
-            CloseHandle(handle);
-            ok && code == 259 // STILL_ACTIVE
-        }
-    }
-
     for _ in 0..max_attempts {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        if !pid_alive(pid) {
+        if !crate::scrcpy::process::is_pid_alive(pid) {
             return None;
         }
         let mut data = (pid, 0isize);
@@ -656,30 +639,19 @@ pub fn sync_active_window_borders_from_lists(
     } else {
         0
     };
-    for (h, title, _) in games {
-        let color = if *h == root_fg {
-            border_colorref_for_window(title, false)
+    for (h, title, is_mirror) in games
+        .iter()
+        .map(|(h, t, _)| (*h, t.as_str(), false))
+        .chain(mirrors.iter().map(|(h, t, _)| (*h, t.as_str(), true)))
+    {
+        let color = if h == root_fg {
+            border_colorref_for_window(title, is_mirror)
         } else {
             DWMWA_COLOR_DEFAULT
         };
         unsafe {
             let _ = DwmSetWindowAttribute(
-                *h as HWND,
-                DWMWA_BORDER_COLOR as u32,
-                &color as *const u32 as *const core::ffi::c_void,
-                std::mem::size_of::<u32>() as u32,
-            );
-        }
-    }
-    for (h, title, _) in mirrors {
-        let color = if *h == root_fg {
-            border_colorref_for_window(title, true)
-        } else {
-            DWMWA_COLOR_DEFAULT
-        };
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                *h as HWND,
+                h as HWND,
                 DWMWA_BORDER_COLOR as u32,
                 &color as *const u32 as *const core::ffi::c_void,
                 std::mem::size_of::<u32>() as u32,
@@ -723,11 +695,6 @@ pub fn sync_foreground_effects_force(fg_hwnd: isize) {
 
 pub fn sync_foreground_effects(fg_hwnd: isize) {
     sync_foreground_effects_inner(fg_hwnd, false);
-}
-
-pub fn poll_foreground_window_sync() {
-    let fg = unsafe { GetForegroundWindow() } as isize;
-    sync_foreground_effects(fg);
 }
 
 pub fn clear_all_pip_states() {

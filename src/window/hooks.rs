@@ -291,9 +291,6 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
 
             if !is_mirror && (is_game_or_dashboard_active() || is_dtsync_window(hwnd_under_cursor)) {
                 if is_cycle {
-                    let shift_down = unsafe {
-                        (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) as u16 & 0x8000) != 0
-                    };
                     if shift_down {
                         dispatch_hook_action(HookAction::CyclePrevKeepShift);
                     } else {

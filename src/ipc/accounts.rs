@@ -77,8 +77,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 }
 
                 let paused_set = paused_ref.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                let mut seen_hw: std::collections::HashSet<String> = std::collections::HashSet::new();
-                let mut seen_ip: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut dedup = crate::adb::DeviceDeduplicator::default();
                 let mut unique_devs = Vec::new();
                 for d in all_devs {
                     if scrcpy_ref.is_device_hidden(&d.serial) {
@@ -90,24 +89,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     {
                         continue;
                     }
-                    let hw_id = if !info.hw_serial.is_empty() {
-                        info.hw_serial.clone()
-                    } else {
-                        d.serial.clone()
-                    };
-                    let ip = if !info.wifi_ip.is_empty() {
-                        info.wifi_ip.clone()
-                    } else if d.serial.contains(':') {
-                        d.serial.split(':').next().unwrap_or_default().to_string()
-                    } else {
-                        String::new()
-                    };
-                    if seen_hw.contains(&hw_id) || (!ip.is_empty() && seen_ip.contains(&ip)) {
+                    if !dedup.accept(&d.serial, &info.hw_serial, &info.wifi_ip) {
                         continue;
-                    }
-                    seen_hw.insert(hw_id);
-                    if !ip.is_empty() {
-                        seen_ip.insert(ip);
                     }
                     if paused_set.contains(&d.serial) {
                         continue;
@@ -801,8 +784,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         return;
                     }
                     let paused_set = paused_ref.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                    let mut seen_hw = std::collections::HashSet::new();
-                    let mut seen_ip = std::collections::HashSet::new();
+                    let mut dedup = crate::adb::DeviceDeduplicator::default();
                     let aliases = window::load_account_aliases();
                     let mut global_slot: u8 = 1;
                     let mut launched_any = false;
@@ -816,24 +798,8 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                         {
                             continue;
                         }
-                        let hw_id = if !dev_info.hw_serial.is_empty() {
-                            dev_info.hw_serial.clone()
-                        } else {
-                            dev.serial.clone()
-                        };
-                        let ip = if !dev_info.wifi_ip.is_empty() {
-                            dev_info.wifi_ip.clone()
-                        } else if dev.serial.contains(':') {
-                            dev.serial.split(':').next().unwrap_or_default().to_string()
-                        } else {
-                            String::new()
-                        };
-                        if seen_hw.contains(&hw_id) || (!ip.is_empty() && seen_ip.contains(&ip)) {
+                        if !dedup.accept(&dev.serial, &dev_info.hw_serial, &dev_info.wifi_ip) {
                             continue;
-                        }
-                        seen_hw.insert(hw_id);
-                        if !ip.is_empty() {
-                            seen_ip.insert(ip);
                         }
                         let detected = adb_ref
                             .detect_accounts_detailed(&dev.serial, &dev_info.manufacturer)
@@ -869,7 +835,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             {
                                 launched_any = true;
                             }
-                            global_slot += 1;
+                            global_slot = global_slot.saturating_add(1);
                             if idx + 1 < ready_len {
                                 tokio::time::sleep(Duration::from_millis(1200)).await;
                             }
@@ -901,13 +867,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                 if let Some(ref qp) = team.quality_preset
                     && !qp.trim().is_empty()
                 {
-                    let preset = match qp.trim().to_lowercase().as_str() {
-                        "ultra" | "120" => crate::scrcpy::QualityPreset::Ultra,
-                        "balanced" | "equilibre" | "45" => crate::scrcpy::QualityPreset::Balanced,
-                        "eco" | "30" => crate::scrcpy::QualityPreset::Eco,
-                        _ => crate::scrcpy::QualityPreset::Performance,
-                    };
-                    scrcpy_ref.set_preset(preset);
+                    scrcpy_ref.set_preset(super::workspace::parse_quality_preset(qp));
                 }
                 if let Some(ref afm) = team.audio_focus_mode
                     && !afm.trim().is_empty()
@@ -1112,14 +1072,32 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             });
             true
         }
-        "whitelist_battery_apps" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+        "whitelist_battery_apps"
+        | "set_battery_unrestricted"
+        | "toggle_battery_unrestricted" => {
+            let current_setting = window::settings::load_app_settings()
+                .get("dtsync_battery_unrestricted")
+                .is_some_and(|v| v == "true");
+            let enabled = resolve_battery_unrestricted_enabled(action_norm, msg.enabled, current_setting);
+            let _ = window::settings::save_app_setting(
+                "dtsync_battery_unrestricted",
+                if enabled { "true" } else { "false" },
+            );
+
             let adb_ref = ctx.adb.clone();
+            let scrcpy_ref = ctx.scrcpy.clone();
             let proxy_ref = ctx.proxy.clone();
             let serial_inner = ctx.active_serial.clone();
+            let msg_clone = msg.clone();
             ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
+                let serials = super::resolve_target_serials_async(
+                    &adb_ref,
+                    &scrcpy_ref,
+                    &serial_inner,
+                    &msg_clone,
+                )
+                .await;
+                if serials.is_empty() {
                     report_no_device_reason(
                         &adb_ref,
                         &proxy_ref,
@@ -1128,18 +1106,21 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     .await;
                     return;
                 }
-                match adb_ref.whitelist_battery_optimization(&serial).await {
-                    Ok(count) => {
-                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                            "[SUCCESS] Liste blanche batterie Android (Doze) appliquée à {} paquet(s) sur {}.",
-                            count, serial
-                        )));
-                    }
-                    Err(e) => {
-                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
-                            "[WARN] Liste blanche batterie impossible sur {} : {}",
-                            serial, e
-                        )));
+                for serial in serials {
+                    match adb_ref.set_battery_optimization_whitelist(&serial, enabled).await {
+                        Ok(count) => {
+                            let status_txt = if enabled { "activée" } else { "désactivée" };
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[SUCCESS] Liste blanche batterie Android (Doze) {} pour {} paquet(s) sur {}.",
+                                status_txt, count, serial
+                            )));
+                        }
+                        Err(e) => {
+                            let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                                "[WARN] Liste blanche batterie impossible sur {} : {}",
+                                serial, e
+                            )));
+                        }
                     }
                 }
             });
@@ -1153,4 +1134,33 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
 /// never for User 0 APK clone slot numbers (2..=4).
 pub fn should_uninstall_profile_main_package(user_id: u32) -> bool {
     user_id >= 10
+}
+
+pub fn resolve_battery_unrestricted_enabled(
+    action_norm: &str,
+    msg_enabled: Option<bool>,
+    current_setting: bool,
+) -> bool {
+    msg_enabled.unwrap_or_else(|| {
+        if action_norm == "toggle_battery_unrestricted" {
+            !current_setting
+        } else {
+            true
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_battery_unrestricted_enabled_modes() {
+        assert!(resolve_battery_unrestricted_enabled("whitelist_battery_apps", None, false));
+        assert!(resolve_battery_unrestricted_enabled("whitelist_battery_apps", Some(true), false));
+        assert!(!resolve_battery_unrestricted_enabled("whitelist_battery_apps", Some(false), true));
+        assert!(!resolve_battery_unrestricted_enabled("set_battery_unrestricted", Some(false), true));
+        assert!(resolve_battery_unrestricted_enabled("toggle_battery_unrestricted", None, false));
+        assert!(!resolve_battery_unrestricted_enabled("toggle_battery_unrestricted", None, true));
+    }
 }

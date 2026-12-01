@@ -349,11 +349,7 @@ impl ScrcpyManager {
         let requested_codec = self.get_video_codec();
         let (effective_codec, fallback_from) = self.resolve_codec_for_device(serial, &requested_codec);
         let video_codec = effective_codec.to_string();
-        let codec_display = match video_codec.as_str() {
-            "h265" => "H.265",
-            "av1" => "AV1",
-            _ => "H.264",
-        };
+        let codec_display = builder::format_codec_label(&video_codec);
         if let Some(bad_codec) = fallback_from
             && let Some(ref tx) = log_tx
         {
@@ -470,7 +466,7 @@ impl ScrcpyManager {
         }
 
         // Exact Win32 Window Layout & Maximization Applicator
-        if let Some(pid) = child.id() {
+        if let Some(pid) = child_pid_for_exit {
             let uid = user_id;
             let acc = account_name.to_string();
             let ser_for_layout = serial.to_string();
@@ -632,9 +628,21 @@ impl ScrcpyManager {
                 let code_msg = status.map(|s| format!("(Code: {:?})", s.code())).unwrap_or_else(|e| format!(": {}", e));
                 let _ = tx.send(format!("[DTSync] Session terminée pour User {} {}.", user_id, code_msg)).await;
             }
-            if !mgr_watch.has_active_instance_on(&ser_watch) && !mgr_watch.is_device_mirror_active(&ser_watch) {
+            let (any_on_serial, all_procs_empty) = {
+                let procs = dev_act_watch.lock().unwrap_or_else(|p| p.into_inner());
+                let any_on_ser = if ser_watch.is_empty() {
+                    !procs.is_empty()
+                } else {
+                    procs.keys().any(|(s, _)| s == &ser_watch)
+                };
+                (any_on_ser, procs.is_empty())
+            };
+            if !any_on_serial && !mgr_watch.is_device_mirror_active(&ser_watch) {
                 let _ = mgr_watch.power_off_tablet(&ser_watch);
-                if let Some(ref tx) = tx_watch && dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).is_empty() && !mgr_watch.is_mirror_active() {
+                if let Some(ref tx) = tx_watch
+                    && all_procs_empty
+                    && !mgr_watch.is_mirror_active()
+                {
                     let _ = tx.send("[SCREEN_STATE] true".to_string()).await;
                     let _ = tx.send("[LIVE_FPS] --".to_string()).await;
                 }

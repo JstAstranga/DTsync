@@ -3,6 +3,7 @@ import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
 import { IconX } from '../Icons';
 import { TEAM_ICONS } from './UsbOAuthShared';
+import { buildEffectiveDevices } from '../../utils/devices';
 import type { AudioFocusMode, QualityPresetId, TeamMember } from '../../types/dtsync';
 
 export const TeamAndDeviceModals: React.FC = () => {
@@ -64,28 +65,7 @@ export const TeamAndDeviceModals: React.FC = () => {
     }
   }, [activeModal, editingTeam]);
 
-  const effectiveDevices =
-    multiDevices.length > 0
-      ? multiDevices
-      : deviceInfo.is_connected
-        ? [
-            {
-              serial: deviceInfo.serial || 'primary',
-              model: deviceInfo.model || 'Android Device',
-              custom_name: '',
-              manufacturer: deviceInfo.manufacturer || '',
-              form_factor: deviceInfo.form_factor || 'tablet',
-              connection_type: deviceInfo.connection_type || 'USB',
-              is_connected: true,
-              is_mirror_active: false,
-              is_paused: false,
-              battery_percent: null,
-              temperature_c: null,
-              latency_ms: null,
-              accounts: accountsDetected,
-            },
-          ]
-        : [];
+  const effectiveDevices = buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected);
 
   const handleSaveTeam = (e: React.FormEvent) => {
     e.preventDefault();
@@ -321,7 +301,7 @@ export const TeamAndDeviceModals: React.FC = () => {
                 type="submit"
                 className="px-3.5 py-1.5 rounded-md text-[11.5px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
               >
-                {t('btn_save_preset', '💾 Sauver')}
+                {t('btn_save_preset', 'Sauver')}
               </button>
             </div>
           </form>

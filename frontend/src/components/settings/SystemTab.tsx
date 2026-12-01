@@ -29,6 +29,8 @@ export const SystemTab: React.FC<SystemTabProps> = ({
     toggleTabletScreen,
     isBatteryProtected,
     toggleBatteryProtect,
+    isBatteryUnrestricted,
+    toggleBatteryUnrestricted,
     isPhysicalKeyboard,
     togglePhysicalKeyboard,
     isImePolicyLocal,
@@ -58,7 +60,6 @@ export const SystemTab: React.FC<SystemTabProps> = ({
     openModal,
     triggerPurgeCache,
     triggerResetAdb,
-    triggerWhitelistBattery,
     exportConfig,
     importConfig,
     cycleHotkey,
@@ -158,6 +159,24 @@ export const SystemTab: React.FC<SystemTabProps> = ({
         sublabel={t('battery_protect_sub', 'Plafonne la charge sur câble USB / chargeur (sans effet en Wi-Fi sur batterie)')}
         checked={isBatteryProtected}
         onToggle={toggleBatteryProtect}
+      />
+
+      <PillSwitchRow
+        id="btn-whitelist-battery"
+        label={t('btn_whitelist_battery', 'Batterie sans limite (Doze)')}
+        sublabel={t(
+          'whitelist_battery_sub',
+          'Empêche Android de suspendre DOFUS Touch en arrière-plan',
+        )}
+        checked={isBatteryUnrestricted}
+        onToggle={toggleBatteryUnrestricted}
+        helpId="whitelist-battery"
+        helpText={t(
+          'whitelist_battery_tip',
+          'Empêche Android de mettre DOFUS Touch et ses clones en veille quand vous jouez sur PC',
+        )}
+        openHelpId={openHelpId}
+        onToggleHelp={onToggleHelp}
       />
 
       <PillSwitchRow
@@ -411,19 +430,6 @@ export const SystemTab: React.FC<SystemTabProps> = ({
           className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           {t('label_reset_adb', 'Redétecter USB')}
-        </button>
-
-        <button
-          id="btn-whitelist-battery"
-          type="button"
-          onClick={triggerWhitelistBattery}
-          title={t(
-            'whitelist_battery_tip',
-            'Empêche Android de mettre DOFUS Touch et ses clones en veille quand vous jouez sur PC',
-          )}
-          className="col-span-2 py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-        >
-          {t('btn_whitelist_battery', 'Batterie sans limite (Doze)')}
         </button>
 
         <button

@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
 import { classifyAlmanaxBonus } from '../../types/dtsync';
+import { IconCheck } from '../Icons';
 import {
   ALMANAX_FILTER_TAGS,
+  computeAlmanaxTeamScale,
   copyAlmanaxShoppingList,
   formatAlmanaxDayLabel,
   matchesAlmanaxFilter,
@@ -33,21 +35,8 @@ export const AlmanaxTab: React.FC = () => {
   const [almanaxQuery, setAlmanaxQuery] = useState('');
 
   const todayAlmanax = almanaxDays[0] ?? null;
-  const readyFleetCount =
-    multiDevices.length > 0
-      ? multiDevices
-          .flatMap((d) => d.accounts || [])
-          .filter((a) => a.state === 'Ready' || a.action_type === 'launch').length
-      : accountsDetected.filter((a) => a.state === 'Ready' || a.action_type === 'launch').length;
-  const activePresetTeam =
-    activeTeamId && activeTeamId !== 'all' ? teams.find((item) => item.id === activeTeamId) : null;
-  const almanaxTeamScale = Math.max(
-    1,
-    (activePresetTeam ? activePresetTeam.members.length : readyFleetCount) || 4,
-  );
-  const allTeamAlmanaxDone = Array.from({ length: almanaxTeamScale }, (_, idx) =>
-    Boolean(dailyPlanner.checks[`almanax_${idx + 1}`]),
-  ).every(Boolean);
+  const { teamScale: almanaxTeamScale, allTeamChecked: allTeamAlmanaxDone } =
+    computeAlmanaxTeamScale(multiDevices, accountsDetected, teams, activeTeamId, dailyPlanner);
 
   const filteredForecastDays = useMemo(
     () =>
@@ -151,13 +140,20 @@ export const AlmanaxTab: React.FC = () => {
         <button
           type="button"
           onClick={() => checkAlmanaxForTeam(almanaxTeamScale)}
-          className={`px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer ${
+          className={`px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer inline-flex items-center gap-1 ${
             allTeamAlmanaxDone
               ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
               : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
           }`}
         >
-          {allTeamAlmanaxDone ? t('almanax_done_btn', '✓ Fait') : t('almanax_mark_done', 'Fait ?')}
+          {allTeamAlmanaxDone ? (
+            <>
+              <IconCheck size={11} />
+              <span>{t('almanax_done_btn', 'Fait')}</span>
+            </>
+          ) : (
+            t('almanax_mark_done', 'Fait ?')
+          )}
         </button>
       </div>
 

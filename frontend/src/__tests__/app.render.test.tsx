@@ -8,7 +8,13 @@ import { translateLogMessage } from '../i18n/logTranslator';
 
 afterEach(() => {
   cleanup();
-  for (const k of ['dtsync_lang', 'dtsync_daily_timers', 'dtsync_battery_protect', 'dtsync_auto_maximize']) {
+  for (const k of [
+    'dtsync_lang',
+    'dtsync_daily_timers',
+    'dtsync_battery_protect',
+    'dtsync_battery_unrestricted',
+    'dtsync_auto_maximize',
+  ]) {
     window.localStorage?.removeItem(k);
     if (window.inMemoryStorage) delete window.inMemoryStorage[k];
     if (window.__INITIAL_APP_SETTINGS__) delete window.__INITIAL_APP_SETTINGS__[k];
@@ -1051,5 +1057,71 @@ describe('DTSync App rendered UI & accessibility', () => {
     const copied = writeText.mock.calls[0]?.[0] as string;
     expect(copied).toContain('Récapitulatif HDV');
     expect(copied).toContain('32x Laine de Bouftou');
+  });
+
+  it('hydrates and toggles #btn-whitelist-battery switch with dtsync_battery_unrestricted persistence and IPC payload', () => {
+    const win = window as unknown as {
+      initAppSettings?: (s: Record<string, string>) => void;
+      chrome?: { webview?: { postMessage?: (raw: string) => void } };
+    };
+    const prevChrome = win.chrome;
+    const posted: Array<Record<string, unknown>> = [];
+    win.chrome = {
+      webview: {
+        postMessage: (raw: string) => {
+          try {
+            posted.push(JSON.parse(raw) as Record<string, unknown>);
+          } catch {
+            // ignore non-JSON
+          }
+        },
+      },
+    };
+
+    try {
+      const { container } = render(<App />);
+
+      fireEvent.click(container.querySelector('#tab-btn-maintenance') as HTMLButtonElement);
+      const batterySwitch = container.querySelector('#btn-whitelist-battery') as HTMLButtonElement;
+      expect(batterySwitch).not.toBeNull();
+      expect(batterySwitch.getAttribute('role')).toBe('switch');
+      expect(batterySwitch.getAttribute('aria-checked')).toBe('false');
+
+      // Hydrate from backend settings
+      act(() => {
+        win.initAppSettings?.({ dtsync_battery_unrestricted: 'true' });
+      });
+      expect(batterySwitch.getAttribute('aria-checked')).toBe('true');
+
+      // Toggle OFF -> posts set_battery_unrestricted { enabled: false, apply_all: true }
+      posted.length = 0;
+      fireEvent.click(batterySwitch);
+      expect(batterySwitch.getAttribute('aria-checked')).toBe('false');
+      expect(window.localStorage?.getItem('dtsync_battery_unrestricted')).toBe('false');
+      expect(posted).toContainEqual({
+        action: 'set_battery_unrestricted',
+        enabled: false,
+        apply_all: true,
+      });
+
+      // Toggle ON -> posts set_battery_unrestricted { enabled: true, apply_all: true }
+      posted.length = 0;
+      fireEvent.click(batterySwitch);
+      expect(batterySwitch.getAttribute('aria-checked')).toBe('true');
+      expect(window.localStorage?.getItem('dtsync_battery_unrestricted')).toBe('true');
+      expect(posted).toContainEqual({
+        action: 'set_battery_unrestricted',
+        enabled: true,
+        apply_all: true,
+      });
+
+      // Help tip expands cleanly
+      const helpBtn = container.querySelector('#help-tip-whitelist-battery') as HTMLButtonElement;
+      expect(helpBtn).not.toBeNull();
+      fireEvent.click(helpBtn);
+      expect(container.querySelector('#help-box-whitelist-battery')).not.toBeNull();
+    } finally {
+      win.chrome = prevChrome;
+    }
   });
 });

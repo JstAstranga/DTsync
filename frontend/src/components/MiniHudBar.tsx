@@ -2,6 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { buildEffectiveDevices, isWifiConnection, sortAccountsByOrder } from '../utils/devices';
 import { IconCamera, IconMonitor } from './Icons';
 
 const MiniHudTelemetryStrip: React.FC = React.memo(() => {
@@ -20,10 +21,7 @@ const MiniHudTelemetryStrip: React.FC = React.memo(() => {
   const hasWifi =
     isWifiMode ||
     multiDevices.some(
-      (d) =>
-        d.is_connected &&
-        !d.is_paused &&
-        (d.serial.includes(':') || d.connection_type.toLowerCase().includes('wi-fi')),
+      (d) => d.is_connected && !d.is_paused && isWifiConnection(d.connection_type, d.serial),
     );
   const latVal = typeof vitals.latency_ms === 'number' ? vitals.latency_ms : null;
   const isHighLatency = latVal !== null && latVal >= 60;
@@ -126,29 +124,13 @@ export const MiniHudBar: React.FC = () => {
       number,
       { uid: number; serial: string; alias: string; color?: string; className?: string }
     >();
-    const devs =
-      multiDevices.length > 0
-        ? multiDevices
-        : deviceInfo.is_connected
-          ? [{ serial: deviceInfo.serial || 'primary', accounts: accountsDetected }]
-          : [];
+    const devs = buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected);
     let globalIdx = 1;
     for (const dev of devs) {
-      const ready = [...(dev.accounts || [])].filter(
-        (a) => a.state === 'Ready' || a.action_type === 'launch',
+      const ready = sortAccountsByOrder(
+        (dev.accounts || []).filter((a) => a.state === 'Ready' || a.action_type === 'launch'),
+        accountOrder,
       );
-      if (accountOrder.length > 0) {
-        ready.sort((a, b) => {
-          const uidA = a.user_id ?? (a.slot - 1) * 10;
-          const uidB = b.user_id ?? (b.slot - 1) * 10;
-          const ia = accountOrder.indexOf(uidA);
-          const ib = accountOrder.indexOf(uidB);
-          if (ia === -1 && ib === -1) return a.slot - b.slot;
-          if (ia === -1) return 1;
-          if (ib === -1) return -1;
-          return ia - ib;
-        });
-      }
       for (const acc of ready) {
         const uid = acc.user_id ?? (acc.slot - 1) * 10;
         const alias = resolveAccountAlias(

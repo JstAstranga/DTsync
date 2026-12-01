@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { buildEffectiveDevices, sortAccountsByOrder } from '../utils/devices';
 import { IconX } from './Icons';
 import { safeGetStorage, safeSetStorage } from '../utils/storage';
 
@@ -79,6 +80,21 @@ function formatTimerClock(secs: number): string {
   return `${mm}:${ss}`;
 }
 
+const UtcMidnightClock: React.FC<{ label: string }> = React.memo(({ label }) => {
+  const [utcCountdown, setUtcCountdown] = useState<string>(() => formatUtcMidnightCountdown());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setUtcCountdown(formatUtcMidnightCountdown());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <span className="text-[11px] font-mono text-[var(--accent)] tabular-nums">
+      {label}: {utcCountdown}
+    </span>
+  );
+});
+
 export const DailyTasksTab: React.FC = () => {
   const { t } = useI18n();
   const {
@@ -96,15 +112,15 @@ export const DailyTasksTab: React.FC = () => {
     showToast,
   } = useDtsync();
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [utcCountdown, setUtcCountdown] = useState<string>(() => formatUtcMidnightCountdown());
   const [timers, setTimers] = useState<ManualTimer[]>(() => loadInitialTimers());
   const [customTimerLabel, setCustomTimerLabel] = useState('');
   const [customTimerMinutes, setCustomTimerMinutes] = useState('15');
   const prevTimersRef = useRef<ManualTimer[]>(timers);
+  const hasRunningTimers = timers.some((tm) => tm.running);
 
   useEffect(() => {
+    if (!hasRunningTimers) return;
     const id = window.setInterval(() => {
-      setUtcCountdown(formatUtcMidnightCountdown());
       const nowMs = Date.now();
       setTimers((prev) => {
         if (!prev.some((tm) => tm.running)) return prev;
@@ -122,27 +138,37 @@ export const DailyTasksTab: React.FC = () => {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [hasRunningTimers]);
 
   useEffect(() => {
-    const prevMap = new Map(prevTimersRef.current.map((tm) => [tm.id, tm]));
+    const prevList = prevTimersRef.current;
+    const prevMap = new Map(prevList.map((tm) => [tm.id, tm]));
+    let structuralChange = prevList.length !== timers.length;
     for (const tm of timers) {
       const prev = prevMap.get(tm.id);
-      if (prev && prev.running && prev.remainingSec > 0 && !tm.running && tm.remainingSec === 0) {
-        showToast(`Minuteur terminé : ${tm.label}`, 'info', 5000);
+      if (!prev) {
+        structuralChange = true;
+      } else {
+        if (prev.running && prev.remainingSec > 0 && !tm.running && tm.remainingSec === 0) {
+          showToast(`Minuteur terminé : ${tm.label}`, 'info', 5000);
+        }
+        if (
+          prev.running !== tm.running ||
+          prev.endEpochMs !== tm.endEpochMs ||
+          (!tm.running && prev.remainingSec !== tm.remainingSec)
+        ) {
+          structuralChange = true;
+        }
       }
     }
     prevTimersRef.current = timers;
-    safeSetStorage(DAILY_TIMERS_STORAGE_KEY, JSON.stringify(timers));
+    if (structuralChange) {
+      safeSetStorage(DAILY_TIMERS_STORAGE_KEY, JSON.stringify(timers));
+    }
   }, [timers, showToast]);
 
   const accountColumns = React.useMemo(() => {
-    const devs =
-      multiDevices.length > 0
-        ? multiDevices
-        : deviceInfo.is_connected
-          ? [{ serial: deviceInfo.serial, accounts: accountsDetected }]
-          : [];
+    const devs = buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected);
     const readyAccounts: Array<{
       slotNum: number;
       label: string;
@@ -151,21 +177,10 @@ export const DailyTasksTab: React.FC = () => {
     }> = [];
     let counter = 1;
     for (const d of devs) {
-      const ready = [...(d.accounts || [])].filter(
-        (acc) => acc.state === 'Ready' || acc.action_type === 'launch',
+      const ready = sortAccountsByOrder(
+        (d.accounts || []).filter((acc) => acc.state === 'Ready' || acc.action_type === 'launch'),
+        accountOrder,
       );
-      if (accountOrder.length > 0) {
-        ready.sort((a, b) => {
-          const uidA = a.user_id ?? (a.slot - 1) * 10;
-          const uidB = b.user_id ?? (b.slot - 1) * 10;
-          const ia = accountOrder.indexOf(uidA);
-          const ib = accountOrder.indexOf(uidB);
-          if (ia === -1 && ib === -1) return a.slot - b.slot;
-          if (ia === -1) return 1;
-          if (ib === -1) return -1;
-          return ia - ib;
-        });
-      }
       for (const acc of ready) {
         const uid = acc.user_id ?? (acc.slot - 1) * 10;
         const fallbackLabel = acc.display_name || `${t('account_prefix', 'Compte')} ${counter}`;
@@ -249,10 +264,11 @@ export const DailyTasksTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => removeDailyTask(task.id)}
-                  className="text-[10px] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                  className="w-5 h-5 rounded inline-flex items-center justify-center text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
                   title={t('daily_delete_task_title', 'Supprimer cette tâche')}
+                  aria-label={`${t('daily_delete_task_title', 'Supprimer cette tâche')} : ${task.title}`}
                 >
-                  ✕
+                  <IconX size={11} />
                 </button>
               )}
             </div>
@@ -300,9 +316,7 @@ export const DailyTasksTab: React.FC = () => {
           <span className="text-[11px] font-semibold text-[var(--text-muted)]">
             {t('timers_hdr', 'Minuteurs Jeu (Manuels)')}
           </span>
-          <span className="text-[11px] font-mono text-[var(--accent)] tabular-nums">
-            {t('timers_almanax_reset', 'Reset Almanax (00:00 UTC)')}: {utcCountdown}
-          </span>
+          <UtcMidnightClock label={t('timers_almanax_reset', 'Reset Almanax (00:00 UTC)')} />
         </div>
 
         <div className="flex flex-col gap-1.5">

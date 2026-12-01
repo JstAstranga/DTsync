@@ -2,8 +2,27 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { translateLogMessage } from '../i18n/logTranslator';
 import { useDtsyncLogs } from '../hooks/useDtsyncIpc';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { IconCopy, IconDownload, IconSearch, IconTrash } from './Icons';
-import type { LogCategory } from '../types/dtsync';
+import type { LangCode, LogCategory, LogEntry } from '../types/dtsync';
+
+const JournalLogRow: React.FC<{
+  entry: LogEntry;
+  lang: LangCode;
+  technicalMode: boolean;
+}> = React.memo(({ entry, lang, technicalMode }) => (
+  <div className="flex items-start gap-2 leading-snug">
+    <span className="text-[var(--text-muted)] shrink-0 tabular-nums">{entry.time}</span>
+    <span
+      className={`${entry.tagClass} px-1.5 py-0 rounded text-[11px] font-semibold shrink-0`}
+    >
+      {entry.tag}
+    </span>
+    <span className={`${entry.lineClass} break-words min-w-0`}>
+      {translateLogMessage(entry.text, lang, technicalMode)}
+    </span>
+  </div>
+));
 
 export const FooterJournal: React.FC = () => {
   const { lang, t } = useI18n();
@@ -67,32 +86,12 @@ export const FooterJournal: React.FC = () => {
     const text = visibleLogs
       .map((l) => `[${l.time}] [${l.tag}] ${translateLogMessage(l.text, lang, technicalMode)}`)
       .join('\n');
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
-        return;
-      }
-    } catch {
-      // Fallback to hidden textarea selection for WebView2 environments without clipboard API focus
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
+    } else {
+      showToast(t('toast_log_copy_fail', 'Impossible de copier les logs'), 'warn');
     }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const copied = document.execCommand('copy');
-      document.body.removeChild(ta);
-      if (copied) {
-        showToast(t('toast_log_copied', 'Journal copié dans le presse-papiers'), 'success');
-        return;
-      }
-    } catch {
-      // Ignore fallback failure and surface toast warning
-    }
-    showToast(t('toast_log_copy_fail', 'Impossible de copier les logs'), 'warn');
   };
 
   const handleExportLogs = () => {
@@ -239,17 +238,7 @@ export const FooterJournal: React.FC = () => {
             </div>
           ) : (
             visibleLogs.map((entry) => (
-              <div key={entry.id} className="flex items-start gap-2 leading-snug">
-                <span className="text-[var(--text-muted)] shrink-0 tabular-nums">{entry.time}</span>
-                <span
-                  className={`${entry.tagClass} px-1.5 py-0 rounded text-[11px] font-semibold shrink-0`}
-                >
-                  {entry.tag}
-                </span>
-                <span className={`${entry.lineClass} break-words min-w-0`}>
-                  {translateLogMessage(entry.text, lang, technicalMode)}
-                </span>
-              </div>
+              <JournalLogRow key={entry.id} entry={entry} lang={lang} technicalMode={technicalMode} />
             ))
           )}
         </div>

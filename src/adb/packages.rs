@@ -179,25 +179,20 @@ impl AdbClient {
         parsed
     }
 
-    pub async fn whitelist_battery_optimization(&self, serial: &str) -> Result<usize> {
+    pub async fn set_battery_optimization_whitelist(&self, serial: &str, enabled: bool) -> Result<usize> {
         let mut pkgs = self.get_installed_dtsync_packages(serial).await;
         if !pkgs.iter().any(|p| p == "com.ankama.dofustouch") {
             pkgs.insert(0, "com.ankama.dofustouch".to_string());
         }
-        let mut cmds = Vec::with_capacity(pkgs.len());
-        for pkg in &pkgs {
-            if pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
-                cmds.push(format!(
-                    "dumpsys deviceidle whitelist +{pkg} >/dev/null 2>&1; cmd appops set {pkg} RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1; cmd appops set {pkg} RUN_IN_BACKGROUND allow >/dev/null 2>&1"
-                ));
-            }
-        }
-        let count = cmds.len();
-        if !cmds.is_empty() {
-            let batch = format!("{}; true", cmds.join("; "));
+        let (batch, count) = build_battery_optimization_batch_cmd(&pkgs, enabled);
+        if !batch.is_empty() {
             self.shell_async(serial, &[&batch]).await?;
         }
         Ok(count)
+    }
+
+    pub async fn whitelist_battery_optimization(&self, serial: &str) -> Result<usize> {
+        self.set_battery_optimization_whitelist(serial, true).await
     }
 
     pub async fn get_installed_dtsync_packages(&self, serial: &str) -> Vec<String> {
@@ -748,10 +743,73 @@ pub fn parse_created_user_id(output: &str) -> Option<u32> {
     None
 }
 
+pub fn build_battery_optimization_batch_cmd(pkgs: &[String], enabled: bool) -> (String, usize) {
+    let (sign, mode) = if enabled { ('+', "allow") } else { ('-', "default") };
+    let mut cmds = Vec::with_capacity(pkgs.len());
+    for pkg in pkgs {
+        if !pkg.is_empty() && pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
+            cmds.push(format!(
+                "dumpsys deviceidle whitelist {sign}{pkg} >/dev/null 2>&1; \
+                 cmd appops set {pkg} RUN_ANY_IN_BACKGROUND {mode} >/dev/null 2>&1; \
+                 cmd appops set {pkg} RUN_IN_BACKGROUND {mode} >/dev/null 2>&1"
+            ));
+        }
+    }
+    let count = cmds.len();
+    if cmds.is_empty() {
+        (String::new(), 0)
+    } else {
+        (format!("{}; true", cmds.join("; ")), count)
+    }
+}
+
 pub fn parse_package_installed_output(output: &str, package: &str) -> bool {
     let target = format!("package:{}", package);
     output.lines().any(|l| {
         let trimmed = l.trim();
         trimmed == target || trimmed.ends_with(&format!(":{}", package))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_battery_optimization_batch_cmd_enable_and_disable() {
+        let pkgs = vec![
+            "com.ankama.dofustouch".to_string(),
+            "com.ankama.dofustouc1".to_string(),
+            "bad;rm -rf /".to_string(),
+            "".to_string(),
+            "com.ankama.dofustouch.dtsync_2".to_string(),
+        ];
+
+        let (enable_cmd, enable_count) = build_battery_optimization_batch_cmd(&pkgs, true);
+        assert_eq!(enable_count, 3);
+        assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouch "));
+        assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
+        assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
+        assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouc1 "));
+        assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouch.dtsync_2 "));
+        assert!(!enable_cmd.contains("rm -rf"));
+        assert!(enable_cmd.ends_with("; true"));
+
+        let (disable_cmd, disable_count) = build_battery_optimization_batch_cmd(&pkgs, false);
+        assert_eq!(disable_count, 3);
+        assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouch "));
+        assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
+        assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND default"));
+        assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouc1 "));
+        assert!(!disable_cmd.contains("rm -rf"));
+        assert!(disable_cmd.ends_with("; true"));
+    }
+
+    #[test]
+    fn test_build_battery_optimization_batch_cmd_empty_or_invalid() {
+        let pkgs = vec!["".to_string(), "com.evil$(id)".to_string()];
+        let (cmd, count) = build_battery_optimization_batch_cmd(&pkgs, true);
+        assert_eq!(count, 0);
+        assert!(cmd.is_empty());
+    }
 }

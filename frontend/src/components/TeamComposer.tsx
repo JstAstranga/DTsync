@@ -18,10 +18,15 @@ import {
 import {
   resolveAccountAlias,
   resolveAccountClass,
-  type MultiDeviceItem,
   type TeamMember,
   type TeamPreset,
 } from '../types/dtsync';
+import {
+  buildEffectiveDevices,
+  buildGlobalReadySlotMap,
+  isAccountSlotRunning,
+  isWifiConnection,
+} from '../utils/devices';
 
 function compactFolderLabel(fullPath: string, emptyLabel: string): string {
   if (!fullPath) return emptyLabel;
@@ -105,29 +110,10 @@ export const TeamComposer: React.FC = () => {
     setZenMirrorMode,
   } = useDtsync();
 
-  const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
-    if (multiDevices.length > 0) return multiDevices;
-    if (deviceInfo.is_connected) {
-      return [
-        {
-          serial: deviceInfo.serial || 'primary',
-          model: deviceInfo.model || 'Android Device',
-          custom_name: '',
-          manufacturer: deviceInfo.manufacturer || '',
-          form_factor: deviceInfo.form_factor || 'tablet',
-          connection_type: deviceInfo.connection_type || 'USB',
-          is_connected: true,
-          is_mirror_active: isMirrorActive,
-          is_paused: false,
-          battery_percent: null,
-          temperature_c: null,
-          latency_ms: null,
-          accounts: accountsDetected,
-        },
-      ];
-    }
-    return [];
-  }, [multiDevices, deviceInfo, accountsDetected, isMirrorActive]);
+  const effectiveDevices = useMemo(
+    () => buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected, isMirrorActive),
+    [multiDevices, deviceInfo, accountsDetected, isMirrorActive],
+  );
 
   const isFleetAll = activeTeamId === 'all' || !activeTeamId;
 
@@ -170,18 +156,14 @@ export const TeamComposer: React.FC = () => {
   const selectedCount = activeTeam.members.length;
   const totalRunningCount = useMemo(() => {
     const runningKeys = new Set<string>();
+    const isSingleDev = multiDevices.length <= 1;
     for (const dev of effectiveDevices) {
       for (const acc of dev.accounts || []) {
         const uid = acc.user_id ?? (acc.slot - 1) * 10;
         const scopedKey = `${dev.serial}:${uid}`;
-        const active = Boolean(
-          acc.is_running ||
-            runningAccounts[scopedKey] ||
-            (multiDevices.length <= 1 &&
-              runningAccounts[scopedKey] === undefined &&
-              runningAccounts[String(uid)]),
-        );
-        if (active) runningKeys.add(scopedKey);
+        if (isAccountSlotRunning(acc, dev.serial, runningAccounts, isSingleDev)) {
+          runningKeys.add(scopedKey);
+        }
       }
     }
     return runningKeys.size;
@@ -199,28 +181,10 @@ export const TeamComposer: React.FC = () => {
     ? primaryDevice.custom_name || primaryDevice.model || primaryDevice.serial
     : t('no_device_short', 'Aucun appareil');
 
-  const globalReadySlotMap = useMemo(() => {
-    const map = new Map<string, number>();
-    let globalIdx = 1;
-    for (const dev of effectiveDevices) {
-      const ready = (dev.accounts || []).filter(
-        (a) => a.state === 'Ready' || a.action_type === 'launch',
-      );
-      if (accountOrder.length > 0) {
-        ready.sort((a, b) => {
-          const ia = accountOrder.indexOf(a.user_id ?? (a.slot - 1) * 10);
-          const ib = accountOrder.indexOf(b.user_id ?? (b.slot - 1) * 10);
-          return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-        });
-      }
-      for (const acc of ready) {
-        const uid = acc.user_id ?? (acc.slot - 1) * 10;
-        map.set(`${dev.serial}:${uid}`, globalIdx);
-        globalIdx += 1;
-      }
-    }
-    return map;
-  }, [effectiveDevices, accountOrder]);
+  const globalReadySlotMap = useMemo(
+    () => buildGlobalReadySlotMap(effectiveDevices, accountOrder),
+    [effectiveDevices, accountOrder],
+  );
 
   const isMemberChecked = (serial: string, userId: number): boolean => {
     if (isFleetAll) return true;
@@ -482,6 +446,7 @@ export const TeamComposer: React.FC = () => {
               <button
                 id="btn-toggle-zen-mirror"
                 type="button"
+                aria-pressed={isZenMirrorMode}
                 onClick={() => setZenMirrorMode(!isZenMirrorMode)}
                 className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer transition-colors"
                 title={t('zen_mirror_desc', 'Mode épuré pour jouer sur un appareil')}
@@ -610,7 +575,7 @@ export const TeamComposer: React.FC = () => {
           {effectiveDevices.map((dev) => {
             const active = deviceSourceFilter === dev.serial;
             const name = dev.custom_name || dev.model || dev.serial;
-            const connTag = (dev.connection_type || '').toLowerCase().includes('wi-fi')
+            const connTag = isWifiConnection(dev.connection_type, dev.serial)
               ? 'Wi-Fi'
               : 'USB';
             return (
@@ -799,12 +764,11 @@ export const TeamComposer: React.FC = () => {
                         );
                         const checked = isMemberChecked(dev.serial, uid);
                         const scopedKey = `${dev.serial}:${uid}`;
-                        const isRunning = Boolean(
-                          acc.is_running ||
-                            runningAccounts[scopedKey] ||
-                            (multiDevices.length <= 1 &&
-                              runningAccounts[scopedKey] === undefined &&
-                              runningAccounts[String(uid)]),
+                        const isRunning = isAccountSlotRunning(
+                          acc,
+                          dev.serial,
+                          runningAccounts,
+                          multiDevices.length <= 1,
                         );
                         const globalSlotNum = globalReadySlotMap.get(scopedKey) ?? (idx + 1);
                         const hotkey = slotHotkeys[globalSlotNum] || `F${globalSlotNum}`;

@@ -5000,6 +5000,91 @@ fn test_polled_adb_screen_off_persists_between_probe_ticks_without_oscillation()
     assert!(!mgr.is_device_screen_off("TAB_A"));
 }
 
+#[test]
+fn test_battery_unrestricted_whitelist_and_settings_invariants() {
+    use dtsync::adb::packages::build_battery_optimization_batch_cmd;
+    use dtsync::ipc::accounts::resolve_battery_unrestricted_enabled;
+    use dtsync::window::settings::{
+        load_app_settings, save_app_setting, set_test_settings_path_override,
+    };
+
+    // 1. Default setting `dtsync_battery_unrestricted` = "false" and roundtrips cleanly
+    {
+        let _guard = STORAGE_TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+        let temp_path = std::env::temp_dir()
+            .join(format!("dtsync_test_bat_unrestricted_{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&temp_path);
+        set_test_settings_path_override(Some(temp_path.clone()));
+
+        struct ResetOverride(std::path::PathBuf);
+        impl Drop for ResetOverride {
+            fn drop(&mut self) {
+                set_test_settings_path_override(None);
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _reset = ResetOverride(temp_path);
+
+        let defaults = load_app_settings();
+        assert_eq!(
+            defaults.get("dtsync_battery_unrestricted").map(|s| s.as_str()),
+            Some("false")
+        );
+        save_app_setting("dtsync_battery_unrestricted", "true").expect("save true");
+        assert_eq!(
+            load_app_settings()
+                .get("dtsync_battery_unrestricted")
+                .map(|s| s.as_str()),
+            Some("true")
+        );
+        save_app_setting("dtsync_battery_unrestricted", "false").expect("save false");
+        assert_eq!(
+            load_app_settings()
+                .get("dtsync_battery_unrestricted")
+                .map(|s| s.as_str()),
+            Some("false")
+        );
+    }
+
+    // 2. Batch ADB command builder handles enable/disable and rejects shell-injection package names
+    let pkgs = vec![
+        "com.ankama.dofustouch".to_string(),
+        "com.ankama.dofustouc1".to_string(),
+        "com.bad;touch /tmp/pwn".to_string(),
+    ];
+    let (enable_cmd, en_cnt) = build_battery_optimization_batch_cmd(&pkgs, true);
+    assert_eq!(en_cnt, 2);
+    assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouch "));
+    assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
+    assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
+    assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouc1 "));
+    assert!(!enable_cmd.contains("touch /tmp/pwn"));
+
+    let (disable_cmd, dis_cnt) = build_battery_optimization_batch_cmd(&pkgs, false);
+    assert_eq!(dis_cnt, 2);
+    assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouch "));
+    assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
+    assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND default"));
+    assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouc1 "));
+    assert!(!disable_cmd.contains("touch /tmp/pwn"));
+
+    // 3. IPC action resolution + UI/backend wiring invariants
+    assert!(resolve_battery_unrestricted_enabled("whitelist_battery_apps", None, false));
+    assert!(!resolve_battery_unrestricted_enabled("set_battery_unrestricted", Some(false), true));
+    assert!(resolve_battery_unrestricted_enabled("toggle_battery_unrestricted", None, false));
+    assert!(!resolve_battery_unrestricted_enabled("toggle_battery_unrestricted", None, true));
+
+    let _method_ref = dtsync::adb::AdbClient::set_battery_optimization_whitelist;
+    let accounts_src = include_str!("../src/ipc/accounts.rs");
+    let workspace_src = include_str!("../src/ipc/workspace.rs");
+    let html_src = include_str!("../src/ui/index.html");
+    assert!(accounts_src.contains("set_battery_optimization_whitelist"));
+    assert!(workspace_src.contains("sync_battery_unrestricted_if_connected"));
+    assert!(html_src.contains("btn-whitelist-battery"));
+    assert!(html_src.contains("dtsync_battery_unrestricted"));
+}
+
+
 
 
 

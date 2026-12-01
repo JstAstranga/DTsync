@@ -2,6 +2,7 @@ import React from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
 import { IconCopy, IconDownload, IconX } from '../Icons';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { formatAlmanaxDayLabel } from '../../utils/almanax';
 
 export const InfoModals: React.FC = () => {
@@ -31,18 +32,7 @@ export const InfoModals: React.FC = () => {
   const handleCopyDiag = async () => {
     const txt = formatDiagText();
     if (!txt) return;
-    try {
-      await navigator.clipboard.writeText(txt);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = txt;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
+    await copyTextToClipboard(txt);
     showToast(
       t('toast_diag_copied', 'Rapport de diagnostic copié dans le presse-papiers'),
       'success',
@@ -123,7 +113,7 @@ export const InfoModals: React.FC = () => {
                 onClick={closeModal}
                 className="px-4 py-2 rounded-md text-[12.5px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
               >
-                {t('fairplay_close_btn', '✓ Compris & Fermer')}
+                {t('fairplay_close_btn', 'Compris et fermer')}
               </button>
             </div>
           </div>

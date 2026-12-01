@@ -22,9 +22,58 @@ import {
   DOFUS_CLASSES,
   resolveAccountAlias,
   resolveAccountClass,
-  type DetectedAccountStatus,
   type MultiDeviceItem,
 } from '../types/dtsync';
+import {
+  buildEffectiveDevices,
+  buildGlobalReadySlotMap,
+  isAccountSlotRunning,
+  isWifiConnection,
+  sortAccountsByOrder,
+} from '../utils/devices';
+
+const LegacyDeviceVitalsBadges: React.FC = React.memo(() => {
+  const { vitals } = useDtsyncTelemetry();
+  return (
+    <DeviceVitalsRow
+      batteryPercent={vitals.battery_percent}
+      temperatureC={vitals.temperature_c}
+      latencyMs={vitals.latency_ms}
+    />
+  );
+});
+
+const DeviceVitalsRow: React.FC<{
+  batteryPercent: number | null;
+  temperatureC: number | null;
+  latencyMs: number | null;
+}> = React.memo(({ batteryPercent, temperatureC, latencyMs }) => (
+  <div className="flex items-center gap-2 text-[var(--text-secondary)] tabular-nums">
+    <span className="device-vital-badge">
+      {typeof batteryPercent === 'number' ? `${batteryPercent}%` : '--%'}
+    </span>
+    <span className="text-[var(--border-strong)]">·</span>
+    <span
+      className="device-vital-badge font-medium"
+      style={{
+        color:
+          typeof temperatureC === 'number'
+            ? temperatureC >= 40.5
+              ? '#F59E0B'
+              : temperatureC <= 34.0
+                ? '#00F5D4'
+                : '#10B981'
+            : undefined,
+      }}
+    >
+      {typeof temperatureC === 'number' ? `${temperatureC.toFixed(1)}°C` : '--°C'}
+    </span>
+    <span className="text-[var(--border-strong)]">·</span>
+    <span className="device-vital-badge">
+      {typeof latencyMs === 'number' ? `${latencyMs}ms` : '--ms'}
+    </span>
+  </div>
+));
 
 function getProfileClass(slot: number, kindDesc: string): string {
   const lower = kindDesc.toLowerCase();
@@ -42,7 +91,6 @@ function getProfileClass(slot: number, kindDesc: string): string {
 
 export const DevicesSidebar: React.FC = () => {
   const { t } = useI18n();
-  const { vitals } = useDtsyncTelemetry();
   const {
     deviceInfo,
     multiDevices,
@@ -166,6 +214,7 @@ export const DevicesSidebar: React.FC = () => {
   const [editingAccountText, setEditingAccountText] = useState<string>('');
   const [draggedUid, setDraggedUid] = useState<number | null>(null);
   const [draggedDeviceSerial, setDraggedDeviceSerial] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const [openClassPickerKey, setOpenClassPickerKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -188,30 +237,10 @@ export const DevicesSidebar: React.FC = () => {
     };
   }, [openClassPickerKey]);
 
-  const effectiveDevices = useMemo<MultiDeviceItem[]>(() => {
-    if (multiDevices.length > 0) return multiDevices;
-    if (deviceInfo.is_connected) {
-      return [
-        {
-          serial: deviceInfo.serial || 'primary',
-          model: deviceInfo.model || 'Android Device',
-          custom_name: '',
-          manufacturer: deviceInfo.manufacturer || '',
-          form_factor: deviceInfo.form_factor || 'tablet',
-          connection_type: deviceInfo.connection_type || 'USB',
-          is_connected: true,
-          is_mirror_active: false,
-          is_paused: false,
-          battery_percent: vitals.battery_percent,
-          temperature_c: vitals.temperature_c,
-          latency_ms: vitals.latency_ms,
-          usb_speed: vitals.usb_speed ?? null,
-          accounts: accountsDetected,
-        },
-      ];
-    }
-    return [];
-  }, [multiDevices, deviceInfo, vitals, accountsDetected]);
+  const effectiveDevices = useMemo(
+    () => buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected),
+    [multiDevices, deviceInfo, accountsDetected],
+  );
 
   const connectedDevicesCount = useMemo(() => {
     return effectiveDevices.filter((d) => d.is_connected && !d.is_paused).length;
@@ -226,9 +255,7 @@ export const DevicesSidebar: React.FC = () => {
         if (!dev.is_connected || dev.is_paused) return false;
         if (dev.serial === sd.id) return true;
         if (sdIp && (dev.serial === sdIp || dev.serial.startsWith(`${sdIp}:`))) return true;
-        const isDevWifi =
-          dev.serial.includes(':') ||
-          (dev.connection_type || '').toLowerCase().includes('wi-fi');
+        const isDevWifi = isWifiConnection(dev.connection_type, dev.serial);
         if (isDevWifi) {
           const dModel = (dev.model || '').trim().toLowerCase();
           const dCustom = (dev.custom_name || '').trim().toLowerCase();
@@ -250,33 +277,10 @@ export const DevicesSidebar: React.FC = () => {
     return allAccounts.length || 4;
   }, [effectiveDevices]);
 
-  const sortAccountsByOrder = (accs: DetectedAccountStatus[]): DetectedAccountStatus[] => {
-    if (!accountOrder || accountOrder.length === 0) return accs;
-    return [...accs].sort((a, b) => {
-      const uidA = a.user_id ?? (a.slot - 1) * 10;
-      const uidB = b.user_id ?? (b.slot - 1) * 10;
-      const idxA = accountOrder.indexOf(uidA);
-      const idxB = accountOrder.indexOf(uidB);
-      if (idxA === -1 && idxB === -1) return a.slot - b.slot;
-      if (idxA === -1) return 1;
-      if (idxB === -1) return -1;
-      return idxA - idxB;
-    });
-  };
-
-  const globalReadySlotMap = useMemo(() => {
-    const map = new Map<string, number>();
-    let globalIdx = 1;
-    for (const dev of effectiveDevices) {
-      const ready = sortAccountsByOrder((dev.accounts || []).filter((a) => a.state === 'Ready' || a.action_type === 'launch'));
-      for (const acc of ready) {
-        const uid = acc.user_id ?? (acc.slot - 1) * 10;
-        map.set(`${dev.serial}:${uid}`, globalIdx);
-        globalIdx += 1;
-      }
-    }
-    return map;
-  }, [effectiveDevices, accountOrder]);
+  const globalReadySlotMap = useMemo(
+    () => buildGlobalReadySlotMap(effectiveDevices, accountOrder),
+    [effectiveDevices, accountOrder],
+  );
 
   const handleToggleAutoAll = () => {
     toggleAutoConnectAll(!autoAllEnabled);
@@ -557,9 +561,7 @@ export const DevicesSidebar: React.FC = () => {
         ) : (
           effectiveDevices.map((dev, devIdx) => {
             const displayName = dev.custom_name || dev.model || dev.serial;
-            const isWifi =
-              (dev.connection_type || '').toLowerCase().includes('wi-fi') ||
-              dev.serial.includes(':');
+            const isWifi = isWifiConnection(dev.connection_type, dev.serial);
             const isUsb3 =
               !isWifi &&
               ((dev.connection_type || '').includes('3.0') ||
@@ -569,7 +571,7 @@ export const DevicesSidebar: React.FC = () => {
             const savedMatch = savedDevices.find(
               (sd) => sd.id === dev.serial || sd.ip === dev.serial.split(':')[0],
             );
-            const sortedAccounts = sortAccountsByOrder(dev.accounts || []);
+            const sortedAccounts = sortAccountsByOrder(dev.accounts || [], accountOrder);
 
             return (
               <section
@@ -674,33 +676,15 @@ export const DevicesSidebar: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 text-[var(--text-secondary)] tabular-nums">
-                    <span className="device-vital-badge">
-                      {typeof dev.battery_percent === 'number' ? `${dev.battery_percent}%` : '--%'}
-                    </span>
-                    <span className="text-[var(--border-strong)]">·</span>
-                    <span
-                      className="device-vital-badge font-medium"
-                      style={{
-                        color:
-                          typeof dev.temperature_c === 'number'
-                            ? dev.temperature_c >= 40.5
-                              ? '#F59E0B'
-                              : dev.temperature_c <= 34.0
-                                ? '#00F5D4'
-                                : '#10B981'
-                            : undefined,
-                      }}
-                    >
-                      {typeof dev.temperature_c === 'number'
-                        ? `${dev.temperature_c.toFixed(1)}°C`
-                        : '--°C'}
-                    </span>
-                    <span className="text-[var(--border-strong)]">·</span>
-                    <span className="device-vital-badge">
-                      {typeof dev.latency_ms === 'number' ? `${dev.latency_ms}ms` : '--ms'}
-                    </span>
-                  </div>
+                  {multiDevices.length > 0 ? (
+                    <DeviceVitalsRow
+                      batteryPercent={dev.battery_percent}
+                      temperatureC={dev.temperature_c}
+                      latencyMs={dev.latency_ms}
+                    />
+                  ) : (
+                    <LegacyDeviceVitalsBadges />
+                  )}
                 </div>
 
                 {/* Device Actions */}
@@ -729,6 +713,7 @@ export const DevicesSidebar: React.FC = () => {
                   <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={isMirroring}
                       onClick={() => toggleDeviceMirror(dev.serial)}
                       className={`btn-device-mirror-action btn-device-mirror-quick btn-mirror ${
                         isMirroring ? 'active' : ''
@@ -782,12 +767,11 @@ export const DevicesSidebar: React.FC = () => {
                     {sortedAccounts.map((acc, idx) => {
                       const uid = acc.user_id ?? (acc.slot - 1) * 10;
                       const scopedKey = `${dev.serial}:${uid}`;
-                      const isRunning = Boolean(
-                        acc.is_running ||
-                          runningAccounts[scopedKey] ||
-                          (multiDevices.length <= 1 &&
-                            runningAccounts[scopedKey] === undefined &&
-                            runningAccounts[String(uid)]),
+                      const isRunning = isAccountSlotRunning(
+                        acc,
+                        dev.serial,
+                        runningAccounts,
+                        multiDevices.length <= 1,
                       );
                       const cleanDefault = `${t('account_prefix', 'Compte')} ${acc.slot}`;
                       const aliasName = resolveAccountAlias(accountAliases, dev.serial, uid, cleanDefault);
@@ -833,14 +817,28 @@ export const DevicesSidebar: React.FC = () => {
                           onDragEnd={() => {
                             setDraggedUid(null);
                             setDraggedDeviceSerial(null);
+                            setDragOverKey(null);
                           }}
                           onDragOver={(e) => {
-                            if (draggedDeviceSerial === dev.serial) e.preventDefault();
+                            if (draggedDeviceSerial === dev.serial) {
+                              e.preventDefault();
+                              setDragOverKey(scopedKey);
+                            }
                           }}
-                          onDrop={() => handleCardDrop(uid, dev.serial, siblingReadyUids)}
+                          onDragLeave={() => {
+                            if (dragOverKey === scopedKey) setDragOverKey(null);
+                          }}
+                          onDrop={() => {
+                            setDragOverKey(null);
+                            handleCardDrop(uid, dev.serial, siblingReadyUids);
+                          }}
                           className={`account-card ${profileClass} ${
                             isRunning ? 'running' : ''
-                          } rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-2 flex flex-col gap-1.5 transition-colors`}
+                          } rounded-lg bg-[var(--bg-inset)] border ${
+                            dragOverKey === scopedKey
+                              ? 'border-[var(--accent)]'
+                              : 'border-[var(--border-subtle)]'
+                          } p-2 flex flex-col gap-1.5 transition-colors`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0 flex-1">

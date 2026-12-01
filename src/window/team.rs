@@ -204,22 +204,24 @@ pub fn save_all_teams(teams: &[TeamPreset]) -> Result<()> {
     Ok(())
 }
 
+fn load_teams_unlocked(path: &std::path::Path) -> Vec<TeamPreset> {
+    let cached = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref t) = *cached {
+        return t.clone();
+    }
+    if path.exists()
+        && let Ok(content) = fs::read_to_string(path)
+        && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
+    {
+        return parsed;
+    }
+    get_default_teams()
+}
+
 pub fn save_team(preset: TeamPreset) -> Result<Vec<TeamPreset>> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_teams_path();
-    let mut teams = {
-        let cached = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref t) = *cached {
-            t.clone()
-        } else if path.exists()
-            && let Ok(content) = fs::read_to_string(&path)
-            && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
-        {
-            parsed
-        } else {
-            get_default_teams()
-        }
-    };
+    let mut teams = load_teams_unlocked(&path);
     if let Some(pos) = teams.iter().position(|t| t.id == preset.id) {
         teams[pos] = preset;
     } else {
@@ -234,19 +236,7 @@ pub fn save_team(preset: TeamPreset) -> Result<Vec<TeamPreset>> {
 pub fn delete_team(id: &str) -> Result<Vec<TeamPreset>> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_teams_path();
-    let mut teams = {
-        let cached = CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref t) = *cached {
-            t.clone()
-        } else if path.exists()
-            && let Ok(content) = fs::read_to_string(&path)
-            && let Ok(parsed) = serde_json::from_str::<Vec<TeamPreset>>(&content)
-        {
-            parsed
-        } else {
-            get_default_teams()
-        }
-    };
+    let mut teams = load_teams_unlocked(&path);
     teams.retain(|t| t.id != id);
     let json = serde_json::to_string_pretty(&teams)?;
     atomic_write_team_file(&path, &json)?;

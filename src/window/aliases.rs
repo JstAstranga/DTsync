@@ -85,22 +85,25 @@ pub fn load_account_aliases() -> HashMap<u32, String> {
     map
 }
 
+fn load_aliases_map_unlocked(path: &std::path::Path) -> HashMap<u32, String> {
+    let cached = CACHED_ALIASES.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref m) = *cached {
+        return m.clone();
+    }
+    if path.exists() {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    }
+}
+
 pub fn save_account_alias(user_id: u32, alias: &str) -> anyhow::Result<()> {
     let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_aliases_path();
-    let mut map: HashMap<u32, String> = {
-        let cached = CACHED_ALIASES.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref m) = *cached {
-            m.clone()
-        } else if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        }
-    };
+    let mut map = load_aliases_map_unlocked(&path);
     let trimmed = alias.trim();
     if trimmed.is_empty() {
         map.remove(&user_id);
@@ -116,19 +119,7 @@ pub fn save_account_alias(user_id: u32, alias: &str) -> anyhow::Result<()> {
 pub fn save_all_account_aliases(aliases: &HashMap<u32, String>) -> anyhow::Result<()> {
     let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_aliases_path();
-    let mut map: HashMap<u32, String> = {
-        let cached = CACHED_ALIASES.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref m) = *cached {
-            m.clone()
-        } else if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        }
-    };
+    let mut map = load_aliases_map_unlocked(&path);
     for (&uid, alias) in aliases {
         let trimmed = alias.trim();
         if trimmed.is_empty() {
@@ -220,6 +211,10 @@ pub fn load_device_names() -> HashMap<String, String> {
         }
     }
     let _write_guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut cache = CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref map) = *cache {
+        return map.clone();
+    }
     let path = get_device_names_path();
     let map = if path.exists()
         && let Ok(content) = fs::read_to_string(&path)
@@ -234,7 +229,7 @@ pub fn load_device_names() -> HashMap<String, String> {
     } else {
         HashMap::new()
     };
-    *CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map.clone());
+    *cache = Some(map.clone());
     map
 }
 
@@ -310,22 +305,25 @@ pub fn load_custom_presets() -> HashMap<String, serde_json::Value> {
     presets
 }
 
+fn load_presets_map_unlocked(path: &std::path::Path) -> HashMap<String, serde_json::Value> {
+    let cached = CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref p) = *cached {
+        return p.clone();
+    }
+    if path.exists() {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    }
+}
+
 pub fn save_custom_preset(name: &str, data: serde_json::Value) -> anyhow::Result<()> {
     let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_presets_path();
-    let mut presets: HashMap<String, serde_json::Value> = {
-        let cached = CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref p) = *cached {
-            p.clone()
-        } else if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        }
-    };
+    let mut presets = load_presets_map_unlocked(&path);
     presets.insert(name.trim().to_string(), data);
     let json = serde_json::to_string_pretty(&presets)?;
     atomic_write_json(&path, &json)?;
@@ -336,19 +334,7 @@ pub fn save_custom_preset(name: &str, data: serde_json::Value) -> anyhow::Result
 pub fn save_all_custom_presets(updates: &HashMap<String, serde_json::Value>) -> anyhow::Result<()> {
     let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_presets_path();
-    let mut presets: HashMap<String, serde_json::Value> = {
-        let cached = CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref p) = *cached {
-            p.clone()
-        } else if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        }
-    };
+    let mut presets = load_presets_map_unlocked(&path);
     for (k, v) in updates {
         presets.insert(k.trim().to_string(), v.clone());
     }
@@ -361,19 +347,7 @@ pub fn save_all_custom_presets(updates: &HashMap<String, serde_json::Value>) -> 
 pub fn delete_custom_preset(name: &str) -> anyhow::Result<()> {
     let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_presets_path();
-    let mut presets: HashMap<String, serde_json::Value> = {
-        let cached = CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ref p) = *cached {
-            p.clone()
-        } else if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        }
-    };
+    let mut presets = load_presets_map_unlocked(&path);
     presets.remove(name.trim());
     let json = serde_json::to_string_pretty(&presets)?;
     atomic_write_json(&path, &json)?;
