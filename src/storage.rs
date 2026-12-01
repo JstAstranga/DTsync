@@ -38,16 +38,19 @@ pub fn atomic_write_str(path: &Path, content: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Resolves `%SystemRoot%\System32\<exe_name>` so Windows system tools never hit a hijacked PATH binary.
+pub fn resolve_system32_exe(exe_name: &str) -> PathBuf {
+    std::env::var("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32").join(exe_name))
+        .ok()
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from(exe_name))
+}
+
 /// Resolves and caches `%SystemRoot%\System32\curl.exe` so network calls never hit a hijacked PATH binary.
 pub fn resolve_system32_curl() -> &'static PathBuf {
     static CURL_PATH: OnceLock<PathBuf> = OnceLock::new();
-    CURL_PATH.get_or_init(|| {
-        std::env::var("SystemRoot")
-            .map(|root| PathBuf::from(root).join("System32").join("curl.exe"))
-            .ok()
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from("curl.exe"))
-    })
+    CURL_PATH.get_or_init(|| resolve_system32_exe("curl.exe"))
 }
 
 /// Executes a synchronous `Command` hidden (`CREATE_NO_WINDOW`, `stdin=null`) with a strict wall-clock timeout.

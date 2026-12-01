@@ -247,8 +247,7 @@ impl ScrcpyManager {
                 tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
                 if scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock)
                     && adb_unlock_watcher.is_screen_awake(&serial_unlock).await {
-                        let s_alt = serial_unlock.clone();
-                        let _ = tokio::task::spawn_blocking(move || crate::window::focus::send_alt_o_to_mirror_for(&s_alt)).await;
+                        let _ = adb_unlock_watcher.shell_async(&serial_unlock, &["input", "keyevent", "223"]).await;
                     }
             }
         });

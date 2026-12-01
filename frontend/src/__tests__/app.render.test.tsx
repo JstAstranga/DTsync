@@ -840,4 +840,67 @@ describe('DTSync App rendered UI & accessibility', () => {
       'Background Eco: Normal.',
     );
   });
+
+  it('toggles optional virtual IME local lock independently and shows update button for outdated clones', () => {
+    const { container } = render(<App />);
+
+    // 1. Optional IME policy switch exists under System tab and toggles state
+    const sysTab = container.querySelector('#tab-btn-maintenance') as HTMLButtonElement;
+    fireEvent.click(sysTab);
+    const imeSwitch = container.querySelector('#btn-toggle-ime-policy-local') as HTMLButtonElement;
+    expect(imeSwitch).not.toBeNull();
+    expect(imeSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(imeSwitch);
+    expect(imeSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(container.querySelector('#btn-whitelist-battery')).not.toBeNull();
+
+    // 2. Outdated clone (needs_update: true) shows 1-click update button
+    act(() => {
+      const win = window as unknown as { updateMultiDevices?: (list: unknown[]) => void };
+      win.updateMultiDevices?.([
+        {
+          serial: 'TAB-UPD',
+          model: 'Galaxy Tab S9',
+          custom_name: '',
+          manufacturer: 'Samsung',
+          form_factor: 'tablet',
+          connection_type: 'USB',
+          is_connected: true,
+          is_mirror_active: false,
+          is_paused: false,
+          battery_percent: 85,
+          temperature_c: 31,
+          latency_ms: 4,
+          accounts: [
+            {
+              slot: 1,
+              user_id: 0,
+              display_name: 'Principal',
+              kind_desc: 'Principal',
+              color_hex: '#06B6D4',
+              state: 'Ready',
+              status_badge: 'Prêt',
+              can_auto_install: false,
+              action_type: 'launch',
+              needs_update: false,
+            },
+            {
+              slot: 2,
+              user_id: 2,
+              display_name: 'Clone 1',
+              kind_desc: 'Clone APK 1',
+              color_hex: '#A855F7',
+              state: 'Ready',
+              status_badge: 'Prêt',
+              can_auto_install: false,
+              action_type: 'launch',
+              needs_update: true,
+            },
+          ],
+        },
+      ]);
+    });
+    expect(container.querySelector('#btn-update-clone-2')).not.toBeNull();
+    expect(container.querySelector('#btn-update-clone-0')).toBeNull();
+  });
 });

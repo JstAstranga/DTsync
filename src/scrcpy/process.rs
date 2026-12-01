@@ -310,20 +310,6 @@ impl ScrcpyManager {
                 let _ = tx.send(format!("[ACCOUNT_STATE] {} true", user_id)).await;
             }
             crate::window::focus_account(slot as u32);
-            let disp_opt = self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).get(&instance_key).copied();
-            let (target_uid, pkg) = self.resolve_account_target(serial, user_id);
-            let res = self.adb.launch_package(serial, target_uid, disp_opt, &pkg).await;
-            if let Some(ref tx) = log_tx {
-                match res {
-                    Ok(_) => {
-                        let disp_str = disp_opt.map(|d| format!(" (Affichage {})", d)).unwrap_or_default();
-                        let _ = tx.send(format!("[SUCCESS] Dofus Touch relancé pour Compte {} ({}){} !", slot, pkg, disp_str)).await;
-                    }
-                    Err(e) => {
-                        let _ = tx.send(format!("[WARN] Relance Dofus Touch pour Compte {} ({}): {}", slot, pkg, e)).await;
-                    }
-                }
-            }
             return Ok(());
         }
 
@@ -429,6 +415,7 @@ impl ScrcpyManager {
                 let _ = self.adb.turn_screen_on_hardware(serial).await;
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
+            crate::scrcpy::screen::capture_prior_stayon_if_unset(&self.adb, serial).await;
             let _ = self
                 .adb
                 .shell_async(serial, &["svc", "power", "stayon", "true", ";", "wm", "dismiss-keyguard"])

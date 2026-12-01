@@ -145,6 +145,7 @@ export interface DtsyncContextValue {
   isAutoMaximize: boolean;
   isAutoTileAfterLaunch: boolean;
   isPhysicalKeyboard: boolean;
+  isImePolicyLocal: boolean;
   isFpsThrottling: boolean;
   videoCodec: VideoCodecId;
   qualityPreset: QualityPresetId | string;
@@ -263,10 +264,12 @@ export interface DtsyncContextValue {
   toggleAutoMaximize: () => void;
   toggleAutoTileAfterLaunch: () => void;
   togglePhysicalKeyboard: () => void;
+  toggleImePolicyLocal: () => void;
   toggleFpsThrottling: () => void;
   triggerPowerButton: () => void;
   triggerPurgeCache: () => void;
   triggerResetAdb: () => void;
+  triggerWhitelistBattery: () => void;
   tileWindows: (mode?: 'grid' | 'focus') => void;
   resetPlacements: () => void;
   captureStatus: CaptureStatusPayload;
@@ -561,6 +564,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isPhysicalKeyboard, setIsPhysicalKeyboard] = useState(
     () => safeGetStorage('dtsync_physical_keyboard') !== 'false',
   );
+  const [isImePolicyLocal, setIsImePolicyLocal] = useState(
+    () => safeGetStorage('dtsync_ime_policy_local') !== 'false',
+  );
   const [isFpsThrottling, setIsFpsThrottling] = useState(
     () => (safeGetStorage('dtsync_fps_throttling') ?? safeGetStorage('krosmosync_fps_throttling')) !== 'false',
   );
@@ -694,6 +700,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isLayoutPersistent,
     isAutoMaximize,
     isPhysicalKeyboard,
+    isImePolicyLocal,
     isFpsThrottling,
     videoCodec,
     qualityPreset,
@@ -729,6 +736,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isLayoutPersistent,
     isAutoMaximize,
     isPhysicalKeyboard,
+    isImePolicyLocal,
     isFpsThrottling,
     videoCodec,
     qualityPreset,
@@ -1327,6 +1335,13 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('set_physical_keyboard', { enabled: next });
   }, []);
 
+  const toggleImePolicyLocal = useCallback(() => {
+    const next = !liveRef.current.isImePolicyLocal;
+    setIsImePolicyLocal(next);
+    safeSetStorage('dtsync_ime_policy_local', String(next));
+    postIpcAction('set_ime_policy_local', { enabled: next });
+  }, []);
+
   const toggleFpsThrottling = useCallback(() => {
     const next = !liveRef.current.isFpsThrottling;
     setIsFpsThrottling(next);
@@ -1407,6 +1422,14 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('reset_adb');
     showToast(tRef.current('toast_adb_reset', 'Serveur ADB réinitialisé'), 'info');
   }, [showToast]);
+
+  const triggerWhitelistBattery = useCallback(() => {
+    postIpcAction('whitelist_battery_apps', getTargetPayload());
+    showToast(
+      tRef.current('toast_whitelist_battery', 'Liste blanche batterie Android envoyée'),
+      'success',
+    );
+  }, [getTargetPayload, showToast]);
 
   const tileWindows = useCallback((mode: 'grid' | 'focus' = 'grid') => {
     postIpcAction(mode === 'focus' ? 'tile_focus' : 'tile_windows', { mode });
@@ -2042,6 +2065,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (settings.dtsync_physical_keyboard !== undefined) {
         setIsPhysicalKeyboard(settings.dtsync_physical_keyboard !== 'false');
       }
+      if (settings.dtsync_ime_policy_local !== undefined) {
+        setIsImePolicyLocal(settings.dtsync_ime_policy_local !== 'false');
+      }
       if (settings.dtsync_battery_protect !== undefined) {
         setIsBatteryProtected(settings.dtsync_battery_protect === 'true');
       }
@@ -2585,10 +2611,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toggleLayoutPersistence,
     toggleAutoMaximize,
     togglePhysicalKeyboard,
+    toggleImePolicyLocal,
     resetPlacements,
     triggerPowerButton,
     triggerPurgeCache,
     triggerResetAdb,
+    triggerWhitelistBattery,
     regenerateQrCode,
     disconnectDevice,
     disconnectAllDevices,
@@ -2820,6 +2848,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAutoMaximize,
       isAutoTileAfterLaunch,
       isPhysicalKeyboard,
+      isImePolicyLocal,
       isFpsThrottling,
       videoCodec,
       qualityPreset,
@@ -2928,10 +2957,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleAutoMaximize,
       toggleAutoTileAfterLaunch,
       togglePhysicalKeyboard,
+      toggleImePolicyLocal,
       toggleFpsThrottling,
       triggerPowerButton,
       triggerPurgeCache,
       triggerResetAdb,
+      triggerWhitelistBattery,
       tileWindows,
       resetPlacements,
       captureStatus,
@@ -3023,6 +3054,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAutoMaximize,
       isAutoTileAfterLaunch,
       isPhysicalKeyboard,
+      isImePolicyLocal,
       isFpsThrottling,
       videoCodec,
       qualityPreset,
@@ -3125,10 +3157,12 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleAutoMaximize,
       toggleAutoTileAfterLaunch,
       togglePhysicalKeyboard,
+      toggleImePolicyLocal,
       toggleFpsThrottling,
       triggerPowerButton,
       triggerPurgeCache,
       triggerResetAdb,
+      triggerWhitelistBattery,
       tileWindows,
       resetPlacements,
       captureStatus,

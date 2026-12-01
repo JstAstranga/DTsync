@@ -1056,6 +1056,25 @@ export const DevicesSidebar: React.FC = () => {
                                   </>
                                 )}
 
+                                {isClonedProfile && acc.needs_update && (
+                                  <button
+                                    id={`btn-update-clone-${idSuffix}`}
+                                    type="button"
+                                    disabled={isAccountBusy}
+                                    onClick={() => {
+                                      markAccountBusy(scopedKey);
+                                      installDofus(uid, acc.slot, dev.serial);
+                                    }}
+                                    className={`px-2 py-1.5 rounded text-[11px] font-semibold bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-amber-500/45 text-amber-300 flex items-center gap-1 transition-opacity ${
+                                      isAccountBusy ? 'opacity-65 cursor-wait' : 'cursor-pointer'
+                                    }`}
+                                    title="Version plus ancienne que le jeu officiel : mettre à jour ce clone"
+                                  >
+                                    <IconRefresh size={11} className={isAccountBusy ? 'animate-spin' : ''} />
+                                    <span>{t('btn_update_clone', 'Mettre à jour')}</span>
+                                  </button>
+                                )}
+
                                 {isClonedProfile && !isRunning && (
                                   <button
                                     type="button"

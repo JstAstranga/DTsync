@@ -18,6 +18,7 @@ struct CachedStaticVitals {
 
 static VITALS_STATIC_CACHE: Mutex<Option<HashMap<String, CachedStaticVitals>>> = Mutex::new(None);
 static LEARNED_MAX_PROTECT_VALUE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+static LEARNED_PREV_PROTECT_MODE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 pub fn invalidate_vitals_cache(serial: &str) {
     if let Ok(mut g) = VITALS_STATIC_CACHE.lock()
@@ -60,6 +61,20 @@ pub fn parse_sysfs_battery(raw: &str) -> Option<(Option<u8>, Option<f32>, bool)>
     let s_lower = status_str.to_ascii_lowercase();
     let is_charging = s_lower == "charging" || s_lower == "full";
     Some((pct, temp_c, is_charging))
+}
+
+pub fn parse_sysfs_battery_with_plugged(raw: &str) -> Option<(Option<u8>, Option<f32>, bool, bool)> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix("SYSFS_BAT:")?;
+    let mut parts = rest.splitn(4, ':');
+    let cap_str = parts.next()?.trim();
+    let temp_str = parts.next()?.trim();
+    let status_str = parts.next().unwrap_or_default().trim();
+    let plugged_str = parts.next().unwrap_or_default().trim();
+    let reconstructed = format!("SYSFS_BAT:{}:{}:{}", cap_str, temp_str, status_str);
+    let (pct, temp_c, is_charging) = parse_sysfs_battery(&reconstructed)?;
+    let is_plugged = is_charging || plugged_str == "1";
+    Some((pct, temp_c, is_charging, is_plugged))
 }
 
 pub fn parse_battery_temperature(battery_output: &str) -> Option<f32> {
@@ -257,14 +272,17 @@ impl AdbClient {
             "BAT_CAP=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null); \
              BAT_TEMP=$(cat /sys/class/power_supply/battery/temp 2>/dev/null); \
              BAT_STAT=$(cat /sys/class/power_supply/battery/status 2>/dev/null); \
+             AC_ON=$(cat /sys/class/power_supply/ac/online 2>/dev/null); \
+             USB_ON=$(cat /sys/class/power_supply/usb/online 2>/dev/null); \
+             PLUGGED=0; if [ \"$AC_ON\" = \"1\" ] || [ \"$USB_ON\" = \"1\" ]; then PLUGGED=1; fi; \
              if [ -n \"$BAT_CAP\" ] && [ -n \"$BAT_TEMP\" ]; then \
-               echo \"SYSFS_BAT:$BAT_CAP:$BAT_TEMP:$BAT_STAT\"; \
+               echo \"SYSFS_BAT:$BAT_CAP:$BAT_TEMP:$BAT_STAT:$PLUGGED\"; \
              else \
                dumpsys battery 2>/dev/null; \
              fi; \
              echo '===DTSYNC_V==='; grep -m1 '^MemAvailable:' /proc/meminfo 2>/dev/null; \
              echo '===DTSYNC_V==='; head -n1 /proc/stat 2>/dev/null; \
-             echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null",
+             echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null || cat /sys/devices/platform/*.mali*/utilization 2>/dev/null || cat /sys/module/ged/parameters/gpu_busy 2>/dev/null",
         );
         if cached_static.is_none() {
             batch_cmd.push_str(
@@ -348,32 +366,7 @@ impl AdbClient {
             if let Some(ms) = cached_lat {
                 vitals.latency_ms = Some(ms);
             } else {
-                let host = if let Some(idx) = serial.find(':') {
-                    &serial[..idx]
-                } else {
-                    serial
-                };
-                let port: u16 = if let Some(idx) = serial.find(':') {
-                    serial[idx + 1..].parse().unwrap_or(5555)
-                } else {
-                    5555
-                };
-                let measured_ms = if crate::adb::wifi::is_valid_ipv4(host) {
-                    let addr = format!("{}:{}", host, port);
-                    let t_probe = std::time::Instant::now();
-                    let probe_res = tokio::time::timeout(
-                        std::time::Duration::from_millis(500),
-                        tokio::net::TcpStream::connect(&addr),
-                    )
-                    .await;
-                    if let Ok(Ok(_)) = probe_res {
-                        (t_probe.elapsed().as_millis() as u32).clamp(1, 999)
-                    } else {
-                        (t0.elapsed().as_millis() as u32).clamp(1, 999)
-                    }
-                } else {
-                    (t0.elapsed().as_millis() as u32).clamp(1, 999)
-                };
+                let measured_ms = (t0.elapsed().as_millis() as u32).clamp(1, 999);
                 vitals.latency_ms = Some(measured_ms);
                 let mut guard = WIFI_LATENCY_CACHE.lock().unwrap_or_else(|p| p.into_inner());
                 guard
@@ -419,15 +412,17 @@ impl AdbClient {
         } else {
             // Over physical USB cable: ultra-low round-trip latency & real negotiated USB speed
             vitals.latency_ms = Some(3);
+            vitals.is_plugged = true;
             vitals.usb_speed = usb_speed_opt.or_else(|| Some("USB".to_string()));
         }
         vitals.connection_type = Some(conn_label);
 
         // 1. Battery section (sysfs fast-path with dumpsys battery fallback)
         if let Ok(battery_out) = bat_res {
-            if let Some((pct, temp_opt, charging)) = parse_sysfs_battery(&battery_out) {
+            if let Some((pct, temp_opt, charging, plugged)) = parse_sysfs_battery_with_plugged(&battery_out) {
                 vitals.battery_percent = pct;
                 vitals.is_charging = charging;
+                vitals.is_plugged = vitals.is_plugged || plugged;
                 if let Some(temp) = temp_opt {
                     vitals.temperature_c = Some(temp);
                     vitals.thermal_status = format!("{:.1}°C", temp);
@@ -446,6 +441,8 @@ impl AdbClient {
                         let s = val.trim();
                         // 2 = Charging, 4 = Not charging (e.g. Bypass 80% or paused), 5 = Full
                         vitals.is_charging = s == "2" || s == "5";
+                    } else if trimmed == "AC powered: true" || trimmed == "USB powered: true" || trimmed == "Wireless powered: true" {
+                        vitals.is_plugged = true;
                     }
                 }
 
@@ -469,7 +466,7 @@ impl AdbClient {
             }
         }
 
-        // 3. CPU section (/proc/stat differential calculation, immediate 2nd read on cold start)
+        // 3. CPU section (/proc/stat differential calculation; cold start seeds baseline for tick 2 without blocking sleep)
         if let Ok(stat_out) = stat_res
             && let Some(curr_cpu) = parse_cpu_stat(&stat_out)
         {
@@ -480,16 +477,6 @@ impl AdbClient {
             };
             if let Some(prev_cpu) = prev_opt {
                 vitals.cpu_load_percent = Some(calculate_cpu_percent(prev_cpu, curr_cpu));
-            } else {
-                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-                if let Ok(stat2_out) = self.shell_async(serial, &["head", "-n1", "/proc/stat"]).await
-                    && let Some(curr2) = parse_cpu_stat(&stat2_out)
-                {
-                    let mut guard = LAST_CPU_STAT.lock().unwrap_or_else(|p| p.into_inner());
-                    let map = guard.get_or_insert_with(HashMap::new);
-                    map.insert(serial.to_string(), curr2);
-                    vitals.cpu_load_percent = Some(calculate_cpu_percent(curr_cpu, curr2));
-                }
             }
         }
 
@@ -547,6 +534,14 @@ impl AdbClient {
                 invalidate_vitals_cache(serial);
                 return Ok(true);
             }
+            if !cur_prot.is_empty() && cur_prot != max_target && cur_prot != "null" {
+                let mut guard = LEARNED_PREV_PROTECT_MODE
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                guard
+                    .get_or_insert_with(HashMap::new)
+                    .insert(serial.to_string(), cur_prot.clone());
+            }
             self.shell_async(serial, &["settings", "put", "global", "protect_battery", max_target]).await?;
             let _ = self
                 .shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
@@ -566,11 +561,21 @@ impl AdbClient {
                     .await;
             }
         } else {
-            if cur_prot == "0" {
+            let restore_target = {
+                let mut guard = LEARNED_PREV_PROTECT_MODE
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                guard
+                    .as_mut()
+                    .and_then(|m| m.remove(serial))
+                    .filter(|v| !v.is_empty() && v != max_target && v != "null")
+                    .unwrap_or_else(|| "0".to_string())
+            };
+            if cur_prot == restore_target {
                 invalidate_vitals_cache(serial);
                 return Ok(false);
             }
-            self.shell_async(serial, &["settings", "put", "global", "protect_battery", "0"]).await?;
+            self.shell_async(serial, &["settings", "put", "global", "protect_battery", &restore_target]).await?;
         }
 
         invalidate_vitals_cache(serial);

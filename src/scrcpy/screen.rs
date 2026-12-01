@@ -1,7 +1,38 @@
 use anyhow::Result;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use super::process::{spawn_terminate_pids_gracefully, terminate_process_gracefully};
 use super::ScrcpyManager;
+
+static SAVED_STAY_ON: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Captures `settings get global stay_on_while_plugged_in` before DTSync enables `svc power stayon true`,
+/// so closing all windows restores the user's prior tablet setting rather than clobbering it.
+pub async fn capture_prior_stayon_if_unset(adb: &crate::adb::AdbClient, serial: &str) {
+    let key = serial.trim().to_string();
+    if SAVED_STAY_ON
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains_key(&key)
+    {
+        return;
+    }
+    if let Ok(out) = adb
+        .shell_async(serial, &["settings", "get", "global", "stay_on_while_plugged_in"])
+        .await
+    {
+        let trimmed = out.trim();
+        if matches!(trimmed, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7") {
+            SAVED_STAY_ON
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .entry(key)
+                .or_insert_with(|| trimmed.to_string());
+        }
+    }
+}
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -311,6 +342,10 @@ impl ScrcpyManager {
             .is_empty();
         *self.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = any_adb_off;
 
+        let saved_stayon = SAVED_STAY_ON
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&ser);
         let adb_path = self.adb.adb_path.clone();
         move || {
             if let Some(pid) = keeper_pid {
@@ -320,7 +355,13 @@ impl ScrcpyManager {
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
-            c.args(["shell", "svc power stayon false && input keyevent 223"]);
+            let restore_cmd = match saved_stayon.as_deref() {
+                Some(prev) if prev != "0" && prev.chars().all(|ch| ch.is_ascii_digit()) => {
+                    format!("settings put global stay_on_while_plugged_in {} && input keyevent 223", prev)
+                }
+                _ => "svc power stayon false && input keyevent 223".to_string(),
+            };
+            c.args(["shell", &restore_cmd]);
             let _ = crate::storage::run_sync_command_with_timeout(
                 &mut c,
                 std::time::Duration::from_secs(6),

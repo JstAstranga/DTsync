@@ -99,7 +99,7 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
             } else {
                 false
             };
-            if !has_usb_in_adb && has_windows_usb {
+            if !has_usb_in_adb && has_windows_usb && !scrcpy.has_any_active_instance() && !scrcpy.is_mirror_active() {
                 usb_missing_ticks = usb_missing_ticks.saturating_add(1);
                 if usb_missing_ticks >= 2
                     && last_usb_server_recovery.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
@@ -403,14 +403,14 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                 } else {
                     vitals.live_bandwidth_mbps = Some(format!("Prêt ({} · {})", conn_tag, codec_label));
                 }
-                let is_screen_off = if scrcpy.is_mirror_active() {
-                    scrcpy.is_tablet_screen_off()
+                let is_screen_off = if scrcpy.is_device_mirror_active(&first.serial) {
+                    scrcpy.is_device_screen_off(&first.serial)
                 } else if poll_tick % 3 == 1 {
-                    scrcpy.is_tablet_screen_off() || !adb.is_screen_awake(&first.serial).await
+                    scrcpy.is_device_screen_off(&first.serial) || !adb.is_screen_awake(&first.serial).await
                 } else {
-                    *scrcpy.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner())
+                    scrcpy.is_device_screen_off(&first.serial)
                 };
-                if !scrcpy.is_mirror_active() {
+                if !scrcpy.is_device_mirror_active(&first.serial) {
                     *scrcpy.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = is_screen_off;
                 }
 
@@ -709,7 +709,6 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                                     connected_ep
                                 )));
                                 ac_notify.notify_one();
-                                break;
                             }
                         }
                     });
@@ -741,7 +740,14 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                     last_mirror_state = Some(mirror_now);
                     let _ = proxy.send_event(UserEvent::MirrorState(mirror_now));
                 }
-                let screen_now = scrcpy.is_tablet_screen_off();
+                let screen_now = {
+                    let cur_ser = active_serial.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    if cur_ser.is_empty() {
+                        false
+                    } else {
+                        scrcpy.is_device_screen_off(&cur_ser)
+                    }
+                };
                 if last_screen_state != Some(screen_now) {
                     last_screen_state = Some(screen_now);
                     let _ = proxy.send_event(UserEvent::TabletScreenState(screen_now));

@@ -254,6 +254,24 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
             ctx.scrcpy.set_physical_keyboard(target);
             true
         }
+        "toggle_ime_policy_local" => {
+            let next = !ctx.scrcpy.get_comfort_options().ime_policy_local;
+            let val = if next { "true" } else { "false" };
+            ctx.scrcpy.apply_comfort_setting("dtsync_ime_policy_local", val);
+            let _ = window::settings::save_app_setting("dtsync_ime_policy_local", val);
+            let _ = ctx.proxy.send_event(UserEvent::Log(format!(
+                "[INFO] Clavier virtuel Android local dans la fenêtre : {}.",
+                if next { "Activé" } else { "Désactivé" }
+            )));
+            true
+        }
+        "set_ime_policy_local" => {
+            let target = msg.enabled.unwrap_or(true);
+            let val = if target { "true" } else { "false" };
+            ctx.scrcpy.apply_comfort_setting("dtsync_ime_policy_local", val);
+            let _ = window::settings::save_app_setting("dtsync_ime_policy_local", val);
+            true
+        }
         "fetch_almanax" | "get_almanax" | "refresh_almanax" => {
             let proxy = ctx.proxy.clone();
             let dates: Vec<String> = msg
@@ -720,7 +738,8 @@ fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
         | "dtsync_mirror_crop"
         | "dtsync_mirror_orientation"
         | "dtsync_gamepad_uhid"
-        | "dtsync_keep_game_on_close" => ctx.scrcpy.apply_comfort_setting(key, value),
+        | "dtsync_keep_game_on_close"
+        | "dtsync_ime_policy_local" => ctx.scrcpy.apply_comfort_setting(key, value),
         _ => {}
     }
 }

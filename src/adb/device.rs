@@ -89,6 +89,8 @@ impl Default for DeviceInfo {
 pub struct DeviceVitals {
     pub battery_percent: Option<u8>,
     pub is_charging: bool,
+    #[serde(default)]
+    pub is_plugged: bool,
     pub is_battery_protected_80: bool,
     pub thermal_status: String,
     pub temperature_c: Option<f32>,
@@ -110,6 +112,7 @@ impl DeviceVitals {
         Self {
             battery_percent: None,
             is_charging: false,
+            is_plugged: false,
             is_battery_protected_80: false,
             thermal_status: "--".to_string(),
             temperature_c: None,
@@ -130,6 +133,7 @@ impl Default for DeviceVitals {
         Self {
             battery_percent: Some(78),
             is_charging: true,
+            is_plugged: true,
             is_battery_protected_80: true,
             thermal_status: "28.5°C (Normal)".to_string(),
             temperature_c: Some(28.5),

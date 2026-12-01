@@ -10,6 +10,7 @@ pub struct ScrcpyComfortOptions {
     pub mirror_orientation: Option<String>,
     pub gamepad_uhid: bool,
     pub keep_game_on_close: bool,
+    pub ime_policy_local: bool,
 }
 
 impl Default for ScrcpyComfortOptions {
@@ -23,6 +24,7 @@ impl Default for ScrcpyComfortOptions {
             mirror_orientation: None,
             gamepad_uhid: false,
             keep_game_on_close: false,
+            ime_policy_local: true,
         }
     }
 }
@@ -121,7 +123,12 @@ fn push_common_comfort_args(
     };
     if enable_audio {
         args.push("--audio-source=playback".to_string());
-        args.push("--audio-buffer=30".to_string());
+        let audio_buf = if !serial.is_empty() && !crate::adb::AdbClient::is_usb_serial(serial) {
+            "--audio-buffer=50"
+        } else {
+            "--audio-buffer=30"
+        };
+        args.push(audio_buf.to_string());
         if is_mirror && comfort.mirror_audio_dup {
             args.push("--audio-dup".to_string());
         }
@@ -364,7 +371,7 @@ pub fn build_instance_args_with_options(
     args.push("--keep-active".to_string());
     let keyboard_arg = if physical_keyboard { "--keyboard=uhid" } else { "--keyboard=sdk" };
     args.push(keyboard_arg.to_string());
-    if physical_keyboard {
+    if comfort.ime_policy_local {
         args.push("--display-ime-policy=local".to_string());
     }
     args.push("--mouse=sdk".to_string());

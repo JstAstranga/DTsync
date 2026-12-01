@@ -66,6 +66,7 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
     map.entry("dtsync_auto_maximize".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_auto_rotation".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_physical_keyboard".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_ime_policy_local".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_battery_protect".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_fps_throttling".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_auto_oauth_routing".to_string()).or_insert_with(|| "true".to_string());

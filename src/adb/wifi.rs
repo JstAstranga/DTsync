@@ -53,7 +53,7 @@ pub fn is_randomized_mac(mac: &str) -> bool {
 }
 
 pub async fn is_host_alive(ip: &str) -> bool {
-    let mut cmd = tokio::process::Command::new("ping");
+    let mut cmd = tokio::process::Command::new(crate::storage::resolve_system32_exe("ping.exe"));
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.stdin(std::process::Stdio::null());
@@ -853,7 +853,7 @@ impl AdbClient {
         let mut candidates: Vec<(String, String, String)> = Vec::new();
 
         // 1. Interroger la table ARP locale
-        let mut arp_cmd = tokio::process::Command::new("arp");
+        let mut arp_cmd = tokio::process::Command::new(crate::storage::resolve_system32_exe("arp.exe"));
         #[cfg(windows)]
         arp_cmd.creation_flags(CREATE_NO_WINDOW);
         arp_cmd.stdin(std::process::Stdio::null());

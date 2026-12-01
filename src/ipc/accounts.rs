@@ -1069,6 +1069,39 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
             });
             true
         }
+        "whitelist_battery_apps" => {
+            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
+            let adb_ref = ctx.adb.clone();
+            let proxy_ref = ctx.proxy.clone();
+            let serial_inner = ctx.active_serial.clone();
+            ctx.rt_handle.spawn(async move {
+                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
+                if serial.is_empty() {
+                    report_no_device_reason(
+                        &adb_ref,
+                        &proxy_ref,
+                        "[WARN] Aucun appareil connecté pour la liste blanche batterie.",
+                    )
+                    .await;
+                    return;
+                }
+                match adb_ref.whitelist_battery_optimization(&serial).await {
+                    Ok(count) => {
+                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                            "[SUCCESS] Liste blanche batterie Android (Doze) appliquée à {} paquet(s) sur {}.",
+                            count, serial
+                        )));
+                    }
+                    Err(e) => {
+                        let _ = proxy_ref.send_event(UserEvent::Log(format!(
+                            "[WARN] Liste blanche batterie impossible sur {} : {}",
+                            serial, e
+                        )));
+                    }
+                }
+            });
+            true
+        }
         _ => false,
     }
 }

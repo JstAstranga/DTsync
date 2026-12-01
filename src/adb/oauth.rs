@@ -411,7 +411,10 @@ pub type OAuthRouterRegistry = HashMap<String, OAuthRouterState>;
 impl AdbClient {
     pub async fn get_resumed_entries(&self, serial: &str) -> Vec<ResumedEntry> {
         let Ok(out) = self
-            .shell_async(serial, &["dumpsys", "activity", "activities"])
+            .shell_async(
+                serial,
+                &["dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity=|mResumedActivity=|ResumedActivity:' || true"],
+            )
             .await
         else {
             return Vec::new();

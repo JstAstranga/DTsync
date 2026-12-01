@@ -119,13 +119,85 @@ impl AdbClient {
     }
 
     pub async fn detect_accounts_detailed(&self, serial: &str, manufacturer: &str) -> Vec<DetectedAccountStatus> {
-        let (pm_res, installed_uids, installed_packages) = tokio::join!(
+        let (pm_res, installed_uids, installed_packages, pkg_versions) = tokio::join!(
             self.shell_async(serial, &["pm", "list", "users"]),
             self.get_installed_dofus_users(serial),
             self.get_installed_dtsync_packages(serial),
+            self.get_installed_package_version_codes(serial),
         );
         let pm_out = pm_res.unwrap_or_default();
-        super::users::classify_detected_accounts_with_clones(&pm_out, &installed_uids, &installed_packages, manufacturer)
+        let mut accounts = super::users::classify_detected_accounts_with_clones(&pm_out, &installed_uids, &installed_packages, manufacturer);
+        if let Some(&official_ver) = pkg_versions.get("com.ankama.dofustouch") {
+            for acc in &mut accounts {
+                if acc.slot >= 2
+                    && acc.state == super::users::AccountDetectionState::Ready
+                    && let Some(uid) = acc.user_id
+                    && (2..=4).contains(&uid)
+                {
+                    let clone_idx = uid - 1;
+                    let primary_pkg = format!("com.ankama.dofustouc{}", clone_idx);
+                    let legacy_pkg = format!("com.ankama.dofustouch.dtsync{}", clone_idx);
+                    let clone_ver = pkg_versions.get(&primary_pkg).or_else(|| pkg_versions.get(&legacy_pkg));
+                    if let Some(&cv) = clone_ver
+                        && cv < official_ver
+                    {
+                        acc.needs_update = true;
+                    }
+                }
+            }
+        }
+        accounts
+    }
+
+    pub async fn get_installed_package_version_codes(&self, serial: &str) -> std::collections::HashMap<String, u64> {
+        type VersionCacheMap = std::collections::HashMap<
+            String,
+            (std::time::Instant, std::collections::HashMap<String, u64>),
+        >;
+        static VERSION_CODE_CACHE: std::sync::Mutex<Option<VersionCacheMap>> =
+            std::sync::Mutex::new(None);
+        {
+            let guard = VERSION_CODE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(ref map) = *guard
+                && let Some((ts, cached)) = map.get(serial)
+                && ts.elapsed() < Duration::from_secs(30)
+            {
+                return cached.clone();
+            }
+        }
+        let cmd = "for p in com.ankama.dofustouch com.ankama.dofustouc1 com.ankama.dofustouc2 com.ankama.dofustouc3 com.ankama.dofustouch.dtsync1 com.ankama.dofustouch.dtsync2 com.ankama.dofustouch.dtsync3; do \
+                   vc=$(dumpsys package \"$p\" 2>/dev/null | grep -m1 'versionCode='); \
+                   if [ -n \"$vc\" ]; then echo \"$p|$vc\"; fi; done";
+        let Ok(out) = self.shell_async(serial, &[cmd]).await else {
+            return std::collections::HashMap::new();
+        };
+        let parsed = parse_version_code_lines(&out);
+        let mut guard = VERSION_CODE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .get_or_insert_with(std::collections::HashMap::new)
+            .insert(serial.to_string(), (std::time::Instant::now(), parsed.clone()));
+        parsed
+    }
+
+    pub async fn whitelist_battery_optimization(&self, serial: &str) -> Result<usize> {
+        let mut pkgs = self.get_installed_dtsync_packages(serial).await;
+        if !pkgs.iter().any(|p| p == "com.ankama.dofustouch") {
+            pkgs.insert(0, "com.ankama.dofustouch".to_string());
+        }
+        let mut cmds = Vec::with_capacity(pkgs.len());
+        for pkg in &pkgs {
+            if pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
+                cmds.push(format!(
+                    "dumpsys deviceidle whitelist +{pkg} >/dev/null 2>&1; cmd appops set {pkg} RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1; cmd appops set {pkg} RUN_IN_BACKGROUND allow >/dev/null 2>&1"
+                ));
+            }
+        }
+        let count = cmds.len();
+        if !cmds.is_empty() {
+            let batch = format!("{}; true", cmds.join("; "));
+            self.shell_async(serial, &[&batch]).await?;
+        }
+        Ok(count)
     }
 
     pub async fn get_installed_dtsync_packages(&self, serial: &str) -> Vec<String> {
@@ -344,7 +416,7 @@ impl AdbClient {
 
         let path_str = apk_path.to_string_lossy().to_string();
         let install_res = self
-            .run_async_with_timeout(&["-s", serial, "install", "-r", "-d", "-g", "-t", &path_str], Duration::from_secs(120))
+            .run_async_with_timeout(&["-s", serial, "install", "--user", "0", "-r", "-d", "-g", "-t", &path_str], Duration::from_secs(120))
             .await;
 
         pp_guard.armed = false;
@@ -636,6 +708,24 @@ fn play_protect_restore_args<'a>(key: &'a str, val: Option<&'a str>) -> Vec<&'a 
         }
         _ => vec!["settings", "put", "global", key, "1"],
     }
+}
+
+pub fn parse_version_code_lines(raw: &str) -> std::collections::HashMap<String, u64> {
+    let mut map = std::collections::HashMap::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some((pkg, rest)) = trimmed.split_once('|') else {
+            continue;
+        };
+        if let Some(pos) = rest.find("versionCode=") {
+            let sub = &rest[pos + 12..];
+            let digits: String = sub.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(vc) = digits.parse::<u64>() {
+                map.insert(pkg.trim().to_string(), vc);
+            }
+        }
+    }
+    map
 }
 
 pub fn should_allow_bare_uninstall_fallback(user_id: u32, package: &str) -> bool {

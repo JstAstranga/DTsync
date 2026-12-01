@@ -30,6 +30,8 @@ pub struct DetectedAccountStatus {
     pub status_badge: String,   // "Prêt", "À cloner", "Non configuré", "Non installé"
     pub can_auto_install: bool,
     pub action_type: String,    // "launch", "clone", "install", "playstore"
+    #[serde(default)]
+    pub needs_update: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -270,6 +272,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Prêt".to_string(),
             can_auto_install: false,
             action_type: "launch".to_string(),
+            needs_update: false,
         });
     } else {
         result.push(DetectedAccountStatus {
@@ -282,6 +285,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Non installé".to_string(),
             can_auto_install: false,
             action_type: "playstore".to_string(),
+            needs_update: false,
         });
     }
 
@@ -297,6 +301,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Prêt".to_string(),
             can_auto_install: false,
             action_type: "launch".to_string(),
+            needs_update: false,
         });
     } else if let Some(su) = secondary_user && installed_uids.contains(&su.id) {
         result.push(DetectedAccountStatus {
@@ -309,6 +314,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Prêt".to_string(),
             can_auto_install: false,
             action_type: "launch".to_string(),
+            needs_update: false,
         });
     } else if let Some(su) = secondary_user {
         result.push(DetectedAccountStatus {
@@ -321,6 +327,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "À activer".to_string(),
             can_auto_install: true,
             action_type: "install".to_string(),
+            needs_update: false,
         });
     } else {
         result.push(DetectedAccountStatus {
@@ -333,6 +340,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "À cloner".to_string(),
             can_auto_install: true,
             action_type: "clone".to_string(),
+            needs_update: false,
         });
     }
 
@@ -348,6 +356,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Prêt".to_string(),
             can_auto_install: false,
             action_type: "launch".to_string(),
+            needs_update: false,
         });
     } else if let Some(cu) = clone_user && installed_uids.contains(&cu.id) {
         result.push(DetectedAccountStatus {
@@ -360,6 +369,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Prêt".to_string(),
             can_auto_install: false,
             action_type: "launch".to_string(),
+            needs_update: false,
         });
     } else if let Some(cu) = clone_user {
         result.push(DetectedAccountStatus {
@@ -372,6 +382,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "À activer".to_string(),
             can_auto_install: true,
             action_type: "install".to_string(),
+            needs_update: false,
         });
     } else {
         result.push(DetectedAccountStatus {
@@ -384,6 +395,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "À cloner".to_string(),
             can_auto_install: true,
             action_type: "clone".to_string(),
+            needs_update: false,
         });
     }
 
@@ -399,6 +411,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "Prêt".to_string(),
             can_auto_install: false,
             action_type: "launch".to_string(),
+            needs_update: false,
         });
     } else {
         result.push(DetectedAccountStatus {
@@ -411,6 +424,7 @@ pub fn classify_detected_accounts_with_clones(
             status_badge: "À cloner".to_string(),
             can_auto_install: true,
             action_type: "clone".to_string(),
+            needs_update: false,
         });
     }
 

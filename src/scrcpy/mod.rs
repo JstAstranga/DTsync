@@ -277,6 +277,7 @@ impl ScrcpyManager {
             }
             "dtsync_gamepad_uhid" => opts.gamepad_uhid = value == "true",
             "dtsync_keep_game_on_close" => opts.keep_game_on_close = value == "true",
+            "dtsync_ime_policy_local" => opts.ime_policy_local = value != "false",
             _ => {}
         }
     }
@@ -398,12 +399,8 @@ impl ScrcpyManager {
 
     pub fn resolve_account_target(&self, serial: &str, user_id: u32) -> (u32, String) {
         if let Some(pkg) = self.account_packages.lock().unwrap_or_else(|p| p.into_inner()).get(&(serial.to_string(), user_id)) {
-            let uid = match user_id {
-                13 => 13,
-                999 => 999,
-                150 => 150,
-                _ => 0,
-            };
+            let is_u0_clone = crate::adb::oauth::is_dofus_clone_package(pkg) || user_id <= 4;
+            let uid = if is_u0_clone { 0 } else { user_id };
             return (uid, pkg.clone());
         }
 
@@ -750,7 +747,7 @@ impl ScrcpyManager {
                     let _ = adb.stop_package(&ser, target_uid, &pkg).await;
                 });
             } else {
-                let _ = self.adb.stop_dofus_sync(serial, target_uid);
+                let _ = self.adb.stop_package_sync(serial, target_uid, &pkg);
             }
         }
         if let Some(pid) = self
@@ -828,7 +825,7 @@ impl ScrcpyManager {
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
                     handle.spawn(async move { let _ = adb.stop_package(&ser, target_uid, &pkg).await; });
                 } else {
-                    let _ = self.adb.stop_dofus_sync(&fallback_serial, target_uid);
+                    let _ = self.adb.stop_package_sync(&fallback_serial, target_uid, &pkg);
                 }
             }
         } else {

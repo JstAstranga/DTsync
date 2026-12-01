@@ -49,6 +49,7 @@ export interface DetectedAccountStatus {
   can_auto_install: boolean;
   action_type: string;
   is_running?: boolean;
+  needs_update?: boolean;
   profile_name?: string;
 }
 

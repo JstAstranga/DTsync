@@ -31,6 +31,8 @@ export const SystemTab: React.FC<SystemTabProps> = ({
     toggleBatteryProtect,
     isPhysicalKeyboard,
     togglePhysicalKeyboard,
+    isImePolicyLocal,
+    toggleImePolicyLocal,
     isFpsThrottling,
     toggleFpsThrottling,
     minimizeToTray,
@@ -52,6 +54,7 @@ export const SystemTab: React.FC<SystemTabProps> = ({
     openModal,
     triggerPurgeCache,
     triggerResetAdb,
+    triggerWhitelistBattery,
     exportConfig,
     importConfig,
     cycleHotkey,
@@ -160,6 +163,14 @@ export const SystemTab: React.FC<SystemTabProps> = ({
         checked={isPhysicalKeyboard}
         onToggle={togglePhysicalKeyboard}
         badgeId="physical-keyboard-badge"
+      />
+
+      <PillSwitchRow
+        id="btn-toggle-ime-policy-local"
+        label={t('ime_local_label', 'Clavier virtuel dans la fenêtre')}
+        sublabel={t('ime_local_sub', 'Ouvre le clavier Android dans la fenêtre PC au lieu de la tablette')}
+        checked={isImePolicyLocal}
+        onToggle={toggleImePolicyLocal}
       />
 
       <PillSwitchRow
@@ -380,6 +391,15 @@ export const SystemTab: React.FC<SystemTabProps> = ({
           className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           {t('label_reset_adb', 'Redétecter USB').replace(/^🔄\s*/, '')}
+        </button>
+
+        <button
+          id="btn-whitelist-battery"
+          type="button"
+          onClick={triggerWhitelistBattery}
+          className="col-span-2 py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          {t('btn_whitelist_battery', 'Batterie sans limite (Doze)')}
         </button>
 
         <button

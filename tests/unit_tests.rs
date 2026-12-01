@@ -4142,6 +4142,7 @@ fn test_empty_serial_never_receives_wifi_idr_interval() {
         mirror_orientation: None,
         gamepad_uhid: false,
         keep_game_on_close: true,
+        ime_policy_local: true,
     };
 
     let empty_serial_args = build_instance_args_with_options(
@@ -4267,6 +4268,7 @@ fn test_scrcpy_comfort_options_and_av1_codec() {
         mirror_orientation: Some("@90".to_string()),
         gamepad_uhid: true,
         keep_game_on_close: true,
+        ime_policy_local: true,
     };
 
     let inst_args = build_instance_args_with_options(
@@ -4805,6 +4807,120 @@ fn test_wave3_perf_streaming_sha1_adler32_png_and_polling_invariants() {
     assert!(polling_src.contains("auto_connect_in_flight"));
     assert!(main_src.contains("with_additional_browser_args"));
     assert!(cargo_src.contains("lto = true"));
+}
+
+#[test]
+fn test_spec001_mobile_reliability_and_optional_ime_invariants() {
+    use dtsync::adb::packages::parse_version_code_lines;
+    use dtsync::scrcpy::builder::{
+        build_instance_args_with_options, CameraZoomMode, DisplayModePreset, QualityPreset,
+        ScrcpyComfortOptions,
+    };
+
+    // 1. Optional virtual IME local lock can be toggled on or off independently of UHID
+    let comfort_ime_on = ScrcpyComfortOptions::default();
+    assert!(comfort_ime_on.ime_policy_local);
+    let args_on = build_instance_args_with_options(
+        "SER_USB",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        false,
+        Some(1),
+        Some(27183),
+        &comfort_ime_on,
+    );
+    assert!(args_on.contains(&"--keyboard=sdk".to_string()));
+    assert!(args_on.contains(&"--display-ime-policy=local".to_string()));
+
+    let comfort_ime_off = ScrcpyComfortOptions {
+        ime_policy_local: false,
+        ..ScrcpyComfortOptions::default()
+    };
+    let args_off = build_instance_args_with_options(
+        "SER_USB",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort_ime_off,
+    );
+    assert!(args_off.contains(&"--keyboard=uhid".to_string()));
+    assert!(!args_off.contains(&"--display-ime-policy=local".to_string()));
+
+    // 2. Adaptive audio buffer: USB stays 30ms, Wi-Fi uses 50ms
+    let comfort_audio = ScrcpyComfortOptions {
+        audio_focus_mode: "active_only".to_string(),
+        ..ScrcpyComfortOptions::default()
+    };
+    let usb_audio = build_instance_args_with_options(
+        "R52T123ABC",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort_audio,
+    );
+    let wifi_audio = build_instance_args_with_options(
+        "192.168.1.40:5555",
+        0,
+        "Principal",
+        QualityPreset::Performance,
+        "h264",
+        DisplayModePreset::Tablet1080p,
+        CameraZoomMode::Normal,
+        true,
+        Some(1),
+        Some(27183),
+        &comfort_audio,
+    );
+    assert!(usb_audio.contains(&"--audio-buffer=30".to_string()));
+    assert!(wifi_audio.contains(&"--audio-buffer=50".to_string()));
+
+    // 3. VersionCode parser identifies outdated clones vs official game
+    let dumpsys_vers = "com.ankama.dofustouch|    versionCode=120045 minSdk=24 targetSdk=34\n\
+                        com.ankama.dofustouc1|    versionCode=120040 minSdk=24 targetSdk=34\n\
+                        com.ankama.dofustouc2|    versionCode=120045 minSdk=24 targetSdk=34\n";
+    let parsed_vers = parse_version_code_lines(dumpsys_vers);
+    assert_eq!(parsed_vers.get("com.ankama.dofustouch").copied(), Some(120_045));
+    assert_eq!(parsed_vers.get("com.ankama.dofustouc1").copied(), Some(120_040));
+    assert!(parsed_vers["com.ankama.dofustouc1"] < parsed_vers["com.ankama.dofustouch"]);
+    assert!(parsed_vers["com.ankama.dofustouc2"] == parsed_vers["com.ankama.dofustouch"]);
+
+    // 4. resolve_account_target preserves Work Profile uid (10) while keeping User 0 clones at 0
+    let adb = dtsync::adb::AdbClient {
+        adb_path: std::path::PathBuf::from("adb.exe"),
+    };
+    let mgr = dtsync::scrcpy::ScrcpyManager::new(adb).expect("ScrcpyManager::new");
+    mgr.set_account_package("SER_X", 10, "com.ankama.dofustouch");
+    mgr.set_account_package("SER_X", 2, "com.ankama.dofustouc1");
+    assert_eq!(mgr.resolve_account_target("SER_X", 10), (10, "com.ankama.dofustouch".to_string()));
+    assert_eq!(mgr.resolve_account_target("SER_X", 2), (0, "com.ankama.dofustouc1".to_string()));
+
+    // 5. Critical source invariants from Spec 001
+    let adb_mod = include_str!("../src/adb/mod.rs");
+    let process_src = include_str!("../src/scrcpy/process.rs");
+    let mirror_src = include_str!("../src/scrcpy/mirror.rs");
+    let polling_src = include_str!("../src/polling.rs");
+    let storage_src = include_str!("../src/storage.rs");
+    assert!(adb_mod.contains("ADB_MDNS_AUTO_CONNECT"));
+    assert!(storage_src.contains("pub fn resolve_system32_exe"));
+    assert!(!mirror_src.contains("send_alt_o_to_mirror_for"));
+    assert!(!polling_src.contains("scrcpy.is_tablet_screen_off()"));
+    assert!(process_src.contains("capture_prior_stayon_if_unset"));
 }
 
 

@@ -80,6 +80,7 @@ impl AdbClient {
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdin(std::process::Stdio::null());
         cmd.kill_on_drop(true);
+        cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
         if !serial.is_empty() {
             cmd.arg("-s").arg(serial);
         }
@@ -118,6 +119,7 @@ impl AdbClient {
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdin(std::process::Stdio::null());
         cmd.kill_on_drop(true);
+        cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
         for a in args {
             cmd.arg(a);
         }
