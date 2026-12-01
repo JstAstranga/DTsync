@@ -154,10 +154,10 @@ export const FooterJournal: React.FC = () => {
           <div className="flex items-center gap-1">
             {(
               [
-                { id: 'all', label: t('label_log_all', 'Tous').replace(/^📋\s*/, '') },
-                { id: 'system', label: t('label_log_system', 'Système').replace(/^📱\s*/, '') },
-                { id: 'game', label: t('label_log_game', 'Jeu').replace(/^⚔️\s*/, '') },
-                { id: 'alert', label: t('label_log_alert', 'Alertes').replace(/^⚠️\s*/, '') },
+                { id: 'all', label: t('label_log_all', 'Tous') },
+                { id: 'system', label: t('label_log_system', 'Système') },
+                { id: 'game', label: t('label_log_game', 'Jeu') },
+                { id: 'alert', label: t('label_log_alert', 'Alertes') },
               ] as const
             ).map((tab) => (
               <button

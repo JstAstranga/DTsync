@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { IconX } from './Icons';
 import { safeGetStorage, safeSetStorage } from '../utils/storage';
 
 interface ManualTimer {
@@ -360,9 +361,9 @@ export const DailyTasksTab: React.FC = () => {
                   type="button"
                   onClick={() => setTimers((prev) => prev.filter((item) => item.id !== tm.id))}
                   aria-label={`${t('btn_del_team', 'Supprimer')} ${tm.label}`}
-                  className="px-1.5 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                  className="w-6 h-6 rounded bg-[var(--bg-inset)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer flex items-center justify-center"
                 >
-                  ✕
+                  <IconX size={12} />
                 </button>
               </div>
             </div>

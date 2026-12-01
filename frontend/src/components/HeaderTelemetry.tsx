@@ -465,7 +465,7 @@ export const HeaderTelemetry: React.FC = () => {
                 title={t('btn_donate_title', 'Soutenir via PayPal (seinsi@live.fr)')}
               >
                 <IconHeart size={13} className="text-rose-400" />
-                <span>{t('btn_donate', 'Donate')}</span>
+                <span>{t('btn_donate', 'Soutenir')}</span>
               </button>
             </div>
           </div>

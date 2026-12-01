@@ -5,6 +5,8 @@ import {
   IconActivity,
   IconBook,
   IconCamera,
+  IconChevronDown,
+  IconChevronUp,
   IconGrid,
   IconMonitor,
   IconPencil,
@@ -422,7 +424,7 @@ export const DevicesSidebar: React.FC = () => {
             className="py-1.5 px-2.5 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
           >
               <IconRefresh size={12} />
-              <span>{t('btn_refresh_devices', 'Actualiser').replace(/^🔄\s*/, '')}</span>
+              <span>{t('btn_refresh_devices', 'Actualiser')}</span>
             </button>
 
             <button
@@ -431,7 +433,7 @@ export const DevicesSidebar: React.FC = () => {
               onClick={disconnectAllDevices}
               className="btn-disconnect-all py-1.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
             >
-              {t('btn_disconnect_all', 'Déco Tout').replace(/^✕\s*/, '')}
+              {t('btn_disconnect_all', 'Déco Tout')}
           </button>
         </div>
       </div>
@@ -624,7 +626,7 @@ export const DevicesSidebar: React.FC = () => {
                           savedId: savedMatch?.id,
                         })
                       }
-                      className="btn-remove-device p-1 rounded text-[11px] bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
+                      className="btn-remove-device w-6 h-6 rounded text-[11px] bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0 flex items-center justify-center"
                       title="Supprimer entièrement cet appareil de DTSync"
                       aria-label={`Supprimer ${displayName}`}
                     >
@@ -633,12 +635,15 @@ export const DevicesSidebar: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => toggleDeviceCollapse(dev.serial)}
-                      className="btn-device-collapse px-1.5 py-0.5 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                      className="btn-device-collapse w-6 h-6 rounded text-[11px] bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0 flex items-center justify-center"
                       aria-expanded={!isCollapsed}
                       aria-label={isCollapsed ? t('btn_expand', 'Déplier') : t('btn_collapse', 'Réduire')}
                       title={isCollapsed ? t('btn_expand', 'Déplier') : t('btn_collapse', 'Réduire')}
                     >
-                      {isCollapsed ? '▸' : '▾'}
+                      <IconChevronDown
+                        size={12}
+                        className={`transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                      />
                     </button>
                   </div>
                 </div>
@@ -796,7 +801,7 @@ export const DevicesSidebar: React.FC = () => {
                         (acc.state === 'Ready' || acc.action_type === 'launch'
                           ? t('acc_ready', 'Prêt')
                           : acc.state === 'NeedInstall'
-                            ? t('acc_need_activate', 'À configurer').replace(/^⚠️\s*/, '')
+                            ? t('acc_need_activate', 'À configurer')
                             : t('acc_uninstalled', 'Non installé'));
                       const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
                       const isCloneMissing =
@@ -963,21 +968,21 @@ export const DevicesSidebar: React.FC = () => {
                                     type="button"
                                     disabled={readyPos <= 0}
                                     onClick={() => moveAccountByStep(uid, -1, siblingReadyUids)}
-                                    className="w-5 h-5 rounded text-[10px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer flex items-center justify-center"
+                                    className="w-6 h-6 rounded bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer flex items-center justify-center"
                                     title="Monter dans l'initiative"
                                     aria-label={`Monter ${aliasName} dans l'ordre`}
                                   >
-                                    ↑
+                                    <IconChevronUp size={12} />
                                   </button>
                                   <button
                                     type="button"
                                     disabled={readyPos === -1 || readyPos >= siblingReadyUids.length - 1}
                                     onClick={() => moveAccountByStep(uid, 1, siblingReadyUids)}
-                                    className="w-5 h-5 rounded text-[10px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer flex items-center justify-center"
+                                    className="w-6 h-6 rounded bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer flex items-center justify-center"
                                     title="Descendre dans l'initiative"
                                     aria-label={`Descendre ${aliasName} dans l'ordre`}
                                   >
-                                    ↓
+                                    <IconChevronDown size={12} />
                                   </button>
                                 </div>
                               )}
@@ -1021,7 +1026,7 @@ export const DevicesSidebar: React.FC = () => {
                                   <span>
                                     {isRunning
                                       ? t('acc_show', 'Afficher')
-                                      : t('acc_launch', 'Lancer').replace(/^▶\s*/, '')}
+                                      : t('acc_launch', 'Lancer')}
                                   </span>
                                 </button>
 
@@ -1110,7 +1115,7 @@ export const DevicesSidebar: React.FC = () => {
                                   <span>
                                     {isAccountBusy
                                       ? t('acc_preparing', 'Préparation...')
-                                      : t('btn_act_clone1_1click', 'Préparer (1 clic)').replace(/^⚡\s*/, '')}
+                                      : t('btn_act_clone1_1click', 'Préparer (1 clic)')}
                                   </span>
                                 </button>
                                 <button

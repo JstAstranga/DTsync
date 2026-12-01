@@ -903,4 +903,62 @@ describe('DTSync App rendered UI & accessibility', () => {
     expect(container.querySelector('#btn-update-clone-2')).not.toBeNull();
     expect(container.querySelector('#btn-update-clone-0')).toBeNull();
   });
+
+  it('uses localized Soutenir label and crisp SVG reorder/collapse controls without raw glyphs', () => {
+    const { container } = render(<App />);
+
+    expect(container.querySelector('#btn-header-donate')?.textContent?.trim()).toBe('Soutenir');
+
+    act(() => {
+      const win = window as unknown as { updateMultiDevices?: (list: unknown[]) => void };
+      win.updateMultiDevices?.([
+        {
+          serial: 'TAB-UNSLOP',
+          model: 'Galaxy Tab S9',
+          custom_name: '',
+          manufacturer: 'Samsung',
+          form_factor: 'tablet',
+          connection_type: 'USB',
+          is_connected: true,
+          is_mirror_active: false,
+          is_paused: false,
+          battery_percent: 90,
+          temperature_c: 32,
+          latency_ms: 4,
+          accounts: [
+            {
+              slot: 1,
+              user_id: 0,
+              display_name: 'Compte 1',
+              kind_desc: 'Principal',
+              color_hex: '#06B6D4',
+              state: 'Ready',
+              status_badge: 'Prêt',
+              can_auto_install: false,
+              action_type: 'launch',
+            },
+            {
+              slot: 2,
+              user_id: 2,
+              display_name: 'Clone 1',
+              kind_desc: 'Clone APK 1',
+              color_hex: '#A855F7',
+              state: 'Ready',
+              status_badge: 'Prêt',
+              can_auto_install: false,
+              action_type: 'launch',
+            },
+          ],
+        },
+      ]);
+    });
+
+    const moveUp = container.querySelector('button[aria-label*="Monter Compte 1"]');
+    expect(moveUp).not.toBeNull();
+    expect(moveUp?.querySelector('svg')).not.toBeNull();
+    expect(moveUp?.className).toContain('w-6');
+
+    const collapseBtn = container.querySelector('.btn-device-collapse');
+    expect(collapseBtn?.querySelector('svg')).not.toBeNull();
+  });
 });

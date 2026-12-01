@@ -636,7 +636,7 @@ export const TeamComposer: React.FC = () => {
               title="Agencer toutes les fenêtres en grille équilibrée"
             >
               <IconGrid size={12} />
-              <span>{t('btn_quick_tile', 'Grille').replace(' 1-Clic', '').replace('1-Click ', '').replace(' 1-Clic', '')}</span>
+              <span>{t('btn_grid_short', 'Grille')}</span>
             </button>
             <button
               type="button"
@@ -836,7 +836,7 @@ export const TeamComposer: React.FC = () => {
                                 title={
                                   isRunning
                                     ? `${t('acc_show', 'Afficher')} (${hotkey})`
-                                    : `${t('acc_launch', 'Lancer').replace(/^▶\s*/, '')} (${hotkey})`
+                                    : `${t('acc_launch', 'Lancer')} (${hotkey})`
                                 }
                               >
                                 {hotkey}
@@ -883,7 +883,7 @@ export const TeamComposer: React.FC = () => {
                                   ? t('acc_running', 'En jeu')
                                   : isReady
                                     ? t('acc_ready', 'Prêt')
-                                    : acc.status_badge || t('acc_need_activate', 'À configurer').replace(/^⚠️\s*/, '')}
+                                    : acc.status_badge || t('acc_need_activate', 'À configurer')}
                               </span>
 
                               {isReady && (
@@ -898,7 +898,7 @@ export const TeamComposer: React.FC = () => {
                                 >
                                   {isRunning
                                     ? t('acc_show', 'Afficher')
-                                    : t('acc_launch', 'Lancer').replace(/^▶\s*/, '')}
+                                    : t('acc_launch', 'Lancer')}
                                 </button>
                               )}
                             </div>

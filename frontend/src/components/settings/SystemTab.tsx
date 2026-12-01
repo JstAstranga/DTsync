@@ -335,7 +335,7 @@ export const SystemTab: React.FC<SystemTabProps> = ({
           <span>
             {isMaintMirrorActive
               ? t('btn_stop_mirror_label', 'Arrêter Miroir')
-              : t('btn_mirror_hub', 'Miroir Appareil').replace(/^📱\s*/, '')}
+              : t('btn_mirror_hub', 'Miroir Appareil')}
           </span>
         </button>
 
@@ -381,7 +381,7 @@ export const SystemTab: React.FC<SystemTabProps> = ({
           onClick={triggerPurgeCache}
           className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          {t('label_purge_cache', 'Vider le Cache').replace(/^🧹\s*/, '')}
+          {t('label_purge_cache', 'Vider le Cache')}
         </button>
 
         <button
@@ -390,7 +390,7 @@ export const SystemTab: React.FC<SystemTabProps> = ({
           onClick={triggerResetAdb}
           className="py-2 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          {t('label_reset_adb', 'Redétecter USB').replace(/^🔄\s*/, '')}
+          {t('label_reset_adb', 'Redétecter USB')}
         </button>
 
         <button

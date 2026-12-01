@@ -16,6 +16,29 @@ describe('I18N FR/EN/ES completeness and parity', () => {
         expect(I18N[lang][key]?.trim().length).toBeGreaterThan(0);
       }
     }
+
+    // Spec 002 Unslop invariants: zero emoji prefixes on UI labels / dropdowns and localized support CTA
+    expect(I18N.fr.btn_donate).toBe('Soutenir');
+    expect(I18N.en.btn_donate).toBe('Donate');
+    expect(I18N.es.btn_donate).toBe('Donar');
+    for (const lang of ['fr', 'en', 'es'] as const) {
+      for (const key of [
+        'preset_ultra',
+        'preset_perf',
+        'preset_balanced',
+        'preset_eco',
+        'theme_obsidian',
+        'theme_tokyo_night',
+        'btn_refresh_devices',
+        'btn_disconnect_all',
+        'label_log_all',
+        'label_log_system',
+        'label_log_game',
+        'label_log_alert',
+      ]) {
+        expect(I18N[lang][key]).not.toMatch(/^(⚡|🚀|🔄|🎮|📋|⚠|🌙|❄|☕|🧛|⚔|📱|🎯|⚖|🌱)/u);
+      }
+    }
   });
 });
 

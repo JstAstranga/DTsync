@@ -227,7 +227,7 @@ export const AlmanaxDrawer: React.FC = () => {
               onClick={() => loadAlmanaxData(true)}
               className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              {t('btn_refresh_devices', 'Actualiser').replace(/^🔄\s*/, '')}
+              {t('btn_refresh_devices', 'Actualiser')}
             </button>
           </div>
         </div>
