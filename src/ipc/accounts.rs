@@ -898,6 +898,29 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     return;
                 }
 
+                if let Some(ref qp) = team.quality_preset
+                    && !qp.trim().is_empty()
+                {
+                    let preset = match qp.trim().to_lowercase().as_str() {
+                        "ultra" | "120" => crate::scrcpy::QualityPreset::Ultra,
+                        "balanced" | "equilibre" | "45" => crate::scrcpy::QualityPreset::Balanced,
+                        "eco" | "30" => crate::scrcpy::QualityPreset::Eco,
+                        _ => crate::scrcpy::QualityPreset::Performance,
+                    };
+                    scrcpy_ref.set_preset(preset);
+                }
+                if let Some(ref afm) = team.audio_focus_mode
+                    && !afm.trim().is_empty()
+                {
+                    scrcpy_ref.apply_comfort_setting("dtsync_audio_focus_mode", afm.trim());
+                    window::audio::set_audio_focus_mode(afm.trim());
+                }
+                if team.auto_comfort == Some(true) {
+                    window::focus::set_background_throttling(true);
+                }
+                let bundle_layout = team.layout_mode.clone();
+                let bundle_comfort = team.auto_comfort == Some(true);
+
                 let _ = proxy_ref.send_event(UserEvent::Log(format!(
                     "[TEAM] Lancement de '{}' ({} comptes, {})...",
                     team.name,
@@ -911,6 +934,7 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     .unwrap_or_default();
                 let aliases = window::load_account_aliases();
 
+                let mut touched_devices = std::collections::HashSet::new();
                 let member_count = team.members.len();
                 for (idx, member) in team.members.into_iter().enumerate() {
                     let mut dev_ser = member.device_serial;
@@ -951,9 +975,17 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                             "[ERROR] Échec lancement {} : {}",
                             acc_name, e
                         )));
+                    } else if !dev_ser.is_empty() {
+                        touched_devices.insert(dev_ser);
                     }
                     if idx + 1 < member_count {
                         tokio::time::sleep(Duration::from_millis(1200)).await;
+                    }
+                }
+
+                if bundle_comfort {
+                    for s in &touched_devices {
+                        let _ = scrcpy_ref.turn_tablet_screen_off(s).await;
                     }
                 }
 
@@ -961,9 +993,20 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
                     "[SUCCESS] Équipe '{}' lancée.",
                     team.name
                 )));
-                if auto_tile {
-                    tokio::time::sleep(Duration::from_millis(900)).await;
-                    window::tile_all_game_windows();
+                match bundle_layout.as_deref() {
+                    Some("focus") => {
+                        tokio::time::sleep(Duration::from_millis(900)).await;
+                        window::tile_focus_vignettes();
+                    }
+                    Some("grid") => {
+                        tokio::time::sleep(Duration::from_millis(900)).await;
+                        window::tile_all_game_windows();
+                    }
+                    _ if auto_tile => {
+                        tokio::time::sleep(Duration::from_millis(900)).await;
+                        window::tile_all_game_windows();
+                    }
+                    _ => {}
                 }
             });
             true

@@ -146,6 +146,9 @@ export interface DtsyncContextValue {
   isAutoTileAfterLaunch: boolean;
   isPhysicalKeyboard: boolean;
   isImePolicyLocal: boolean;
+  isHoverFocus: boolean;
+  isSwapXbuttons: boolean;
+  isMultiMonitorTiling: boolean;
   isFpsThrottling: boolean;
   videoCodec: VideoCodecId;
   qualityPreset: QualityPresetId | string;
@@ -265,6 +268,9 @@ export interface DtsyncContextValue {
   toggleAutoTileAfterLaunch: () => void;
   togglePhysicalKeyboard: () => void;
   toggleImePolicyLocal: () => void;
+  toggleHoverFocus: () => void;
+  toggleSwapXbuttons: () => void;
+  toggleMultiMonitorTiling: () => void;
   toggleFpsThrottling: () => void;
   triggerPowerButton: () => void;
   triggerPurgeCache: () => void;
@@ -274,6 +280,7 @@ export interface DtsyncContextValue {
   resetPlacements: () => void;
   captureStatus: CaptureStatusPayload;
   takeScreenshot: (slot?: number, askFolder?: boolean, explicitSerial?: string) => void;
+  takeTeamScreenshots: () => void;
   toggleRecording: (askFolder?: boolean, explicitSerial?: string) => void;
   chooseCaptureDir: () => void;
   openCaptureDir: () => void;
@@ -567,6 +574,15 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isImePolicyLocal, setIsImePolicyLocal] = useState(
     () => safeGetStorage('dtsync_ime_policy_local') !== 'false',
   );
+  const [isHoverFocus, setIsHoverFocus] = useState(
+    () => safeGetStorage('dtsync_hover_focus') === 'true',
+  );
+  const [isSwapXbuttons, setIsSwapXbuttons] = useState(
+    () => safeGetStorage('dtsync_swap_xbuttons') === 'true',
+  );
+  const [isMultiMonitorTiling, setIsMultiMonitorTiling] = useState(
+    () => safeGetStorage('dtsync_multi_monitor_tiling') === 'true',
+  );
   const [isFpsThrottling, setIsFpsThrottling] = useState(
     () => (safeGetStorage('dtsync_fps_throttling') ?? safeGetStorage('krosmosync_fps_throttling')) !== 'false',
   );
@@ -701,6 +717,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isAutoMaximize,
     isPhysicalKeyboard,
     isImePolicyLocal,
+    isHoverFocus,
+    isSwapXbuttons,
+    isMultiMonitorTiling,
     isFpsThrottling,
     videoCodec,
     qualityPreset,
@@ -737,6 +756,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isAutoMaximize,
     isPhysicalKeyboard,
     isImePolicyLocal,
+    isHoverFocus,
+    isSwapXbuttons,
+    isMultiMonitorTiling,
     isFpsThrottling,
     videoCodec,
     qualityPreset,
@@ -1342,6 +1364,27 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     postIpcAction('set_ime_policy_local', { enabled: next });
   }, []);
 
+  const toggleHoverFocus = useCallback(() => {
+    const next = !liveRef.current.isHoverFocus;
+    setIsHoverFocus(next);
+    safeSetStorage('dtsync_hover_focus', String(next));
+    postIpcAction('set_hover_focus', { enabled: next });
+  }, []);
+
+  const toggleSwapXbuttons = useCallback(() => {
+    const next = !liveRef.current.isSwapXbuttons;
+    setIsSwapXbuttons(next);
+    safeSetStorage('dtsync_swap_xbuttons', String(next));
+    postIpcAction('set_swap_xbuttons', { enabled: next });
+  }, []);
+
+  const toggleMultiMonitorTiling = useCallback(() => {
+    const next = !liveRef.current.isMultiMonitorTiling;
+    setIsMultiMonitorTiling(next);
+    safeSetStorage('dtsync_multi_monitor_tiling', String(next));
+    postIpcAction('set_multi_monitor_tiling', { enabled: next });
+  }, []);
+
   const toggleFpsThrottling = useCallback(() => {
     const next = !liveRef.current.isFpsThrottling;
     setIsFpsThrottling(next);
@@ -1453,6 +1496,10 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [getTargetPayload],
   );
+
+  const takeTeamScreenshots = useCallback(() => {
+    postIpcAction('take_team_screenshots');
+  }, []);
 
   const toggleRecording = useCallback(
     (askFolder = false, explicitSerial?: string) => {
@@ -2068,6 +2115,15 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (settings.dtsync_ime_policy_local !== undefined) {
         setIsImePolicyLocal(settings.dtsync_ime_policy_local !== 'false');
       }
+      if (settings.dtsync_hover_focus !== undefined) {
+        setIsHoverFocus(settings.dtsync_hover_focus === 'true');
+      }
+      if (settings.dtsync_swap_xbuttons !== undefined) {
+        setIsSwapXbuttons(settings.dtsync_swap_xbuttons === 'true');
+      }
+      if (settings.dtsync_multi_monitor_tiling !== undefined) {
+        setIsMultiMonitorTiling(settings.dtsync_multi_monitor_tiling === 'true');
+      }
       if (settings.dtsync_battery_protect !== undefined) {
         setIsBatteryProtected(settings.dtsync_battery_protect === 'true');
       }
@@ -2525,6 +2581,47 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     win.toggleLayoutPersistence = toggleLayoutPersistence;
     win.toggleAutoMaximize = toggleAutoMaximize;
     win.togglePhysicalKeyboard = togglePhysicalKeyboard;
+    win.toggleImePolicyLocal = toggleImePolicyLocal;
+    win.updateInstanceCrashed = (payload: {
+      serial?: string;
+      user_id: number;
+      slot?: number;
+      name?: string;
+    }) => {
+      if (!payload || typeof payload.user_id !== 'number') return;
+      const slotNum = payload.slot || 1;
+      const labelName = payload.name || `Compte ${slotNum}`;
+      const msg = tRef
+        .current('toast_crash_title', 'Session fermée de façon inattendue : {name} (F{slot})')
+        .replace('{name}', labelName)
+        .replace('{slot}', String(slotNum));
+      showToast(msg, 'warn', 9000, [
+        {
+          label: tRef.current('btn_crash_relaunch', 'Relancer'),
+          onClick: () =>
+            launchAccount(payload.user_id, labelName, slotNum, payload.serial || undefined),
+        },
+      ]);
+    };
+    win.updateCaptureSaved = (payload: { path?: string; count?: number }) => {
+      const cnt = payload?.count ?? 1;
+      const msg =
+        cnt > 1
+          ? tRef
+              .current('toast_multi_capture_saved', '{count} capture(s) enregistrée(s)')
+              .replace('{count}', String(cnt))
+          : tRef.current('toast_capture_saved', 'Capture enregistrée.');
+      showToast(msg, 'success', 5500, [
+        {
+          label: tRef.current('btn_open_file', 'Ouvrir'),
+          onClick: () => postIpcAction('open_capture_file'),
+        },
+        {
+          label: tRef.current('btn_open_folder', 'Dossier'),
+          onClick: () => postIpcAction('open_capture_dir'),
+        },
+      ]);
+    };
     win.resetPlacements = resetPlacements;
     win.triggerPowerButton = triggerPowerButton;
     win.triggerPurgeCache = triggerPurgeCache;
@@ -2612,6 +2709,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toggleAutoMaximize,
     togglePhysicalKeyboard,
     toggleImePolicyLocal,
+    launchAccount,
     resetPlacements,
     triggerPowerButton,
     triggerPurgeCache,
@@ -2849,6 +2947,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAutoTileAfterLaunch,
       isPhysicalKeyboard,
       isImePolicyLocal,
+      isHoverFocus,
+      isSwapXbuttons,
+      isMultiMonitorTiling,
       isFpsThrottling,
       videoCodec,
       qualityPreset,
@@ -2958,6 +3059,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleAutoTileAfterLaunch,
       togglePhysicalKeyboard,
       toggleImePolicyLocal,
+      toggleHoverFocus,
+      toggleSwapXbuttons,
+      toggleMultiMonitorTiling,
       toggleFpsThrottling,
       triggerPowerButton,
       triggerPurgeCache,
@@ -2967,6 +3071,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       resetPlacements,
       captureStatus,
       takeScreenshot,
+      takeTeamScreenshots,
       toggleRecording,
       chooseCaptureDir,
       openCaptureDir,
@@ -3055,6 +3160,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isAutoTileAfterLaunch,
       isPhysicalKeyboard,
       isImePolicyLocal,
+      isHoverFocus,
+      isSwapXbuttons,
+      isMultiMonitorTiling,
       isFpsThrottling,
       videoCodec,
       qualityPreset,
@@ -3158,6 +3266,9 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleAutoTileAfterLaunch,
       togglePhysicalKeyboard,
       toggleImePolicyLocal,
+      toggleHoverFocus,
+      toggleSwapXbuttons,
+      toggleMultiMonitorTiling,
       toggleFpsThrottling,
       triggerPowerButton,
       triggerPurgeCache,
@@ -3167,6 +3278,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       resetPlacements,
       captureStatus,
       takeScreenshot,
+      takeTeamScreenshots,
       toggleRecording,
       chooseCaptureDir,
       openCaptureDir,

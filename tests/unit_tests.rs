@@ -2760,6 +2760,7 @@ fn test_teams_defaults_and_serialization() {
                 account_name: Some("Eni".to_string()),
             },
         ],
+        ..Default::default()
     };
 
     let json = serde_json::to_string(&custom).expect("Must serialize TeamPreset");
@@ -2782,6 +2783,7 @@ fn test_teams_storage_and_active_team() {
         name: "Intégration".to_string(),
         icon: "🎯".to_string(),
         members: vec![],
+        ..Default::default()
     };
 
     let saved_list = save_team(custom).expect("save_team must succeed");
@@ -2975,6 +2977,7 @@ fn test_custom_teams_can_be_deleted_and_empty_list_persists() {
         name: "Temporary Team".to_string(),
         icon: "⚔️".to_string(),
         members: vec![],
+        ..Default::default()
     };
 
     let _ = save_team(custom);
@@ -4921,6 +4924,58 @@ fn test_spec001_mobile_reliability_and_optional_ime_invariants() {
     assert!(!mirror_src.contains("send_alt_o_to_mirror_for"));
     assert!(!polling_src.contains("scrcpy.is_tablet_screen_off()"));
     assert!(process_src.contains("capture_prior_stayon_if_unset"));
+}
+
+#[test]
+fn test_spec003_team_bundles_shortcuts_tiling_and_watchdog_invariants() {
+    use dtsync::window::hooks::{is_quick_shortcut_match, resolve_xbutton_next_prev, QuickAction};
+    use dtsync::window::team::TeamPreset;
+    use dtsync::window::tiling::calculate_multi_monitor_tiles;
+
+    // 1. Legacy TeamPreset JSON deserializes cleanly with None bundle fields, and full bundle roundtrips
+    let legacy_json = r#"{"id":"legacy","name":"Old","icon":"⭐","members":[]}"#;
+    let legacy: TeamPreset = serde_json::from_str(legacy_json).expect("legacy TeamPreset");
+    assert_eq!(legacy.layout_mode, None);
+    assert_eq!(legacy.quality_preset, None);
+    assert_eq!(legacy.audio_focus_mode, None);
+    assert_eq!(legacy.auto_comfort, None);
+
+    let full = TeamPreset {
+        id: "team_fast".to_string(),
+        name: "Speed Farm".to_string(),
+        icon: "⚡".to_string(),
+        members: vec![],
+        layout_mode: Some("focus".to_string()),
+        quality_preset: Some("ultra".to_string()),
+        audio_focus_mode: Some("active_only".to_string()),
+        auto_comfort: Some(true),
+    };
+    let round: TeamPreset = serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
+    assert_eq!(round, full);
+
+    // 2. Extended Ctrl+Shift+{G,M,H} shortcuts + swapped mouse side buttons
+    assert_eq!(is_quick_shortcut_match(0x47, true, true, false), Some(QuickAction::ToggleGridFocus));
+    assert_eq!(is_quick_shortcut_match(0x4D, true, true, false), Some(QuickAction::ToggleMute));
+    assert_eq!(is_quick_shortcut_match(0x48, true, true, false), Some(QuickAction::ToggleMiniHud));
+    assert_eq!(resolve_xbutton_next_prev(1, false), Some(true));
+    assert_eq!(resolve_xbutton_next_prev(2, false), Some(false));
+    assert_eq!(resolve_xbutton_next_prev(1, true), Some(false));
+    assert_eq!(resolve_xbutton_next_prev(2, true), Some(true));
+
+    // 3. 2-monitor balanced tiling splits 4 windows cleanly (2 per monitor)
+    let monitors = vec![(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+    let tiles = calculate_multi_monitor_tiles(&monitors, 4);
+    assert_eq!(tiles.len(), 4);
+    assert_eq!(tiles[0].0, 0);
+    assert_eq!(tiles[1].0, 1920);
+    assert_eq!(tiles[2].0, 960);
+    assert_eq!(tiles[3].0, 1920 + 960);
+
+    // 4. Crash watchdog & batch team screenshot wiring present
+    let proc_src = include_str!("../src/scrcpy/process.rs");
+    let dev_ipc = include_str!("../src/ipc/devices.rs");
+    assert!(proc_src.contains("[INSTANCE_CRASHED]"));
+    assert!(dev_ipc.contains("\"take_team_screenshots\""));
 }
 
 

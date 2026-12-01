@@ -844,10 +844,15 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                     .await
                 {
                     Ok(Some(path)) => {
+                        let p_str = path.display().to_string();
                         let _ = ctx_c.proxy.send_event(UserEvent::Log(format!(
                             "[SUCCESS] Capture d'écran enregistrée : {}",
-                            path.display()
+                            p_str
                         )));
+                        let _ = ctx_c.proxy.send_event(UserEvent::CaptureSaved {
+                            path: p_str,
+                            count: 1,
+                        });
                     }
                     Ok(None) => {
                         let _ = ctx_c.proxy.send_event(UserEvent::Log(
@@ -860,6 +865,56 @@ pub fn handle_device_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessag
                             e
                         )));
                     }
+                }
+                emit_capture_status(&ctx_c);
+            });
+            true
+        }
+        "take_team_screenshots" => {
+            let ctx_c = ctx.clone();
+            ctx.rt_handle.spawn(async move {
+                let active_entries: Vec<(String, u8)> = {
+                    let procs = ctx_c
+                        .scrcpy
+                        .active_device_processes
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    procs
+                        .iter()
+                        .filter(|(_, pid)| crate::scrcpy::process::is_pid_alive(**pid))
+                        .map(|((ser, uid), _)| {
+                            let slot = ctx_c.scrcpy.get_account_slot_for_device(ser, *uid);
+                            (ser.clone(), slot)
+                        })
+                        .collect()
+                };
+                if active_entries.is_empty() {
+                    let _ = ctx_c.proxy.send_event(UserEvent::Log(
+                        "[WARN] Aucune fenêtre active à capturer pour l'équipe.".into(),
+                    ));
+                    return;
+                }
+                let mut ok_count = 0usize;
+                let mut last_path = String::new();
+                for (ser, slot) in active_entries {
+                    if let Ok(Some(path)) = ctx_c
+                        .capture
+                        .take_screenshot(&ctx_c.adb, &ser, Some(slot), false)
+                        .await
+                    {
+                        ok_count += 1;
+                        last_path = path.display().to_string();
+                    }
+                }
+                if ok_count > 0 {
+                    let _ = ctx_c.proxy.send_event(UserEvent::Log(format!(
+                        "[SUCCESS] {} capture(s) d'équipe enregistrée(s).",
+                        ok_count
+                    )));
+                    let _ = ctx_c.proxy.send_event(UserEvent::CaptureSaved {
+                        path: last_path,
+                        count: ok_count,
+                    });
                 }
                 emit_capture_status(&ctx_c);
             });

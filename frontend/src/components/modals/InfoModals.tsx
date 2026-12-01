@@ -1,7 +1,7 @@
 import React from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
-import { IconX } from '../Icons';
+import { IconCopy, IconDownload, IconX } from '../Icons';
 import { formatAlmanaxDayLabel } from '../../utils/almanax';
 
 export const InfoModals: React.FC = () => {
@@ -16,7 +16,52 @@ export const InfoModals: React.FC = () => {
     runHardwareDiagnostic,
     cycleHotkey,
     slotHotkeys,
+    showToast,
   } = useDtsync();
+
+  const formatDiagText = (): string => {
+    if (!diagnosticReport) return '';
+    const header = `DTSync Diagnostic (${diagnosticReport.level.toUpperCase()}) - ${diagnosticReport.summary}`;
+    const lines = diagnosticReport.checks.map(
+      (c) => `[${c.status.toUpperCase()}] ${c.label}: ${c.detail}`,
+    );
+    return [header, ...lines].join('\n');
+  };
+
+  const handleCopyDiag = async () => {
+    const txt = formatDiagText();
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showToast(
+      t('toast_diag_copied', 'Rapport de diagnostic copié dans le presse-papiers'),
+      'success',
+    );
+  };
+
+  const handleExportDiag = () => {
+    const txt = formatDiagText();
+    if (!txt) return;
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dtsync-diagnostic-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <>
@@ -228,14 +273,38 @@ export const InfoModals: React.FC = () => {
               ) : null}
             </div>
 
-            <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={runHardwareDiagnostic}
-                className="px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
-              >
-                {t('diag_retest', "Relancer l'analyse")}
-              </button>
+            <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={runHardwareDiagnostic}
+                  className="px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  {t('diag_retest', "Relancer l'analyse")}
+                </button>
+                {diagnosticReport && (
+                  <>
+                    <button
+                      id="btn-copy-diag-report"
+                      type="button"
+                      onClick={handleCopyDiag}
+                      className="px-2.5 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <IconCopy size={12} />
+                      <span>{t('btn_diag_copy', 'Copier rapport')}</span>
+                    </button>
+                    <button
+                      id="btn-export-diag-report"
+                      type="button"
+                      onClick={handleExportDiag}
+                      className="px-2.5 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <IconDownload size={12} />
+                      <span>{t('btn_diag_export', 'Exporter (.txt)')}</span>
+                    </button>
+                  </>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={closeModal}
@@ -293,6 +362,18 @@ export const InfoModals: React.FC = () => {
                 {
                   key: 'Ctrl + Shift + S',
                   desc: t('shortcuts_clip_png_desc', 'Copier une capture PNG dans le presse-papier'),
+                },
+                {
+                  key: 'Ctrl + Shift + G',
+                  desc: t('shortcuts_grid_focus_desc', 'Alterner Grille équilibrée / Focus'),
+                },
+                {
+                  key: 'Ctrl + Shift + M',
+                  desc: t('shortcuts_mute_desc', 'Couper / rétablir le son tablette'),
+                },
+                {
+                  key: 'Ctrl + Shift + H',
+                  desc: t('shortcuts_hud_desc', 'Basculer le Mini-HUD compact'),
                 },
                 { key: '?', desc: t('shortcuts_help_desc', 'Ouvrir / fermer cet aide-mémoire') },
                 {

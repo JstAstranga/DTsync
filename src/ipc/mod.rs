@@ -27,6 +27,8 @@ pub struct MultiDeviceItem {
     pub battery_percent: Option<u8>,
     pub temperature_c: Option<f32>,
     pub latency_ms: Option<u32>,
+    #[serde(default)]
+    pub oauth_active: bool,
     pub accounts: Vec<crate::adb::users::DetectedAccountStatus>,
 }
 
@@ -76,6 +78,18 @@ pub enum UserEvent {
     UpdateAvailable(String),
     ActiveWindows(String),
     QuickScreenshotClipboard,
+    QuickToggleMute,
+    QuickToggleMiniHud,
+    InstanceCrashed {
+        serial: String,
+        user_id: u32,
+        slot: u8,
+        name: String,
+    },
+    CaptureSaved {
+        path: String,
+        count: usize,
+    },
     TrayCommand(crate::window::TrayCommand),
 }
 
@@ -344,6 +358,18 @@ pub(crate) fn spawn_scrcpy_log_forwarder(
         while let Some(line) = log_rx.recv().await {
             if let Some(fps) = line.strip_prefix("[LIVE_FPS] ") {
                 let _ = proxy.send_event(UserEvent::LiveFps(fps.to_string()));
+            } else if let Some(crash_payload) = line.strip_prefix("[INSTANCE_CRASHED] ") {
+                let parts: Vec<&str> = crash_payload.splitn(4, '|').collect();
+                if parts.len() == 4
+                    && let (Ok(uid), Ok(slot)) = (parts[1].parse::<u32>(), parts[2].parse::<u8>())
+                {
+                    let _ = proxy.send_event(UserEvent::InstanceCrashed {
+                        serial: parts[0].to_string(),
+                        user_id: uid,
+                        slot,
+                        name: parts[3].to_string(),
+                    });
+                }
             } else if let Some(uid_str) = line.strip_prefix("[SESSION_CLOSED] ") {
                 if let Ok(uid) = uid_str.trim().parse::<u32>() {
                     let _ = proxy.send_event(UserEvent::AccountState(uid, false));
@@ -427,6 +453,7 @@ pub(crate) async fn broadcast_devices_and_accounts(
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .contains(&dev.serial);
+        let auto_oauth = scrcpy.is_auto_oauth_routing_enabled();
         multi_device_items.push(MultiDeviceItem {
             serial: dev.serial.clone(),
             model: dev.model.clone(),
@@ -440,6 +467,7 @@ pub(crate) async fn broadcast_devices_and_accounts(
             battery_percent: vitals.battery_percent,
             temperature_c: vitals.temperature_c,
             latency_ms: vitals.latency_ms,
+            oauth_active: auto_oauth,
             accounts,
         });
     }

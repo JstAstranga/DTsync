@@ -42,6 +42,7 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
     savedDevices,
     connectSavedDevice,
     deleteSavedDevice,
+    toggleDeviceAutoConnect,
     lanScanResults,
     isScanningLan,
     startLanDeviceScan,
@@ -552,6 +553,20 @@ export const WifiConnectModal: React.FC<WifiConnectModalProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      <button
+                        id={`btn-modal-auto-connect-${sd.id}`}
+                        type="button"
+                        aria-pressed={sd.auto_connect}
+                        onClick={() => toggleDeviceAutoConnect(sd.id, !sd.auto_connect)}
+                        className={`px-2 py-1 rounded text-[11px] font-medium border cursor-pointer transition-colors ${
+                          sd.auto_connect
+                            ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                            : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                        }`}
+                        title="Reconnexion automatique au démarrage"
+                      >
+                        {sd.auto_connect ? 'Auto: ON' : 'Auto: OFF'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => connectSavedDevice(sd)}

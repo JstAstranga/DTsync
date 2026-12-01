@@ -67,6 +67,7 @@ export interface MultiDeviceItem {
   temperature_c: number | null;
   latency_ms: number | null;
   usb_speed?: string | null;
+  oauth_active?: boolean;
   accounts: DetectedAccountStatus[];
 }
 
@@ -143,6 +144,10 @@ export interface TeamPreset {
   name: string;
   icon: string;
   members: TeamMember[];
+  layout_mode?: 'grid' | 'focus' | '';
+  quality_preset?: QualityPresetId | '';
+  audio_focus_mode?: AudioFocusMode | '';
+  auto_comfort?: boolean;
 }
 
 export interface AlmanaxDay {

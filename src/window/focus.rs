@@ -410,6 +410,28 @@ pub fn is_mirror_window(hwnd: HWND) -> bool {
     }
 }
 
+/// Fast root-window check used by `WH_MOUSE_LL` passive hover-focus: returns `true`
+/// only for visible scrcpy game windows, excluding mirror and dashboard windows.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn is_registered_game_hwnd(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let target = if !root.is_null() { root } else { hwnd };
+        let main_hwnd = MAIN_WINDOW_HWND.load(Ordering::Relaxed);
+        if main_hwnd != 0 && target as isize == main_hwnd {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(target, &mut pid);
+        pid != 0
+            && !is_registered_mirror_pid(pid)
+            && crate::window::placement::is_registered_game_pid(pid)
+    }
+}
+
 static MAIN_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
 
 pub fn set_main_window_hwnd(hwnd: isize) {

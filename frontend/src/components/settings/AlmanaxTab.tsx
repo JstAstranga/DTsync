@@ -111,7 +111,7 @@ export const AlmanaxTab: React.FC = () => {
             onClick={() => loadAlmanaxData(true)}
             className="px-2 py-1 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
           >
-            {t('btn_refresh_devices', 'Actualiser').replace(/^🔄\s*/, '')}
+            {t('btn_refresh_devices', 'Actualiser')}
           </button>
           <button
             type="button"

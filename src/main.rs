@@ -170,6 +170,15 @@ fn main() -> anyhow::Result<()> {
     if let Some(wb) = initial_settings.get("dtsync_win11_colored_borders") {
         window::focus::set_win11_colored_borders(wb != "false");
     }
+    if let Some(hf) = initial_settings.get("dtsync_hover_focus") {
+        window::hooks::set_hover_focus_enabled(hf == "true");
+    }
+    if let Some(sx) = initial_settings.get("dtsync_swap_xbuttons") {
+        window::hooks::set_swap_mouse_xbuttons(sx == "true");
+    }
+    if let Some(mmt) = initial_settings.get("dtsync_multi_monitor_tiling") {
+        window::tiling::set_multi_monitor_tiling_enabled(mmt == "true");
+    }
     if let Some(mt) = initial_settings.get("dtsync_minimize_to_tray") {
         window::tray::set_minimize_to_tray_enabled(mt == "true");
     }
@@ -200,6 +209,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     let hook_proxy = proxy.clone();
+    let grid_focus_toggle = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gf_flag = grid_focus_toggle.clone();
     window::set_quick_action_handler(move |qa| match qa {
         window::QuickAction::TogglePip => {
             match window::toggle_active_or_account_pip(None, None) {
@@ -224,6 +235,28 @@ fn main() -> anyhow::Result<()> {
         }
         window::QuickAction::ScreenshotClipboard => {
             let _ = hook_proxy.send_event(UserEvent::QuickScreenshotClipboard);
+        }
+        window::QuickAction::ToggleGridFocus => {
+            let next_focus = !gf_flag.load(std::sync::atomic::Ordering::Relaxed);
+            gf_flag.store(next_focus, std::sync::atomic::Ordering::Relaxed);
+            let cnt = if next_focus {
+                window::tiling::tile_focus_vignettes()
+            } else {
+                window::tile_all_game_windows()
+            };
+            if cnt > 0 {
+                let mode_name = if next_focus { "Focus" } else { "Grille" };
+                let _ = hook_proxy.send_event(UserEvent::Log(format!(
+                    "[INFO] Disposition {} appliquée ({} fenêtres) via Ctrl+Shift+G.",
+                    mode_name, cnt
+                )));
+            }
+        }
+        window::QuickAction::ToggleMute => {
+            let _ = hook_proxy.send_event(UserEvent::QuickToggleMute);
+        }
+        window::QuickAction::ToggleMiniHud => {
+            let _ = hook_proxy.send_event(UserEvent::QuickToggleMiniHud);
         }
     });
     let tray_proxy = proxy.clone();
@@ -715,6 +748,36 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                     });
+                }
+                UserEvent::QuickToggleMute => {
+                    let _ = webview.evaluate_script(
+                        "if (window.toggleMute) window.toggleMute();",
+                    );
+                }
+                UserEvent::QuickToggleMiniHud => {
+                    let _ = webview.evaluate_script(
+                        "if (window.toggleMiniHudFromTray) window.toggleMiniHudFromTray();",
+                    );
+                }
+                UserEvent::InstanceCrashed { serial, user_id, slot, name } => {
+                    let json = serde_json::json!({
+                        "serial": serial,
+                        "user_id": user_id,
+                        "slot": slot,
+                        "name": name,
+                    })
+                    .to_string();
+                    let js = format!("if (window.updateInstanceCrashed) window.updateInstanceCrashed({});", json);
+                    let _ = webview.evaluate_script(&js);
+                }
+                UserEvent::CaptureSaved { path, count } => {
+                    let json = serde_json::json!({
+                        "path": path,
+                        "count": count,
+                    })
+                    .to_string();
+                    let js = format!("if (window.updateCaptureSaved) window.updateCaptureSaved({});", json);
+                    let _ = webview.evaluate_script(&js);
                 }
                 UserEvent::TrayCommand(cmd) => match cmd {
                     window::TrayCommand::RestoreMain => {

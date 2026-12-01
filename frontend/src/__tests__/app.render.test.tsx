@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from '../App';
 import { classifyAlmanaxBonus, resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { copyAlmanaxShoppingList } from '../utils/almanax';
 import { clampPort, keyEventToVk } from '../hooks/hotkeyUtils';
 import { translateLogMessage } from '../i18n/logTranslator';
 
@@ -960,5 +961,95 @@ describe('DTSync App rendered UI & accessibility', () => {
 
     const collapseBtn = container.querySelector('.btn-device-collapse');
     expect(collapseBtn?.querySelector('svg')).not.toBeNull();
+  });
+
+  it('supports Spec 003 QoL controls, crash recovery toast, capture toast actions, diag export, and Almanax HDV summary', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { container } = render(<App />);
+
+    // 1. System tab exposes Hover-Focus & Swap XButtons switches
+    fireEvent.click(container.querySelector('#tab-btn-maintenance') as HTMLButtonElement);
+    const hoverSwitch = container.querySelector('#btn-toggle-hover-focus') as HTMLButtonElement;
+    const swapSwitch = container.querySelector('#btn-toggle-swap-xbuttons') as HTMLButtonElement;
+    expect(hoverSwitch).not.toBeNull();
+    expect(swapSwitch).not.toBeNull();
+    expect(hoverSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(hoverSwitch);
+    expect(hoverSwitch.getAttribute('aria-checked')).toBe('true');
+
+    // 2. Format tab exposes Multi-monitor tiling toggle
+    fireEvent.click(container.querySelector('#tab-btn-screen') as HTMLButtonElement);
+    const multiMonSwitch = container.querySelector('#btn-toggle-multi-monitor-tiling') as HTMLButtonElement;
+    expect(multiMonSwitch).not.toBeNull();
+    fireEvent.click(multiMonSwitch);
+    expect(multiMonSwitch.getAttribute('aria-checked')).toBe('true');
+
+    // 3. Batch team capture button & Team launch bundle controls exist
+    expect(container.querySelector('#btn-capture-team')).not.toBeNull();
+    fireEvent.click(container.querySelector('#btn-create-new-team') as HTMLButtonElement);
+    expect(container.querySelector('#select-team-layout')).not.toBeNull();
+    expect(container.querySelector('#select-team-quality')).not.toBeNull();
+    expect(container.querySelector('#select-team-audio')).not.toBeNull();
+    expect(container.querySelector('#chk-team-comfort')).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // 4. Crash watchdog & Capture Saved toasts expose actionable buttons
+    act(() => {
+      const win = window as unknown as {
+        updateInstanceCrashed?: (p: { serial: string; user_id: number; slot: number; name: string }) => void;
+        updateCaptureSaved?: (p: { path: string; count: number }) => void;
+      };
+      win.updateInstanceCrashed?.({ serial: 'TAB-1', user_id: 2, slot: 2, name: 'Iop' });
+      win.updateCaptureSaved?.({ path: 'C:\\shot.png', count: 2 });
+    });
+    const toastText = container.querySelector('#toast-container')?.textContent || '';
+    expect(toastText).toContain('Iop');
+    expect(toastText).toContain('Relancer');
+    expect(toastText).toContain('Dossier');
+
+    // 5. Almanax copyShoppingList includes aggregated HDV resource summary
+    await copyAlmanaxShoppingList({
+      days: [
+        {
+          date: '2026-12-01',
+          day_offset: 0,
+          day_label: 'Auj',
+          meryde_name: 'M1',
+          meryde_desc: '',
+          bonus_title: 'XP',
+          bonus_desc: '',
+          quest_name: 'Q1',
+          item_name: 'Laine de Bouftou',
+          item_quantity: 5,
+          item_icon_url: '',
+        },
+        {
+          date: '2026-12-02',
+          day_offset: 1,
+          day_label: 'Demain',
+          meryde_name: 'M2',
+          meryde_desc: '',
+          bonus_title: 'Drop',
+          bonus_desc: '',
+          quest_name: 'Q2',
+          item_name: 'Laine de Bouftou',
+          item_quantity: 3,
+          item_icon_url: '',
+        },
+      ],
+      multiplier: 4,
+      rangeDays: 7,
+      lang: 'fr',
+      t: (_k, f) => f,
+      showToast: vi.fn(),
+    });
+    const copied = writeText.mock.calls[0]?.[0] as string;
+    expect(copied).toContain('Récapitulatif HDV');
+    expect(copied).toContain('32x Laine de Bouftou');
   });
 });

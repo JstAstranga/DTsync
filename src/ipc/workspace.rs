@@ -272,6 +272,39 @@ pub fn handle_workspace_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMes
             let _ = window::settings::save_app_setting("dtsync_ime_policy_local", val);
             true
         }
+        "set_hover_focus" | "toggle_hover_focus" => {
+            let target = msg
+                .enabled
+                .unwrap_or_else(|| !window::hooks::is_hover_focus_enabled());
+            window::hooks::set_hover_focus_enabled(target);
+            let _ = window::settings::save_app_setting(
+                "dtsync_hover_focus",
+                if target { "true" } else { "false" },
+            );
+            true
+        }
+        "set_swap_xbuttons" | "toggle_swap_xbuttons" => {
+            let target = msg
+                .enabled
+                .unwrap_or_else(|| !window::hooks::is_swap_mouse_xbuttons_enabled());
+            window::hooks::set_swap_mouse_xbuttons(target);
+            let _ = window::settings::save_app_setting(
+                "dtsync_swap_xbuttons",
+                if target { "true" } else { "false" },
+            );
+            true
+        }
+        "set_multi_monitor_tiling" | "toggle_multi_monitor_tiling" => {
+            let target = msg
+                .enabled
+                .unwrap_or_else(|| !window::tiling::is_multi_monitor_tiling_enabled());
+            window::tiling::set_multi_monitor_tiling_enabled(target);
+            let _ = window::settings::save_app_setting(
+                "dtsync_multi_monitor_tiling",
+                if target { "true" } else { "false" },
+            );
+            true
+        }
         "fetch_almanax" | "get_almanax" | "refresh_almanax" => {
             let proxy = ctx.proxy.clone();
             let dates: Vec<String> = msg
@@ -730,6 +763,9 @@ fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
         }
         "dtsync_audio_duck_level" => window::audio::set_audio_duck_level(value),
         "dtsync_win11_colored_borders" => window::focus::set_win11_colored_borders(value != "false"),
+        "dtsync_hover_focus" => window::hooks::set_hover_focus_enabled(value == "true"),
+        "dtsync_swap_xbuttons" => window::hooks::set_swap_mouse_xbuttons(value == "true"),
+        "dtsync_multi_monitor_tiling" => window::tiling::set_multi_monitor_tiling_enabled(value == "true"),
         "dtsync_minimize_to_tray" => window::tray::set_minimize_to_tray_enabled(value == "true"),
         "dtsync_lang" => window::tray::set_tray_lang(value),
         "dtsync_mirror_audio_dup"

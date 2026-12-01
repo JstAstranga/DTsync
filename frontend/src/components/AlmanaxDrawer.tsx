@@ -193,6 +193,15 @@ export const AlmanaxDrawer: React.FC = () => {
             >
               Team x{teamScale === 1 ? 4 : teamScale}
             </button>
+            <button
+              id="btn-almanax-sync-team"
+              type="button"
+              onClick={() => setAlmanaxMultiplier(Math.max(1, teamScale))}
+              className="px-2.5 py-1 rounded text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--bg-card)] cursor-pointer transition-colors"
+              title={`Synchroniser sur la taille de l'équipe active (${teamScale})`}
+            >
+              {t('almanax_sync_team', 'Sync Équipe')} (x{teamScale})
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">

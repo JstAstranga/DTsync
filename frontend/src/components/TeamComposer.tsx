@@ -82,6 +82,7 @@ export const TeamComposer: React.FC = () => {
     slotHotkeys,
     captureStatus,
     takeScreenshot,
+    takeTeamScreenshots,
     takeScreenshotClipboard,
     togglePip,
     toggleRecording,
@@ -646,6 +647,16 @@ export const TeamComposer: React.FC = () => {
             >
               <IconFocusLayout size={12} />
               <span>{t('btn_focus_layout', 'Focus')}</span>
+            </button>
+            <button
+              id="btn-capture-team"
+              type="button"
+              onClick={takeTeamScreenshots}
+              className="px-2 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-panel)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+              title={t('btn_capture_team', 'Capture Équipe')}
+            >
+              <IconCamera size={12} />
+              <span>{t('btn_capture_team', 'Capture Équipe')}</span>
             </button>
             <span className="text-[12px] text-[var(--text-secondary)] pl-1">
               {totalRunningCount > 0

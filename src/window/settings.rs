@@ -80,6 +80,9 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
     map.entry("dtsync_gamepad_uhid".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_keep_game_on_close".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_win11_colored_borders".to_string()).or_insert_with(|| "true".to_string());
+    map.entry("dtsync_hover_focus".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_swap_xbuttons".to_string()).or_insert_with(|| "false".to_string());
+    map.entry("dtsync_multi_monitor_tiling".to_string()).or_insert_with(|| "false".to_string());
 
     map
 }

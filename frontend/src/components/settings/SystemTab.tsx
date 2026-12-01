@@ -33,6 +33,10 @@ export const SystemTab: React.FC<SystemTabProps> = ({
     togglePhysicalKeyboard,
     isImePolicyLocal,
     toggleImePolicyLocal,
+    isHoverFocus,
+    toggleHoverFocus,
+    isSwapXbuttons,
+    toggleSwapXbuttons,
     isFpsThrottling,
     toggleFpsThrottling,
     minimizeToTray,
@@ -174,6 +178,22 @@ export const SystemTab: React.FC<SystemTabProps> = ({
       />
 
       <PillSwitchRow
+        id="btn-toggle-hover-focus"
+        label={t('hover_focus_label', 'Focus au survol souris')}
+        sublabel={t('hover_focus_sub', 'Active une fenêtre de jeu en passant le curseur dessus (sans clic)')}
+        checked={isHoverFocus}
+        onToggle={toggleHoverFocus}
+      />
+
+      <PillSwitchRow
+        id="btn-toggle-swap-xbuttons"
+        label={t('swap_xbuttons_label', 'Inverser boutons latéraux souris')}
+        sublabel={t('swap_xbuttons_sub', 'Inverse Suivant / Précédent sur les boutons pouce XButton1/XButton2')}
+        checked={isSwapXbuttons}
+        onToggle={toggleSwapXbuttons}
+      />
+
+      <PillSwitchRow
         id="btn-toggle-fps-throttling"
         label={t('fps_throttle_label', 'Éco arrière-plan')}
         sublabel={t('fps_throttle_sub', 'Réduit la charge des comptes inactifs')}
@@ -219,7 +239,7 @@ export const SystemTab: React.FC<SystemTabProps> = ({
 
       <PillSwitchRow
         id="btn-mute"
-        label={t('label_mute', 'Couper le son tablette').replace(/^🔇\s*/, '')}
+        label={t('label_mute', 'Couper le son tablette')}
         checked={isMuted}
         onToggle={toggleMute}
       />

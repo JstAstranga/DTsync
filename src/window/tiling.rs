@@ -214,6 +214,95 @@ pub fn get_window_monitor_work_area(hwnd_val: isize) -> (i32, i32, u32, u32) {
     get_primary_work_area()
 }
 
+static MULTI_MONITOR_TILING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_multi_monitor_tiling_enabled(enabled: bool) {
+    MULTI_MONITOR_TILING.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_multi_monitor_tiling_enabled() -> bool {
+    MULTI_MONITOR_TILING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Distributes `count` windows evenly across `monitors` work areas `(x, y, w, h)` in left-to-right order.
+pub fn calculate_multi_monitor_tiles(
+    monitors: &[(i32, i32, u32, u32)],
+    count: usize,
+) -> Vec<(i32, i32, u32, u32)> {
+    if count == 0 || monitors.is_empty() {
+        return Vec::new();
+    }
+    let m_len = monitors.len();
+    let mut per_mon_counts = vec![0usize; m_len];
+    for idx in 0..count {
+        per_mon_counts[idx % m_len] += 1;
+    }
+    let mut per_mon_seen = vec![0usize; m_len];
+    let mut rects = Vec::with_capacity(count);
+    for idx in 0..count {
+        let m_idx = idx % m_len;
+        let sub_idx = per_mon_seen[m_idx];
+        per_mon_seen[m_idx] += 1;
+        let (wx, wy, ww, wh) = monitors[m_idx];
+        rects.push(calculate_tile_layout_workarea(
+            wx,
+            wy,
+            ww,
+            wh,
+            per_mon_counts[m_idx],
+            sub_idx,
+        ));
+    }
+    rects
+}
+
+#[cfg(windows)]
+pub fn list_monitor_work_areas() -> Vec<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+
+    unsafe extern "system" fn enum_mon(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _lprc: *mut RECT,
+        lparam: LPARAM,
+    ) -> i32 {
+        if hmon.is_null() || lparam == 0 {
+            return 1;
+        }
+        unsafe {
+            let list = &mut *(lparam as *mut Vec<(i32, i32, u32, u32)>);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let r = mi.rcWork;
+                let w = (r.right - r.left).max(800) as u32;
+                let h = (r.bottom - r.top).max(600) as u32;
+                list.push((r.left, r.top, w, h));
+            }
+        }
+        1
+    }
+
+    let mut monitors: Vec<(i32, i32, u32, u32)> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(enum_mon),
+            &mut monitors as *mut _ as LPARAM,
+        );
+    }
+    monitors.sort_by_key(|(x, y, _, _)| (*x, *y));
+    if monitors.is_empty() {
+        monitors.push(get_primary_work_area());
+    }
+    monitors
+}
+
 #[cfg(windows)]
 pub fn tile_all_game_windows() -> usize {
     use super::focus::{clear_all_pip_states, list_game_windows};
@@ -236,12 +325,25 @@ pub fn tile_all_game_windows() -> usize {
         .unwrap_or(games[0].0);
 
     clear_all_pip_states();
-    let (wx, wy, ww, wh) = get_window_monitor_work_area(games[0].0);
     let count = games.len();
+    let multi_rects = if is_multi_monitor_tiling_enabled() {
+        let mons = list_monitor_work_areas();
+        if mons.len() >= 2 && count >= 2 {
+            Some(calculate_multi_monitor_tiles(&mons, count))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (wx, wy, ww, wh) = get_window_monitor_work_area(games[0].0);
 
     for (idx, (hwnd_val, _)) in games.iter().enumerate() {
         let hwnd = *hwnd_val as HWND;
-        let (x, y, w, h) = calculate_tile_layout_workarea(wx, wy, ww, wh, count, idx);
+        let (x, y, w, h) = multi_rects
+            .as_ref()
+            .and_then(|r| r.get(idx).copied())
+            .unwrap_or_else(|| calculate_tile_layout_workarea(wx, wy, ww, wh, count, idx));
         unsafe {
             ShowWindow(hwnd, SW_RESTORE);
             SetWindowPos(

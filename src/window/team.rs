@@ -22,12 +22,20 @@ pub struct TeamMember {
     pub account_name: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamPreset {
     pub id: String,
     pub name: String,
     pub icon: String,
     pub members: Vec<TeamMember>,
+    #[serde(default)]
+    pub layout_mode: Option<String>,
+    #[serde(default)]
+    pub quality_preset: Option<String>,
+    #[serde(default)]
+    pub audio_focus_mode: Option<String>,
+    #[serde(default)]
+    pub auto_comfort: Option<bool>,
 }
 
 pub fn get_teams_path() -> PathBuf {
@@ -87,6 +95,10 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
                     account_name: Some("Clone 3".to_string()),
                 },
             ],
+            layout_mode: None,
+            quality_preset: None,
+            audio_focus_mode: None,
+            auto_comfort: None,
         },
         TeamPreset {
             id: "team_pvp".to_string(),
@@ -106,6 +118,10 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
                     account_name: Some("Clone 1".to_string()),
                 },
             ],
+            layout_mode: None,
+            quality_preset: None,
+            audio_focus_mode: None,
+            auto_comfort: None,
         },
         TeamPreset {
             id: "team_drop".to_string(),
@@ -137,6 +153,10 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
                     account_name: Some("Clone 3".to_string()),
                 },
             ],
+            layout_mode: None,
+            quality_preset: None,
+            audio_focus_mode: None,
+            auto_comfort: None,
         },
     ]
 }

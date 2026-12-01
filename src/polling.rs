@@ -368,6 +368,7 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                         battery_percent: vitals.battery_percent,
                         temperature_c: vitals.temperature_c,
                         latency_ms: vitals.latency_ms,
+                        oauth_active: scrcpy.is_auto_oauth_routing_enabled(),
                         accounts,
                     });
                 }

@@ -1,18 +1,19 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Condvar, Mutex, OnceLock};
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
-    PeekMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    WindowFromPoint, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_USER, WM_XBUTTONDOWN,
+    CallNextHookEx, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow,
+    GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, PM_NOREMOVE,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_MOUSEMOVE, WM_QUIT, WM_SYSKEYDOWN, WM_USER,
+    WM_XBUTTONDOWN,
 };
 
 use super::focus::{
-    cycle_next, cycle_prev, cycle_prev_keep_shift, focus_account, is_game_or_dashboard_active,
-    is_dtsync_window, is_mirror_window,
+    cycle_next, cycle_prev, cycle_prev_keep_shift, focus_account, focus_window,
+    is_dtsync_window, is_game_or_dashboard_active, is_mirror_window, is_registered_game_hwnd,
 };
 
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -28,6 +29,9 @@ fn hook_done_pair() -> &'static (Mutex<bool>, Condvar) {
 pub enum QuickAction {
     TogglePip,
     ScreenshotClipboard,
+    ToggleGridFocus,
+    ToggleMute,
+    ToggleMiniHud,
 }
 
 type QuickActionHandler = Box<dyn Fn(QuickAction) + Send + Sync + 'static>;
@@ -48,6 +52,9 @@ pub fn is_quick_shortcut_match(vk: u32, ctrl: bool, shift: bool, alt: bool) -> O
         return None;
     }
     match vk {
+        0x47 => Some(QuickAction::ToggleGridFocus),     // Ctrl+Shift+G
+        0x48 => Some(QuickAction::ToggleMiniHud),       // Ctrl+Shift+H
+        0x4D => Some(QuickAction::ToggleMute),          // Ctrl+Shift+M
         0x50 => Some(QuickAction::TogglePip),           // Ctrl+Shift+P
         0x53 => Some(QuickAction::ScreenshotClipboard), // Ctrl+Shift+S
         _ => None,
@@ -59,6 +66,7 @@ enum HookAction {
     CyclePrev,
     CyclePrevKeepShift,
     FocusSlot(u32),
+    FocusWindow(isize),
     Quick(QuickAction),
 }
 
@@ -76,6 +84,7 @@ fn ensure_hook_worker() -> &'static SyncSender<HookAction> {
                         HookAction::CyclePrev => cycle_prev(),
                         HookAction::CyclePrevKeepShift => cycle_prev_keep_shift(),
                         HookAction::FocusSlot(slot) => focus_account(slot),
+                        HookAction::FocusWindow(hwnd) => focus_window(hwnd),
                         HookAction::Quick(qa) => {
                             if let Some(cell) = QUICK_ACTION_HANDLER.get()
                                 && let Ok(guard) = cell.lock()
@@ -132,9 +141,73 @@ pub fn get_slot_hotkey_vk(slot: u32) -> u32 {
     }
 }
 
-// Low-level mouse hook for Logitech G305 side buttons
+static SWAP_MOUSE_XBUTTONS: AtomicBool = AtomicBool::new(false);
+static HOVER_FOCUS_ENABLED: AtomicBool = AtomicBool::new(false);
+static LAST_HOVER_HWND: AtomicIsize = AtomicIsize::new(0);
+static LAST_HOVER_SWITCH_MS: AtomicU64 = AtomicU64::new(0);
+static HOVER_EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+
+pub fn set_swap_mouse_xbuttons(enabled: bool) {
+    SWAP_MOUSE_XBUTTONS.store(enabled, Ordering::Relaxed);
+}
+
+pub fn is_swap_mouse_xbuttons_enabled() -> bool {
+    SWAP_MOUSE_XBUTTONS.load(Ordering::Relaxed)
+}
+
+pub fn set_hover_focus_enabled(enabled: bool) {
+    HOVER_FOCUS_ENABLED.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        LAST_HOVER_HWND.store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn is_hover_focus_enabled() -> bool {
+    HOVER_FOCUS_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Maps physical mouse side buttons (`XBUTTON1 = 1`, `XBUTTON2 = 2`) to cycle direction:
+/// returns `Some(true)` for Next, `Some(false)` for Prev, honoring `swapped`.
+pub fn resolve_xbutton_next_prev(xbutton: u32, swapped: bool) -> Option<bool> {
+    match (xbutton, swapped) {
+        (1, false) | (2, true) => Some(true),
+        (2, false) | (1, true) => Some(false),
+        _ => None,
+    }
+}
+
+// Low-level mouse hook for Logitech G305 side buttons and optional passive hover-focus
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if HOOK_STOPPING.load(Ordering::Relaxed) || lparam == 0 {
+        return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
+    }
+
+    if code >= 0 && wparam == WM_MOUSEMOVE as usize {
+        if HOVER_FOCUS_ENABLED.load(Ordering::Relaxed) && is_game_or_dashboard_active() {
+            let ms = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+            let hwnd_under = unsafe { WindowFromPoint(ms.pt) };
+            if !hwnd_under.is_null() {
+                let root = unsafe { GetAncestor(hwnd_under, GA_ROOT) };
+                let target: HWND = if !root.is_null() { root } else { hwnd_under };
+                let fg = unsafe { GetForegroundWindow() };
+                if target != fg && !is_mirror_window(target) && is_registered_game_hwnd(target) {
+                    let now_ms = HOVER_EPOCH
+                        .get_or_init(std::time::Instant::now)
+                        .elapsed()
+                        .as_millis() as u64;
+                    let target_id = target as isize;
+                    let prev_id = LAST_HOVER_HWND.load(Ordering::Relaxed);
+                    let prev_ms = LAST_HOVER_SWITCH_MS.load(Ordering::Relaxed);
+                    if target_id != prev_id && now_ms.saturating_sub(prev_ms) >= 180 {
+                        LAST_HOVER_HWND.store(target_id, Ordering::Relaxed);
+                        LAST_HOVER_SWITCH_MS.store(now_ms, Ordering::Relaxed);
+                        dispatch_hook_action(HookAction::FocusWindow(target_id));
+                    }
+                } else if target == fg {
+                    LAST_HOVER_HWND.store(target as isize, Ordering::Relaxed);
+                }
+            }
+        }
         return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
     }
 
@@ -148,24 +221,15 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
         let fg = unsafe { GetForegroundWindow() };
         let is_mirror = is_mirror_window(fg) || is_mirror_window(hwnd_under_cursor);
 
-        if !is_mirror && is_dtsync_window(hwnd_under_cursor) {
-            if xbutton == 1 {
-                // XBUTTON1 (Mouse 4, rear thumb button) -> Cycle Suivant (Next)
-                dispatch_hook_action(HookAction::CycleNext);
-                return 1; // Consume so scrcpy doesn't trigger Android back/app-switch
-            } else if xbutton == 2 {
-                // XBUTTON2 (Mouse 5, forward thumb button) -> Cycle Precedent (Prev)
-                dispatch_hook_action(HookAction::CyclePrev);
-                return 1; // Consume so scrcpy doesn't trigger Android notification
-            }
-        } else if !is_mirror && is_game_or_dashboard_active() {
-            if xbutton == 1 {
-                dispatch_hook_action(HookAction::CycleNext);
-                return 1;
-            } else if xbutton == 2 {
-                dispatch_hook_action(HookAction::CyclePrev);
-                return 1;
-            }
+        if !is_mirror && (is_dtsync_window(hwnd_under_cursor) || is_game_or_dashboard_active())
+            && let Some(go_next) = resolve_xbutton_next_prev(xbutton, is_swap_mouse_xbuttons_enabled())
+        {
+            dispatch_hook_action(if go_next {
+                HookAction::CycleNext
+            } else {
+                HookAction::CyclePrev
+            });
+            return 1; // Consume so scrcpy doesn't trigger Android back/app-switch
         }
     }
 

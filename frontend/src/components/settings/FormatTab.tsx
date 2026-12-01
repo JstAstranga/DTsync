@@ -28,6 +28,8 @@ export const FormatTab: React.FC<FormatTabProps> = ({
     toggleAutoMaximize,
     isAutoTileAfterLaunch,
     toggleAutoTileAfterLaunch,
+    isMultiMonitorTiling,
+    toggleMultiMonitorTiling,
     tileWindows,
     resetPlacements,
     win11ColoredBorders,
@@ -163,7 +165,7 @@ export const FormatTab: React.FC<FormatTabProps> = ({
 
         <PillSwitchRow
           id="btn-toggle-auto-maximize"
-          label={t('auto_max_title', 'Agrandir automatiquement').replace(/^⛶\s*/, '')}
+          label={t('auto_max_title', 'Agrandir automatiquement')}
           sublabel={t('auto_max_sub', "Ajuste le cadre à l'écran lors de l'ouverture")}
           checked={isAutoMaximize}
           onToggle={toggleAutoMaximize}
@@ -179,6 +181,14 @@ export const FormatTab: React.FC<FormatTabProps> = ({
           )}
           checked={isAutoTileAfterLaunch}
           onToggle={toggleAutoTileAfterLaunch}
+        />
+
+        <PillSwitchRow
+          id="btn-toggle-multi-monitor-tiling"
+          label={t('multi_monitor_tiling_label', 'Mosaïque multi-écrans')}
+          sublabel={t('multi_monitor_tiling_sub', 'Répartit les fenêtres de jeu sur tous les écrans PC actifs')}
+          checked={isMultiMonitorTiling}
+          onToggle={toggleMultiMonitorTiling}
         />
 
         <div className="grid grid-cols-3 gap-1.5 pt-1">

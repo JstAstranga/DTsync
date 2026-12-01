@@ -3,7 +3,7 @@ import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
 import { IconX } from '../Icons';
 import { TEAM_ICONS } from './UsbOAuthShared';
-import type { TeamMember } from '../../types/dtsync';
+import type { AudioFocusMode, QualityPresetId, TeamMember } from '../../types/dtsync';
 
 export const TeamAndDeviceModals: React.FC = () => {
   const { lang, t } = useI18n();
@@ -30,6 +30,10 @@ export const TeamAndDeviceModals: React.FC = () => {
   const [teamName, setTeamName] = useState('');
   const [teamIcon, setTeamIcon] = useState('⚔️');
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [teamLayoutMode, setTeamLayoutMode] = useState<'grid' | 'focus' | ''>('');
+  const [teamQualityPreset, setTeamQualityPreset] = useState<QualityPresetId | ''>('');
+  const [teamAudioFocus, setTeamAudioFocus] = useState<AudioFocusMode | ''>('');
+  const [teamAutoComfort, setTeamAutoComfort] = useState(false);
   const [presetNameInput, setPresetNameInput] = useState('');
 
   const tRef = useRef(t);
@@ -41,10 +45,18 @@ export const TeamAndDeviceModals: React.FC = () => {
         setTeamName(editingTeam.name);
         setTeamIcon(editingTeam.icon || '⚔️');
         setTeamMembers(editingTeam.members || []);
+        setTeamLayoutMode(editingTeam.layout_mode || '');
+        setTeamQualityPreset(editingTeam.quality_preset || '');
+        setTeamAudioFocus(editingTeam.audio_focus_mode || '');
+        setTeamAutoComfort(Boolean(editingTeam.auto_comfort));
       } else {
         setTeamName(tRef.current('btn_new_team', 'Nouvelle Team'));
         setTeamIcon('⚔️');
         setTeamMembers([]);
+        setTeamLayoutMode('');
+        setTeamQualityPreset('');
+        setTeamAudioFocus('');
+        setTeamAutoComfort(false);
       }
     }
     if (activeModal === 'save-preset') {
@@ -83,6 +95,10 @@ export const TeamAndDeviceModals: React.FC = () => {
       name: cleanName,
       icon: teamIcon || '⚔️',
       members: teamMembers,
+      layout_mode: teamLayoutMode || '',
+      quality_preset: teamQualityPreset || '',
+      audio_focus_mode: teamAudioFocus || '',
+      auto_comfort: teamAutoComfort,
     });
   };
 
@@ -225,6 +241,72 @@ export const TeamAndDeviceModals: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
+                <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+                  {t('team_bundle_title', 'Profil automatique au lancement')}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label htmlFor="select-team-layout" className="block text-[10.5px] text-[var(--text-muted)] mb-1">
+                      {t('team_bundle_layout', 'Disposition')}
+                    </label>
+                    <select
+                      id="select-team-layout"
+                      value={teamLayoutMode}
+                      onChange={(e) => setTeamLayoutMode(e.target.value as 'grid' | 'focus' | '')}
+                      className="w-full h-7 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                    >
+                      <option value="">{t('team_bundle_inherit', 'Global par défaut')}</option>
+                      <option value="grid">{t('tile_grid_btn', 'Grille')}</option>
+                      <option value="focus">{t('tile_focus_btn', 'Focus')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="select-team-quality" className="block text-[10.5px] text-[var(--text-muted)] mb-1">
+                      {t('team_bundle_quality', 'Fluidité')}
+                    </label>
+                    <select
+                      id="select-team-quality"
+                      value={teamQualityPreset}
+                      onChange={(e) => setTeamQualityPreset(e.target.value as QualityPresetId | '')}
+                      className="w-full h-7 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                    >
+                      <option value="">{t('team_bundle_inherit', 'Global par défaut')}</option>
+                      <option value="ultra">120 FPS</option>
+                      <option value="perf">60 FPS</option>
+                      <option value="balanced">45 FPS</option>
+                      <option value="eco">30 FPS</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="select-team-audio" className="block text-[10.5px] text-[var(--text-muted)] mb-1">
+                      {t('team_bundle_audio', 'Audio')}
+                    </label>
+                    <select
+                      id="select-team-audio"
+                      value={teamAudioFocus}
+                      onChange={(e) => setTeamAudioFocus(e.target.value as AudioFocusMode | '')}
+                      className="w-full h-7 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                    >
+                      <option value="">{t('team_bundle_inherit', 'Global par défaut')}</option>
+                      <option value="off">Off</option>
+                      <option value="active_only">Focus</option>
+                      <option value="mirror_pc">Miroir PC</option>
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer pt-0.5">
+                  <input
+                    id="chk-team-comfort"
+                    type="checkbox"
+                    checked={teamAutoComfort}
+                    onChange={(e) => setTeamAutoComfort(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[var(--accent)]"
+                  />
+                  <span>{t('team_bundle_comfort', 'Mode Confort (Dalle OFF + Éco FPS)')}</span>
+                </label>
               </div>
             </div>
             <div className="px-4 py-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">

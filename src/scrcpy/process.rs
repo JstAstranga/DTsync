@@ -615,6 +615,15 @@ impl ScrcpyManager {
             }
 
             if let Some(ref tx) = tx_watch {
+                if !was_user_stopped && exit_code != Some(0) {
+                    let clean_name = acc_watch.replace('|', " ");
+                    let _ = tx
+                        .send(format!(
+                            "[INSTANCE_CRASHED] {}|{}|{}|{}",
+                            ser_watch, user_id, slot, clean_name
+                        ))
+                        .await;
+                }
                 if !ser_watch.is_empty() {
                     let _ = tx.send(format!("[DEVICE_ACCOUNT_STATE] {} {} false", ser_watch, user_id)).await;
                 } else {

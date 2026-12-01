@@ -94,7 +94,27 @@ export async function copyAlmanaxShoppingList(opts: {
     const total = d.item_quantity * multiplier;
     return `- ${formatAlmanaxDayLabel(d, lang, d.date)} : ${total}x ${d.item_name}`;
   });
-  const text = [header, ...lines].join('\n');
+  const totalsByItem = new Map<string, number>();
+  for (const d of days) {
+    const qty = d.item_quantity * multiplier;
+    totalsByItem.set(d.item_name, (totalsByItem.get(d.item_name) || 0) + qty);
+  }
+  const hdvSection: string[] = [];
+  if (days.length > 1 && totalsByItem.size > 0) {
+    const hdvHdr =
+      lang === 'en'
+        ? '\n--- Market Totals (Aggregated) ---'
+        : lang === 'es'
+          ? '\n--- Totales Mercadillo (Acumulado) ---'
+          : '\n--- Récapitulatif HDV (Total cumulé) ---';
+    hdvSection.push(hdvHdr);
+    for (const [item, total] of Array.from(totalsByItem.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    )) {
+      hdvSection.push(`- ${total}x ${item}`);
+    }
+  }
+  const text = [header, ...lines, ...hdvSection].join('\n');
 
   try {
     await navigator.clipboard.writeText(text);

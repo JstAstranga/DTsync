@@ -650,19 +650,29 @@ export const DevicesSidebar: React.FC = () => {
 
                 {/* Device Connection & Compact Health Line */}
                 <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
-                  <span
-                    className={`device-status-badge device-status-connected inline-flex items-center gap-1 font-medium ${
-                      dev.is_paused ? 'text-amber-300' : 'text-[var(--accent)]'
-                    }`}
-                  >
-                    {dev.is_paused
-                      ? t('paused_short', 'En pause')
-                      : isWifi
-                        ? 'Wi-Fi ADB'
-                        : isUsb3
-                          ? 'USB 3.0'
-                          : 'USB 2.0'}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`device-status-badge device-status-connected inline-flex items-center gap-1 font-medium ${
+                        dev.is_paused ? 'text-amber-300' : 'text-[var(--accent)]'
+                      }`}
+                    >
+                      {dev.is_paused
+                        ? t('paused_short', 'En pause')
+                        : isWifi
+                          ? 'Wi-Fi ADB'
+                          : isUsb3
+                            ? 'USB 3.0'
+                            : 'USB 2.0'}
+                    </span>
+                    {dev.oauth_active !== false && !dev.is_paused && (
+                      <span
+                        className="device-oauth-badge px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-muted)] shrink-0"
+                        title="Isolation Google/Ankama OAuth active pour les clones"
+                      >
+                        {t('oauth_auto_badge', 'OAuth Auto')}
+                      </span>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-2 text-[var(--text-secondary)] tabular-nums">
                     <span className="device-vital-badge">
