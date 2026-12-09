@@ -2,6 +2,7 @@ export type ThemeId =
   | 'obsidian'
   | 'slate'
   | 'tactical'
+  | 'ivoire-jour'
   | 'ambre-nuit'
   | 'amakna'
   | 'bonta'
@@ -88,10 +89,17 @@ export interface DeviceInfo {
 export interface DeviceVitals {
   battery_percent: number | null;
   is_charging: boolean;
+  is_plugged?: boolean;
   is_battery_protected_80: boolean;
   thermal_status: string;
   temperature_c: number | null;
   free_ram_gb: string | null;
+  ram_total_gb?: string | null;
+  ram_free_mb?: number | null;
+  ram_total_mb?: number | null;
+  battery_current_ma?: number | null;
+  bypass_charging_requested?: boolean;
+  bypass_charging_active?: boolean;
   cpu_load_percent: number | null;
   gpu_load_percent: number | null;
   latency_ms: number | null;
@@ -193,11 +201,6 @@ export interface LogEntry {
   lastLineColor: string;
 }
 
-export interface HotkeyBinding {
-  vk: number;
-  name: string;
-}
-
 export interface DailyTask {
   id: string;
   title: string;
@@ -232,19 +235,38 @@ export interface ToastMessage {
 export interface UpdateAvailableInfo {
   version: string;
   url: string;
+  notes_url?: string;
+  download_url?: string;
+  sha256_url?: string;
+  published_at?: string;
+}
+
+export interface UpdateCheckResult {
+  up_to_date: boolean;
+  latest_version?: string;
+  error?: string;
+}
+
+export interface UpdateProgressState {
+  state: 'downloading' | 'verifying' | 'ready' | 'installing' | 'error';
+  percent: number;
+  version?: string;
+  staged_dir?: string;
+  error?: string;
 }
 
 export interface DofusClassMeta {
   id: string;
   name: string;
   color: string;
+  lightBorder?: boolean;
 }
 
 export const DOFUS_CLASSES: DofusClassMeta[] = [
   { id: 'iop', name: 'Iop', color: '#E05252' },
   { id: 'cra', name: 'Crâ', color: '#22C55E' },
   { id: 'eni', name: 'Eniripsa', color: '#F472B6' },
-  { id: 'panda', name: 'Pandawa', color: '#E5E7EB' },
+  { id: 'panda', name: 'Pandawa', color: '#E5E7EB', lightBorder: true },
   { id: 'feca', name: 'Féca', color: '#38BDF8' },
   { id: 'sacri', name: 'Sacrieur', color: '#B91C1C' },
   { id: 'enu', name: 'Enutrof', color: '#FACC15' },
@@ -257,6 +279,18 @@ export const DOFUS_CLASSES: DofusClassMeta[] = [
   { id: 'roub', name: 'Roublard', color: '#DC2626' },
   { id: 'steam', name: 'Steamer', color: '#06B6D4' },
 ];
+
+export function getClassSwatchStyle(
+  cls: Pick<DofusClassMeta, 'color' | 'lightBorder'> | undefined,
+): { backgroundColor: string; border: string } {
+  if (!cls) {
+    return { backgroundColor: 'var(--border-strong)', border: '1px solid transparent' };
+  }
+  return {
+    backgroundColor: cls.color,
+    border: cls.lightBorder ? '1px solid var(--text-muted)' : '1px solid var(--border-strong)',
+  };
+}
 
 export function resolveAccountClass(
   accountClasses: Record<string, string>,
@@ -323,6 +357,9 @@ export interface CaptureStatusPayload {
   recording_serial: string | null;
   recording_started_epoch_ms: number | null;
   last_screenshot_file: string | null;
+  replay_enabled?: boolean;
+  replay_buffered_secs?: number;
+  pc_rec_audio_enabled?: boolean;
 }
 
 export interface DiagnosticCheckItem {

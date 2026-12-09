@@ -4,6 +4,7 @@ export const ALL_APP_THEMES: ThemeId[] = [
   'obsidian',
   'slate',
   'tactical',
+  'ivoire-jour',
   'ambre-nuit',
   'amakna',
   'bonta',
@@ -16,9 +17,10 @@ export const ALL_APP_THEMES: ThemeId[] = [
 ];
 
 export const THEME_NAMES: Record<ThemeId, string> = {
-  obsidian: 'Obsidian Cyan (Défaut)',
+  obsidian: 'Obsidienne Graphite (Défaut)',
   slate: 'Slate Studio',
   tactical: 'Tactical OLED',
+  'ivoire-jour': 'Ivoire Jour (Clair)',
   'ambre-nuit': 'Nuit Ambre Doux',
   amakna: 'Amakna (Or)',
   bonta: 'Bonta (Bleu)',
@@ -30,24 +32,12 @@ export const THEME_NAMES: Record<ThemeId, string> = {
   dracula: 'Dracula',
 };
 
-export interface ThemeMeta {
-  id: ThemeId;
-  label: string;
-  selectLabel: string;
-  isUnslopVariant?: boolean;
-}
-
-export const LEGACY_THEME_OPTIONS: ThemeMeta[] = [
-  { id: 'obsidian', label: 'Obsidian Cyan', selectLabel: 'Obsidian Cyan (Défaut)' },
-  { id: 'slate', label: 'Slate Studio', selectLabel: 'Slate Studio' },
-  { id: 'tactical', label: 'Tactical OLED', selectLabel: 'Tactical OLED' },
-  { id: 'ambre-nuit', label: 'Nuit Ambre Doux', selectLabel: 'Nuit Ambre Doux' },
-  { id: 'tokyo-night', label: 'Tokyo Night', selectLabel: 'Tokyo Night' },
-  { id: 'nord-frost', label: 'Nord Frost', selectLabel: 'Nord Frost' },
-  { id: 'catppuccin', label: 'Catppuccin', selectLabel: 'Catppuccin' },
-  { id: 'dracula', label: 'Dracula', selectLabel: 'Dracula' },
-  { id: 'amakna', label: 'Amakna', selectLabel: 'Amakna (Or)' },
-  { id: 'bonta', label: 'Bonta', selectLabel: 'Bonta (Bleu)' },
-  { id: 'brakmar', label: 'Brâkmar', selectLabel: 'Brâkmar (Rouge)' },
-  { id: 'pandala', label: 'Pandala', selectLabel: 'Pandala (Émeraude)' },
-];
+export const THEME_LABEL_KEYS: Partial<Record<ThemeId, string>> = {
+  obsidian: 'theme_obsidian_label',
+  'ivoire-jour': 'theme_ivoire_label',
+  'ambre-nuit': 'theme_ambre_label',
+  amakna: 'theme_amakna_label',
+  bonta: 'theme_bonta_label',
+  brakmar: 'theme_brakmar_label',
+  pandala: 'theme_pandala_label',
+};

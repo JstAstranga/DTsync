@@ -40,6 +40,60 @@ describe('I18N FR/EN/ES completeness and parity', () => {
       }
     }
   });
+
+  it('contains zero em dashes (U+2014) across all FR, EN and ES strings', () => {
+    for (const lang of ['fr', 'en', 'es'] as const) {
+      for (const [key, value] of Object.entries(I18N[lang])) {
+        expect(value, `Unexpected U+2014 in ${lang}.${key}`).not.toContain('\u2014');
+      }
+    }
+  });
+
+  it('provides Wave 4 Next Launch and localized modal keys across FR, EN and ES', () => {
+    expect(I18N.fr.next_launch_badge).toBe('Au prochain lancement');
+    expect(I18N.en.next_launch_badge).toBe('Next launch');
+    expect(I18N.es.next_launch_badge).toBe('Próximo inicio');
+
+    for (const key of [
+      'next_launch_badge_tip',
+      'next_launch_banner_msg',
+      'next_launch_banner_dismiss',
+      'next_launch_apply_relaunch',
+      'shortcuts_customize_btn',
+      'shortcuts_no_accounts_hint',
+      'pc_rec_audio_label',
+      'pc_rec_audio_sub',
+      'pc_rec_audio_active_notice',
+      'pc_rec_audio_pill_hint',
+      'screen_on_btn',
+      'screen_off_btn',
+      'team_modal_empty_devices',
+      'update_check_btn',
+      'update_checking',
+      'update_up_to_date',
+      'update_download_btn',
+      'update_downloading',
+      'update_verifying',
+      'update_install_btn',
+      'update_ready_restart',
+      'update_error_msg',
+      'update_active_sessions_warn',
+      'update_modal_title',
+      'delete_clone_confirm_msg',
+      'remove_device_confirm_lead',
+      'remove_device_confirm_detail',
+      'wifi_usb_title',
+      'wifi_usb_enable_btn',
+      'wifi_lan_scan_btn',
+    ]) {
+      expect(I18N.fr[key]?.trim().length).toBeGreaterThan(0);
+      expect(I18N.en[key]?.trim().length).toBeGreaterThan(0);
+      expect(I18N.es[key]?.trim().length).toBeGreaterThan(0);
+    }
+
+    expect(I18N.en.next_launch_banner_msg).not.toBe(I18N.fr.next_launch_banner_msg);
+    expect(I18N.es.next_launch_banner_msg).not.toBe(I18N.fr.next_launch_banner_msg);
+  });
 });
 
 describe('logTranslator zero-overhead FR/EN/ES translation', () => {
@@ -87,6 +141,48 @@ describe('logTranslator zero-overhead FR/EN/ES translation', () => {
       expect(translateLogMessage(c.raw, 'en', false)).toBe(c.en);
       expect(translateLogMessage(c.raw, 'es', false)).toBe(c.es);
     }
+  });
+
+  it('translates device, cloner and launch rules across EN/ES and leaves unmatched text readable without U+2014', () => {
+    const extraCases = [
+      {
+        raw: '[DISCONNECT] Tous les appareils ont été déconnectés.',
+        en: 'All devices have been disconnected.',
+        es: 'Todos los dispositivos se han desconectado.',
+      },
+      {
+        raw: '[INFO] Appareils et comptes synchronisés.',
+        en: 'Devices and accounts synchronized.',
+        es: 'Dispositivos y cuentas sincronizados.',
+      },
+      {
+        raw: "[SUCCESS] Capture d'écran enregistrée : C:\\Captures\\shot.png",
+        en: 'Screenshot saved: C:\\Captures\\shot.png',
+        es: 'Captura de pantalla guardada: C:\\Captures\\shot.png',
+      },
+      {
+        raw: '[CLONAGE] Préparation du Compte 2 en cours...',
+        en: 'Preparing Account 2...',
+        es: 'Preparando Cuenta 2...',
+      },
+      {
+        raw: '[ACTION] Relance de Compte 1...',
+        en: 'Relaunching Compte 1...',
+        es: 'Relanzando Compte 1...',
+      },
+    ];
+
+    for (const c of extraCases) {
+      const enOut = translateLogMessage(c.raw, 'en', false);
+      const esOut = translateLogMessage(c.raw, 'es', false);
+      expect(enOut).toBe(c.en);
+      expect(esOut).toBe(c.es);
+      expect(enOut).not.toContain('\u2014');
+      expect(esOut).not.toContain('\u2014');
+    }
+
+    const unmatched = '[INFO] Custom diagnostic detail 42';
+    expect(translateLogMessage(unmatched, 'en', false)).toBe('Custom diagnostic detail 42');
   });
 
   it('preserves raw technical stacktraces when technicalMode is enabled', () => {

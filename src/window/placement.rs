@@ -28,6 +28,8 @@ pub struct WindowPlacements {
     pub auto_maximize: bool,
     #[serde(default)]
     pub placements: HashMap<String, WindowPlacement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_window: Option<WindowPlacement>,
 }
 
 impl Default for WindowPlacements {
@@ -36,6 +38,7 @@ impl Default for WindowPlacements {
             enabled: true,
             auto_maximize: false,
             placements: HashMap::new(),
+            main_window: None,
         }
     }
 }
@@ -197,14 +200,7 @@ pub fn reset_window_placements() -> Result<()> {
 }
 
 pub fn get_placements_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("window_placements.json")
-    } else {
-        let tools_dir = PathBuf::from("tools");
-        if tools_dir.exists() { tools_dir.join("window_placements.json") } else { PathBuf::from("window_placements.json") }
-    }
+    crate::storage::dtsync_config_path("window_placements.json", true)
 }
 
 #[cfg(windows)]
@@ -355,19 +351,29 @@ pub fn get_work_area_for_rect(_x: i32, _y: i32, _w: u32, _h: u32) -> (i32, i32, 
     (0, 0, 1920, 1080)
 }
 
-/// Sanitize and clamp a placement so it never has negative coordinates,
-/// never dips behind the Windows taskbar, and stays strictly within the work area.
-pub fn sanitize_placement(rect: WindowPlacement, work_area: (i32, i32, u32, u32)) -> WindowPlacement {
+fn sanitize_rect_for_work_area(
+    rect: WindowPlacement,
+    work_area: (i32, i32, u32, u32),
+    min_width: u32,
+    min_height: u32,
+    enforce_landscape_ratio: bool,
+) -> WindowPlacement {
     let (work_x, work_y, work_w, work_h) = work_area;
+    let eff_min_w = min_width.min(work_w);
+    let eff_min_h = min_height.min(work_h);
 
-    // Minimum size 200, maximum work area width and height
-    let mut width = rect.width.clamp(200, work_w);
-    let mut height = rect.height.clamp(200, work_h);
+    let mut width = rect.width.clamp(eff_min_w, work_w);
+    let mut height = rect.height.clamp(eff_min_h, work_h);
 
-    // Anti-Letterbox Aspect Ratio Guard: if not maximized and aspect ratio is vertically stretched/square (< 1.4),
+    // Anti-Letterbox Aspect Ratio Guard for game windows: if not maximized and vertically stretched (< 1.4),
     // clamp height to 16:9 landscape aspect ratio so SDL3 never creates massive black borders.
-    if !rect.is_maximized && width >= 300 && height >= 200 && (width as f32 / height as f32) < 1.4 {
-        height = (((width as u64 * 9) / 16) as u32).clamp(200, work_h);
+    if enforce_landscape_ratio
+        && !rect.is_maximized
+        && width >= 300
+        && height >= 200
+        && (width as f32 / height as f32) < 1.4
+    {
+        height = (((width as u64 * 9) / 16) as u32).clamp(eff_min_h, work_h);
     }
 
     // X clamping: never before work_x, shifted left if exceeding work_w
@@ -377,17 +383,17 @@ pub fn sanitize_placement(rect: WindowPlacement, work_area: (i32, i32, u32, u32)
     }
     x = x.max(work_x);
     if x + width as i32 > work_x + work_w as i32 {
-        width = (work_x + work_w as i32 - x).max(200) as u32;
+        width = (work_x + work_w as i32 - x).max(eff_min_w as i32) as u32;
     }
 
-    // Y clamping: never negative, keeping title bar visible on screen
+    // Y clamping: keeping title bar visible inside target monitor work area
     let mut y = rect.y.max(work_y);
     if y + height as i32 > work_y + work_h as i32 {
         y = work_y + work_h as i32 - height as i32;
     }
     y = y.max(work_y);
     if y + height as i32 > work_y + work_h as i32 {
-        height = (work_y + work_h as i32 - y).max(200) as u32;
+        height = (work_y + work_h as i32 - y).max(eff_min_h as i32) as u32;
     }
 
     WindowPlacement {
@@ -397,6 +403,20 @@ pub fn sanitize_placement(rect: WindowPlacement, work_area: (i32, i32, u32, u32)
         height,
         is_maximized: rect.is_maximized,
     }
+}
+
+/// Sanitize and clamp a game window placement so it never dips behind the Windows taskbar,
+/// stays strictly within the work area, and maintains landscape aspect ratio.
+pub fn sanitize_placement(rect: WindowPlacement, work_area: (i32, i32, u32, u32)) -> WindowPlacement {
+    sanitize_rect_for_work_area(rect, work_area, 200, 200, true)
+}
+
+/// Sanitize and clamp the DTSync main dashboard placement within the target monitor's work area.
+pub fn sanitize_main_window_placement(
+    rect: WindowPlacement,
+    work_area: (i32, i32, u32, u32),
+) -> WindowPlacement {
+    sanitize_rect_for_work_area(rect, work_area, 1040, 580, false)
 }
 
 pub fn purge_corrupted_placements() -> usize {
@@ -426,6 +446,17 @@ pub fn purge_corrupted_placements() -> usize {
         let sanitized = sanitize_placement(*p, work_area);
         if *p != sanitized {
             *p = sanitized;
+            purged += 1;
+        }
+    }
+    if let Some(ref mut main_p) = data.main_window {
+        #[cfg(windows)]
+        let work_area = get_work_area_for_rect(main_p.x, main_p.y, main_p.width, main_p.height);
+        #[cfg(not(windows))]
+        let work_area = get_work_area();
+        let sanitized = sanitize_main_window_placement(*main_p, work_area);
+        if *main_p != sanitized {
+            *main_p = sanitized;
             purged += 1;
         }
     }
@@ -489,6 +520,17 @@ fn load_placements_unlocked() -> WindowPlacements {
             modified = true;
         }
     }
+    if let Some(ref mut main_p) = data.main_window {
+        #[cfg(windows)]
+        let work_area = get_work_area_for_rect(main_p.x, main_p.y, main_p.width, main_p.height);
+        #[cfg(not(windows))]
+        let work_area = get_work_area();
+        let cleaned = sanitize_main_window_placement(*main_p, work_area);
+        if *main_p != cleaned {
+            *main_p = cleaned;
+            modified = true;
+        }
+    }
     if modified {
         let _ = save_placements_unlocked(&data);
     } else {
@@ -545,18 +587,57 @@ pub fn save_placement_for_account(account_key: &str, placement: WindowPlacement)
     save_placements_unlocked(&placements)
 }
 
+pub fn load_main_window_placement() -> Option<WindowPlacement> {
+    load_placements().main_window.map(|p| {
+        #[cfg(windows)]
+        let work_area = get_work_area_for_rect(p.x, p.y, p.width, p.height);
+        #[cfg(not(windows))]
+        let work_area = get_work_area();
+        sanitize_main_window_placement(p, work_area)
+    })
+}
+
+pub fn save_main_window_placement(placement: WindowPlacement) -> Result<()> {
+    #[cfg(windows)]
+    let work_area = get_work_area_for_rect(placement.x, placement.y, placement.width, placement.height);
+    #[cfg(not(windows))]
+    let work_area = get_work_area();
+    let sanitized = sanitize_main_window_placement(placement, work_area);
+    let _write_guard = PLACEMENT_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut placements = load_placements_unlocked();
+    if placements.main_window == Some(sanitized) {
+        return Ok(());
+    }
+    placements.main_window = Some(sanitized);
+    save_placements_unlocked(&placements)
+}
+
 #[cfg(windows)]
-pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
+fn query_window_rect_with_options(
+    hwnd: isize,
+    min_w: u32,
+    min_h: u32,
+    enforce_landscape_ratio: bool,
+    require_visible: bool,
+) -> Option<WindowPlacement> {
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
+        GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
+        SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
     };
 
     let h = hwnd as HWND;
-    if h.is_null() { return None; }
+    if h.is_null() {
+        return None;
+    }
     unsafe {
+        if require_visible && IsWindowVisible(h) == 0 {
+            return None;
+        }
         // Never record minimized (iconic) windows: their rects are at off-screen -32000 coords
-        if IsIconic(h) != 0 { return None; }
+        if IsIconic(h) != 0 {
+            return None;
+        }
 
         let work_area = get_work_area_for_hwnd(h);
 
@@ -570,7 +651,9 @@ pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
         }
 
         if is_max {
-            let (nx, ny, nw, nh) = if has_wp && (wp.rcNormalPosition.right - wp.rcNormalPosition.left) >= 200 {
+            let (nx, ny, nw, nh) = if has_wp
+                && (wp.rcNormalPosition.right - wp.rcNormalPosition.left) >= 200
+            {
                 // Convert WINDOWPLACEMENT workspace coordinates to virtual screen coordinates
                 // using rcWork - rcMonitor offset (handles top/left taskbars across monitors).
                 use windows_sys::Win32::Graphics::Gdi::{
@@ -582,7 +665,10 @@ pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
                         let mut mi: MONITORINFO = std::mem::zeroed();
                         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
                         if GetMonitorInfoW(hmon, &mut mi) != 0 {
-                            (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top)
+                            (
+                                mi.rcWork.left - mi.rcMonitor.left,
+                                mi.rcWork.top - mi.rcMonitor.top,
+                            )
                         } else {
                             (0, 0)
                         }
@@ -590,20 +676,26 @@ pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
                         (0, 0)
                     }
                 };
-                let w = (wp.rcNormalPosition.right - wp.rcNormalPosition.left) as u32;
-                let h = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top) as u32;
+                let w = (wp.rcNormalPosition.right - wp.rcNormalPosition.left).max(0) as u32;
+                let h = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top).max(0) as u32;
                 (wp.rcNormalPosition.left + dx, wp.rcNormalPosition.top + dy, w, h)
             } else {
                 (work_area.0, work_area.1, work_area.2, work_area.3)
             };
 
-            return Some(WindowPlacement {
-                x: nx,
-                y: ny,
-                width: nw,
-                height: nh,
-                is_maximized: true,
-            });
+            return Some(sanitize_rect_for_work_area(
+                WindowPlacement {
+                    x: nx,
+                    y: ny,
+                    width: nw,
+                    height: nh,
+                    is_maximized: true,
+                },
+                work_area,
+                min_w,
+                min_h,
+                enforce_landscape_ratio,
+            ));
         }
 
         let mut rect: RECT = std::mem::zeroed();
@@ -618,25 +710,38 @@ pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
                     height,
                     is_maximized: false,
                 };
-                return Some(sanitize_placement(raw, work_area));
+                return Some(sanitize_rect_for_work_area(
+                    raw,
+                    work_area,
+                    min_w,
+                    min_h,
+                    enforce_landscape_ratio,
+                ));
             }
         }
     }
     None
 }
 
+#[cfg(windows)]
+pub fn query_window_rect(hwnd: isize) -> Option<WindowPlacement> {
+    query_window_rect_with_options(hwnd, 200, 200, true, false)
+}
+
 #[cfg(not(windows))]
 pub fn query_window_rect(_hwnd: isize) -> Option<WindowPlacement> { None }
 
-pub fn record_window_rect(hwnd: isize, account_key: &str) -> Option<WindowPlacement> {
-    if !is_layout_persistence_enabled() {
-        return None;
-    }
-    if let Some(placement) = query_window_rect(hwnd) {
-        let _ = save_placement_for_account(account_key, placement);
-        Some(placement)
-    } else {
-        None
+#[cfg(windows)]
+pub fn query_main_window_rect(hwnd: isize) -> Option<WindowPlacement> {
+    query_window_rect_with_options(hwnd, 1040, 580, false, true)
+}
+
+#[cfg(not(windows))]
+pub fn query_main_window_rect(_hwnd: isize) -> Option<WindowPlacement> { None }
+
+pub fn record_main_window_hwnd(hwnd: isize) {
+    if let Some(rect) = query_main_window_rect(hwnd) {
+        let _ = save_main_window_placement(rect);
     }
 }
 
@@ -661,21 +766,41 @@ pub fn record_all_open_game_windows() {
     let mut placements = load_placements_unlocked();
     let mut changed = false;
 
+    type ResolvedWindowEntry = (isize, String, Option<(String, u32)>);
+    let mut uid_counts: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+    let mut resolved_windows: Vec<ResolvedWindowEntry> = Vec::with_capacity(windows.len());
     for (hwnd, title) in windows {
-        let mut keys_to_save: Vec<String> = Vec::new();
-        #[cfg(windows)]
-        {
-            let mut proc_id = 0u32;
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
-                    hwnd as windows_sys::Win32::Foundation::HWND,
-                    &mut proc_id,
-                );
-            }
-            if let Some((ser, uid)) = lookup_pid_user(proc_id) {
-                if !ser.is_empty() {
-                    keys_to_save.push(device_user_placement_key(&ser, uid));
+        let pid_info = {
+            #[cfg(windows)]
+            {
+                let mut proc_id = 0u32;
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                        hwnd as windows_sys::Win32::Foundation::HWND,
+                        &mut proc_id,
+                    );
                 }
+                lookup_pid_user(proc_id)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        };
+        if let Some((_, uid)) = pid_info {
+            *uid_counts.entry(uid).or_insert(0) += 1;
+        }
+        resolved_windows.push((hwnd, title, pid_info));
+    }
+
+    for (hwnd, title, pid_info) in resolved_windows {
+        let mut keys_to_save: Vec<String> = Vec::new();
+        if let Some((ser, uid)) = pid_info {
+            if !ser.is_empty() {
+                keys_to_save.push(device_user_placement_key(&ser, uid));
+            }
+            // Only update the shared legacy `user_{uid}` key when this UID isn't shared by 2+ tablets
+            if ser.is_empty() || uid_counts.get(&uid).copied().unwrap_or(0) <= 1 {
                 keys_to_save.push(format!("user_{}", uid));
             }
         }
@@ -732,10 +857,6 @@ fn placement_debounce_signal() -> &'static (Mutex<bool>, std::sync::Condvar) {
 
 pub fn set_event_driven_placement_active(active: bool) {
     EVENT_DRIVEN_PLACEMENT_ACTIVE.store(active, Ordering::Release);
-}
-
-pub fn is_event_driven_placement_active() -> bool {
-    EVENT_DRIVEN_PLACEMENT_ACTIVE.load(Ordering::Acquire)
 }
 
 pub fn schedule_debounced_placement_record() {

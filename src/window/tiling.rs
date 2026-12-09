@@ -1,31 +1,5 @@
-#[cfg(windows)]
 pub fn get_primary_work_area() -> (i32, i32, u32, u32) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
-    use windows_sys::Win32::Foundation::RECT;
-
-    unsafe {
-        let mut rect: RECT = std::mem::zeroed();
-        if SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            &mut rect as *mut _ as *mut std::ffi::c_void,
-            0,
-        ) != 0 {
-            let width = (rect.right - rect.left).max(800) as u32;
-            let height = (rect.bottom - rect.top).max(600) as u32;
-            (rect.left, rect.top, width, height)
-        } else {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-            let w = GetSystemMetrics(SM_CXSCREEN).max(800) as u32;
-            let h = GetSystemMetrics(SM_CYSCREEN).max(600) as u32;
-            (0, 0, w, h)
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn get_primary_work_area() -> (i32, i32, u32, u32) {
-    (0, 0, 1920, 1080)
+    super::placement::get_work_area()
 }
 
 pub fn calculate_tile_layout(
@@ -163,25 +137,47 @@ pub fn tile_focus_vignettes() -> usize {
     }
 
     clear_all_pip_states();
-    let (wx, wy, ww, wh) = get_window_monitor_work_area(games[0].0);
+    let (wx, wy, ww, wh) = super::placement::get_work_area_for_hwnd(games[0].0 as HWND);
     let count = games.len();
-    for (idx, (hwnd_val, _)) in games.iter().enumerate() {
-        let hwnd = *hwnd_val as HWND;
-        let (rx, ry, w, h) = calculate_focus_vignettes_layout(ww, wh, count, idx);
+    for (hwnd_val, _) in &games {
         unsafe {
-            ShowWindow(hwnd, SW_RESTORE);
-            SetWindowPos(
-                hwnd,
-                HWND_NOTOPMOST,
-                wx + rx,
-                wy + ry,
-                w as i32,
-                h as i32,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+            ShowWindow(*hwnd_val as HWND, SW_RESTORE);
         }
     }
     unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos,
+        };
+        let mut hdwp = BeginDeferWindowPos(count as i32);
+        for (idx, (hwnd_val, _)) in games.iter().enumerate() {
+            let hwnd = *hwnd_val as HWND;
+            let (rx, ry, w, h) = calculate_focus_vignettes_layout(ww, wh, count, idx);
+            if !hdwp.is_null() {
+                hdwp = DeferWindowPos(
+                    hdwp,
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    wx + rx,
+                    wy + ry,
+                    w as i32,
+                    h as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    wx + rx,
+                    wy + ry,
+                    w as i32,
+                    h as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+        if !hdwp.is_null() {
+            let _ = EndDeferWindowPos(hdwp);
+        }
         SetForegroundWindow(games[0].0 as HWND);
     }
     count
@@ -190,28 +186,6 @@ pub fn tile_focus_vignettes() -> usize {
 #[cfg(not(windows))]
 pub fn tile_focus_vignettes() -> usize {
     0
-}
-
-#[cfg(windows)]
-pub fn get_window_monitor_work_area(hwnd_val: isize) -> (i32, i32, u32, u32) {
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-    unsafe {
-        let hmon = MonitorFromWindow(hwnd_val as HWND, MONITOR_DEFAULTTONEAREST);
-        if !hmon.is_null() {
-            let mut mi: MONITORINFO = std::mem::zeroed();
-            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(hmon, &mut mi) != 0 {
-                let r = mi.rcWork;
-                let w = (r.right - r.left).max(800) as u32;
-                let h = (r.bottom - r.top).max(600) as u32;
-                return (r.left, r.top, w, h);
-            }
-        }
-    }
-    get_primary_work_area()
 }
 
 static MULTI_MONITOR_TILING: std::sync::atomic::AtomicBool =
@@ -336,28 +310,50 @@ pub fn tile_all_game_windows() -> usize {
     } else {
         None
     };
-    let (wx, wy, ww, wh) = get_window_monitor_work_area(games[0].0);
+    let (wx, wy, ww, wh) = super::placement::get_work_area_for_hwnd(games[0].0 as HWND);
 
-    for (idx, (hwnd_val, _)) in games.iter().enumerate() {
-        let hwnd = *hwnd_val as HWND;
-        let (x, y, w, h) = multi_rects
-            .as_ref()
-            .and_then(|r| r.get(idx).copied())
-            .unwrap_or_else(|| calculate_tile_layout_workarea(wx, wy, ww, wh, count, idx));
+    for (hwnd_val, _) in &games {
         unsafe {
-            ShowWindow(hwnd, SW_RESTORE);
-            SetWindowPos(
-                hwnd,
-                HWND_NOTOPMOST,
-                x,
-                y,
-                w as i32,
-                h as i32,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+            ShowWindow(*hwnd_val as HWND, SW_RESTORE);
         }
     }
     unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos,
+        };
+        let mut hdwp = BeginDeferWindowPos(count as i32);
+        for (idx, (hwnd_val, _)) in games.iter().enumerate() {
+            let hwnd = *hwnd_val as HWND;
+            let (x, y, w, h) = multi_rects
+                .as_ref()
+                .and_then(|r| r.get(idx).copied())
+                .unwrap_or_else(|| calculate_tile_layout_workarea(wx, wy, ww, wh, count, idx));
+            if !hdwp.is_null() {
+                hdwp = DeferWindowPos(
+                    hdwp,
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    x,
+                    y,
+                    w as i32,
+                    h as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    x,
+                    y,
+                    w as i32,
+                    h as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+        if !hdwp.is_null() {
+            let _ = EndDeferWindowPos(hdwp);
+        }
         SetForegroundWindow(restore_fg as HWND);
     }
 

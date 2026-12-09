@@ -9,28 +9,8 @@ static CACHED_ORDER: Mutex<Option<Vec<u32>>> = Mutex::new(None);
 static CACHED_PRESETS: Mutex<Option<HashMap<String, serde_json::Value>>> = Mutex::new(None);
 static ALIAS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-fn archive_corrupt_file(path: &std::path::Path) {
-    crate::storage::archive_corrupt_file(path);
-}
-
-fn atomic_write_json(path: &std::path::Path, json: &str) -> anyhow::Result<()> {
-    crate::storage::atomic_write_str(path, json)?;
-    Ok(())
-}
-
 pub fn get_aliases_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("account_aliases.json")
-    } else {
-        let tools_dir = PathBuf::from("tools");
-        if tools_dir.exists() {
-            tools_dir.join("account_aliases.json")
-        } else {
-            PathBuf::from("account_aliases.json")
-        }
-    }
+    crate::storage::dtsync_config_path("account_aliases.json", true)
 }
 
 fn is_legacy_default_account_label(name: &str) -> bool {
@@ -69,12 +49,12 @@ pub fn load_account_aliases() -> HashMap<u32, String> {
                 if m.len() != before
                     && let Ok(cleaned) = serde_json::to_string_pretty(&m)
                 {
-                    let _ = atomic_write_json(&path, &cleaned);
+                    let _ = crate::storage::atomic_write_str(&path, &cleaned);
                 }
                 m
             }
             Err(_) => {
-                archive_corrupt_file(&path);
+                crate::storage::archive_corrupt_file(&path);
                 HashMap::new()
             }
         }
@@ -111,7 +91,7 @@ pub fn save_account_alias(user_id: u32, alias: &str) -> anyhow::Result<()> {
         map.insert(user_id, trimmed.to_string());
     }
     let json = serde_json::to_string_pretty(&map)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_ALIASES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     Ok(())
 }
@@ -129,24 +109,13 @@ pub fn save_all_account_aliases(aliases: &HashMap<u32, String>) -> anyhow::Resul
         }
     }
     let json = serde_json::to_string_pretty(&map)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_ALIASES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     Ok(())
 }
 
 pub fn get_order_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("account_order.json")
-    } else {
-        let tools_dir = PathBuf::from("tools");
-        if tools_dir.exists() {
-            tools_dir.join("account_order.json")
-        } else {
-            PathBuf::from("account_order.json")
-        }
-    }
+    crate::storage::dtsync_config_path("account_order.json", true)
 }
 
 pub fn load_account_order() -> Vec<u32> {
@@ -169,7 +138,7 @@ pub fn load_account_order() -> Vec<u32> {
             Ok(ord) if !ord.is_empty() => ord,
             Ok(_) => vec![0, 10, 13],
             Err(_) => {
-                archive_corrupt_file(&path);
+                crate::storage::archive_corrupt_file(&path);
                 vec![0, 10, 13]
             }
         }
@@ -184,19 +153,13 @@ pub fn save_account_order(order: &[u32]) -> anyhow::Result<()> {
     let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_order_path();
     let json = serde_json::to_string_pretty(&order)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_ORDER.lock().unwrap_or_else(|p| p.into_inner()) = Some(order.to_vec());
     Ok(())
 }
 
 pub fn get_device_names_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("device_names.json")
-    } else {
-        PathBuf::from("device_names.json")
-    }
+    crate::storage::dtsync_config_path("device_names.json", false)
 }
 
 pub fn invalidate_device_names_cache() {
@@ -222,7 +185,7 @@ pub fn load_device_names() -> HashMap<String, String> {
         match serde_json::from_str::<HashMap<String, String>>(&content) {
             Ok(parsed) => parsed,
             Err(_) => {
-                archive_corrupt_file(&path);
+                crate::storage::archive_corrupt_file(&path);
                 HashMap::new()
             }
         }
@@ -260,19 +223,39 @@ pub fn save_device_name(serial: &str, custom_name: &str) -> anyhow::Result<()> {
         map.insert(serial.to_string(), trimmed.to_string());
     }
     let json = serde_json::to_string_pretty(&map)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     Ok(())
 }
 
-pub fn get_presets_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("custom_presets.json")
-    } else {
-        PathBuf::from("custom_presets.json")
+/// Removes all saved custom device name entries matching `target` or `bare_ip`
+/// under `ALIAS_WRITE_LOCK` so concurrent `rename_device` / `delete_saved_device` never race.
+pub fn remove_device_names_matching(target: &str, bare_ip: &str) {
+    let _write_guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let path = get_device_names_path();
+    let Ok(content) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut map) = serde_json::from_str::<HashMap<String, String>>(&content) else {
+        return;
+    };
+    let mut changed = false;
+    map.retain(|k, _| {
+        let k_bare = k.split(':').next().unwrap_or(k).trim();
+        let matches = k == target || k == bare_ip || (!bare_ip.is_empty() && k_bare == bare_ip);
+        if matches {
+            changed = true;
+        }
+        !matches
+    });
+    if changed && let Ok(new_json) = serde_json::to_string_pretty(&map) {
+        let _ = crate::storage::atomic_write_str(&path, &new_json);
+        *CACHED_DEVICE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
     }
+}
+
+pub fn get_presets_path() -> PathBuf {
+    crate::storage::dtsync_config_path("custom_presets.json", false)
 }
 
 pub fn load_custom_presets() -> HashMap<String, serde_json::Value> {
@@ -294,7 +277,7 @@ pub fn load_custom_presets() -> HashMap<String, serde_json::Value> {
         match serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) {
             Ok(parsed) => parsed,
             Err(_) => {
-                archive_corrupt_file(&path);
+                crate::storage::archive_corrupt_file(&path);
                 HashMap::new()
             }
         }
@@ -326,7 +309,7 @@ pub fn save_custom_preset(name: &str, data: serde_json::Value) -> anyhow::Result
     let mut presets = load_presets_map_unlocked(&path);
     presets.insert(name.trim().to_string(), data);
     let json = serde_json::to_string_pretty(&presets)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner()) = Some(presets);
     Ok(())
 }
@@ -339,7 +322,7 @@ pub fn save_all_custom_presets(updates: &HashMap<String, serde_json::Value>) -> 
         presets.insert(k.trim().to_string(), v.clone());
     }
     let json = serde_json::to_string_pretty(&presets)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner()) = Some(presets);
     Ok(())
 }
@@ -350,7 +333,7 @@ pub fn delete_custom_preset(name: &str) -> anyhow::Result<()> {
     let mut presets = load_presets_map_unlocked(&path);
     presets.remove(name.trim());
     let json = serde_json::to_string_pretty(&presets)?;
-    atomic_write_json(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_PRESETS.lock().unwrap_or_else(|p| p.into_inner()) = Some(presets);
     Ok(())
 }

@@ -1,15 +1,15 @@
 use anyhow::{Context, Result};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::mpsc;
 
 use super::builder::{self, extract_fps_value, DisplayModePreset, QualityPreset};
-use super::process::{spawn_terminate_pids_gracefully, terminate_pids_gracefully};
+use super::process::{
+    spawn_terminate_tracked_pids_gracefully, stop_headless_process_with_handle_gracefully,
+};
 use super::ScrcpyManager;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub const MIRROR_MAX_FAST_RETRIES: u32 = 3;
 pub const MIRROR_FAST_UPTIME_SECS: u64 = 10;
@@ -67,6 +67,39 @@ impl ScrcpyManager {
             }
             return Ok(());
         }
+
+        struct InFlightMirrorGuard {
+            set: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+            key: String,
+        }
+        impl Drop for InFlightMirrorGuard {
+            fn drop(&mut self) {
+                if let Ok(mut guard) = self.set.lock() {
+                    guard.remove(&self.key);
+                }
+            }
+        }
+        let _mirror_guard = {
+            let inserted = self
+                .in_flight_mirrors
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(target_serial.clone());
+            if !inserted {
+                if let Some(ref tx) = log_tx {
+                    let _ = tx.try_send(format!(
+                        "[INFO] Ouverture du miroir déjà en cours pour {}...",
+                        if target_serial.is_empty() { "l'appareil" } else { &target_serial }
+                    ));
+                }
+                return Ok(());
+            }
+            InFlightMirrorGuard {
+                set: self.in_flight_mirrors.clone(),
+                key: target_serial.clone(),
+            }
+        };
+
         if !target_serial.is_empty() {
             self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
         }
@@ -82,22 +115,39 @@ impl ScrcpyManager {
             {
                 pids.push(pid);
             }
+            self.allocated_screen_off_ports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&target_serial);
             self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
             pids
         };
         if !keeper_pids.is_empty() {
-            let _ = tokio::task::spawn_blocking(move || terminate_pids_gracefully(keeper_pids, 150)).await;
+            let tracked = self.take_process_handles_for_pids(&keeper_pids);
+            let _ = tokio::task::spawn_blocking(move || {
+                for (pid, handle) in tracked {
+                    stop_headless_process_with_handle_gracefully(pid, handle, 250);
+                }
+            })
+            .await;
         }
 
         if !target_serial.is_empty() {
+            crate::scrcpy::screen::cancel_pending_power_off(&target_serial);
+            crate::scrcpy::screen::capture_prior_stayon_if_unset(&self.adb, &target_serial).await;
             *self.default_serial.lock().unwrap_or_else(|p| p.into_inner()) = Some(target_serial.clone());
+        } else {
+            crate::scrcpy::screen::cancel_pending_power_off("");
         }
 
+        let comfort = self.get_comfort_options();
+        let mirror_policy = builder::normalize_mirror_screen_policy(&comfort.mirror_screen_policy);
         let is_locked = if !target_serial.is_empty() {
             self.adb.is_device_locked(&target_serial).await
         } else {
             false
         };
+        let screen_off_on_start = !is_locked && mirror_policy == "immediate";
 
         let preset = *self.preset.lock().unwrap_or_else(|p| p.into_inner());
         let display_preset = *self.display_preset.lock().unwrap_or_else(|p| p.into_inner());
@@ -117,8 +167,11 @@ impl ScrcpyManager {
                 .await;
         }
         let physical_keyboard = self.is_physical_keyboard_enabled();
-        let comfort = self.get_comfort_options();
 
+        let mut effective_comfort = comfort.clone();
+        if self.has_any_active_instance_on_device(&target_serial) {
+            effective_comfort.audio_focus_mode = "off".to_string();
+        }
         let mirror_port = self.allocate_mirror_port_for_device(&target_serial);
         let args = builder::build_mirror_args_with_options_and_port(
             &target_serial,
@@ -127,43 +180,48 @@ impl ScrcpyManager {
             display_preset,
             physical_keyboard,
             is_locked,
-            &comfort,
+            &effective_comfort,
             Some(mirror_port),
         );
 
-        let mut cmd = Command::new(&self.scrcpy_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        if let Some(parent) = self.scrcpy_path.parent() {
-            cmd.current_dir(parent);
-            let srv = parent.join("scrcpy-server");
-            if srv.exists() {
-                cmd.env("SCRCPY_SERVER_PATH", &srv);
-            }
-            let icon = parent.join("scrcpy.png");
-            if icon.exists() {
-                cmd.env("SCRCPY_ICON_PATH", &icon);
-            }
-        }
+        let mut cmd = super::process::build_scrcpy_base_command(
+            &self.scrcpy_path,
+            &self.adb.absolute_adb_path(),
+            false,
+        );
+        crate::storage::verify_scrcpy_companions_once()?;
         for a in args {
             cmd.arg(a);
         }
 
-        cmd.env("ADB", self.adb.absolute_adb_path());
-        cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
+        cmd.env("SDL_MOUSE_AUTO_CAPTURE", "0")
+            .env("SDL_MOUSE_FOCUS_CLICKTHROUGH", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
-        let mut child: Child = cmd.spawn().context("Failed to spawn scrcpy mirror process")?;
+        let mut child: Child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.allocated_mirror_ports
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&target_serial);
+                return Err(e).context("Failed to spawn scrcpy mirror process");
+            }
+        };
         let started_at = std::time::Instant::now();
         let pid = match child.id() {
             Some(id) => id,
             None => anyhow::bail!("Failed to get process ID of scrcpy mirror"),
         };
 
+        self.track_process_handle(pid);
         self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).insert(target_serial.clone(), pid);
         crate::window::focus::register_mirror_pid(pid);
         crate::window::focus::mark_window_registry_dirty();
+        crate::window::hooks::update_mouse_hook_demand(true);
         self.assign_to_job(pid);
         tokio::spawn(async move {
             if let Some(hwnd) = crate::window::focus::wait_visible_hwnd_by_pid(pid, 80).await {
@@ -171,14 +229,21 @@ impl ScrcpyManager {
                 crate::window::focus::sync_foreground_effects(hwnd);
             }
         });
-        *self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
-        if !is_locked {
+        {
+            let mut off_guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
+            let removed = off_guard.remove(&target_serial);
+            let mut legacy = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner());
+            if off_guard.is_empty() || *legacy == removed {
+                *legacy = None;
+            }
+        }
+        if screen_off_on_start {
             self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).insert(target_serial.clone());
         } else {
             self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&target_serial);
         }
-        *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = !is_locked;
+        let any_mirror_off = !self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
+        *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = any_mirror_off;
 
         let fps_val = match preset {
             QualityPreset::Ultra => 120,
@@ -193,58 +258,61 @@ impl ScrcpyManager {
         if let Some(ref tx) = log_tx {
             let _ = tx.try_send(format!("[DEVICE_MIRROR_STATE] {}:true", target_serial));
             let _ = tx.try_send("[MIRROR_STATE] true".to_string());
-            if !is_locked {
+            if screen_off_on_start {
                 let _ = tx.try_send("[SCREEN_STATE] true".to_string());
                 let _ = tx.try_send(format!("[SUCCESS] Miroir ({}) lancé à {} FPS {} {} (Écran physique éteint) !", dev_label, fps_val, codec_display, res_label));
-            } else {
+            } else if is_locked {
                 let _ = tx.try_send("[SCREEN_STATE] false".to_string());
                 let _ = tx.try_send(format!("[SUCCESS] Miroir ({}) lancé à {} FPS {} {} (Écran allumé pour déverrouillage)", dev_label, fps_val, codec_display, res_label));
+            } else {
+                let _ = tx.try_send("[SCREEN_STATE] false".to_string());
+                let _ = tx.try_send(format!("[SUCCESS] Miroir ({}) lancé à {} FPS {} {} (Écran tablette allumé)", dev_label, fps_val, codec_display, res_label));
             }
         }
 
-        // Automatic screen turn-off upon passcode / pattern unlock
+        // Automatic screen turn-off upon passcode / pattern unlock ONLY when policy permits it
         let adb_unlock_watcher = self.adb.clone();
         let scrcpy_unlock_watcher = self.clone();
         let serial_unlock = target_serial.clone();
         let tx_unlock = log_tx.clone();
+        let should_blank_after_unlock = mirror_policy != "keep_on";
 
         tokio::spawn(async move {
-            if is_locked {
+            if is_locked && should_blank_after_unlock {
                 if let Some(ref tx) = tx_unlock {
                     let _ = tx.send("[INFO] Tablette verrouillée : l'écran reste allumé. Dès votre code/schéma saisi, l'écran s'éteindra automatiquement.".to_string()).await;
                 }
 
-                // Poll every 350ms while mirror is active (up to 3 minutes)
-                for _ in 0..500 {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
+                // Poll every 1000ms while mirror is active (up to ~3 minutes, 3x lower ADB overhead)
+                for _ in 0..180 {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
                     if !scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock) {
                         break;
                     }
                     let locked = adb_unlock_watcher.is_device_locked(&serial_unlock).await;
                     if !locked {
-                        // User has unlocked device!
+                        // User has unlocked device: refresh window discovery so Alt+O finds the mirror HWND reliably
                         tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
-                        for _ in 0..3 {
+                        let mut turned_off = false;
+                        for _ in 0..8 {
+                            if !scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock) {
+                                break;
+                            }
+                            crate::window::focus::mark_window_registry_dirty();
                             let _ = scrcpy_unlock_watcher.turn_tablet_screen_off(&serial_unlock).await;
                             if scrcpy_unlock_watcher.is_device_screen_off(&serial_unlock) {
+                                turned_off = true;
                                 break;
                             }
                             tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
                         }
-                        if let Some(ref tx) = tx_unlock {
+                        if turned_off && let Some(ref tx) = tx_unlock {
                             let _ = tx.send("[SCREEN_STATE] true".to_string()).await;
                             let _ = tx.send("[SUCCESS] Code/schéma validé ! Écran physique éteint automatiquement (Miroir actif sur PC).".to_string()).await;
                         }
                         break;
                     }
                 }
-            } else {
-                // Device was already unlocked: allow 600ms for scrcpy window to initialize, then verify screen is truly off
-                tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
-                if scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock)
-                    && adb_unlock_watcher.is_screen_awake(&serial_unlock).await {
-                        let _ = adb_unlock_watcher.shell_async(&serial_unlock, &["input", "keyevent", "223"]).await;
-                    }
             }
         });
 
@@ -260,6 +328,7 @@ impl ScrcpyManager {
         let stderr_handle = stderr.map(|err| {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(err).lines();
+                let mut last_fps_sent: Option<(String, std::time::Instant)> = None;
                 while let Ok(Some(line)) = reader.next_line().await {
                     if mgr_err
                         .check_and_mark_unsupported_encoder(&line, &ser_err, &log_tx_err)
@@ -271,9 +340,14 @@ impl ScrcpyManager {
                     let is_fps = line.contains(" fps") || line.contains("fps=");
                     if is_fps {
                         if let Some(fps_val) = extract_fps_value(&line)
-                            && let Some(ref tx) = log_tx_err {
-                                let _ = tx.send(format!("[LIVE_FPS] {}", fps_val)).await;
-                            }
+                            && last_fps_sent
+                                .as_ref()
+                                .is_none_or(|(prev, ts)| prev != &fps_val && ts.elapsed() >= std::time::Duration::from_millis(500))
+                            && let Some(ref tx) = log_tx_err
+                        {
+                            last_fps_sent = Some((fps_val.clone(), std::time::Instant::now()));
+                            let _ = tx.send(format!("[LIVE_FPS] {}", fps_val)).await;
+                        }
                     } else if let Some(ref tx) = log_tx_err {
                         if line.contains("ERROR:") {
                             let _ = tx.send(format!("[mirror-err] [ERROR] {}", line)).await;
@@ -288,13 +362,19 @@ impl ScrcpyManager {
         if let Some(out) = stdout {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(out).lines();
+                let mut last_fps_sent: Option<(String, std::time::Instant)> = None;
                 while let Ok(Some(line)) = reader.next_line().await {
                     let is_fps = line.contains(" fps") || line.contains("fps=");
                     if is_fps {
                         if let Some(fps_val) = extract_fps_value(&line)
-                            && let Some(ref tx) = log_tx_out {
-                                let _ = tx.send(format!("[LIVE_FPS] {}", fps_val)).await;
-                            }
+                            && last_fps_sent
+                                .as_ref()
+                                .is_none_or(|(prev, ts)| prev != &fps_val && ts.elapsed() >= std::time::Duration::from_millis(500))
+                            && let Some(ref tx) = log_tx_out
+                        {
+                            last_fps_sent = Some((fps_val.clone(), std::time::Instant::now()));
+                            let _ = tx.send(format!("[LIVE_FPS] {}", fps_val)).await;
+                        }
                     } else if let Some(ref tx) = log_tx_out
                         && !line.contains("FPS counter started")
                     {
@@ -314,23 +394,36 @@ impl ScrcpyManager {
         let mirror_pid_watcher = pid;
         tokio::spawn(async move {
             let status = child.wait().await;
+            scrcpy_mgr_watcher.remove_process_handle(mirror_pid_watcher);
             crate::window::focus::unregister_mirror_pid(mirror_pid_watcher);
-            let is_empty = {
+            crate::window::focus::mark_window_registry_dirty();
+            let (was_current_owner, is_empty) = {
                 let mut procs = mirror_procs_watcher.lock().unwrap_or_else(|p| p.into_inner());
-                procs.remove(&serial_watcher);
-                procs.is_empty()
+                let owned = procs.get(&serial_watcher).copied() == Some(mirror_pid_watcher);
+                if owned {
+                    procs.remove(&serial_watcher);
+                }
+                (owned, procs.is_empty())
             };
-            scrcpy_mgr_watcher
-                .allocated_mirror_ports
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&serial_watcher);
-            scrcpy_mgr_watcher.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
-            if is_empty {
-                *scrcpy_mgr_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
+            crate::window::hooks::update_mouse_hook_demand(
+                scrcpy_mgr_watcher.has_any_active_instance() || scrcpy_mgr_watcher.is_mirror_active(),
+            );
+            if was_current_owner {
+                scrcpy_mgr_watcher
+                    .allocated_mirror_ports
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&serial_watcher);
+                scrcpy_mgr_watcher.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
+                if is_empty {
+                    *scrcpy_mgr_watcher.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
+                }
             }
             if let Some(h) = stderr_handle {
                 let _ = tokio::time::timeout(tokio::time::Duration::from_millis(250), h).await;
+            }
+            if !was_current_owner {
+                return;
             }
             let was_user_stopped = scrcpy_mgr_watcher.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).remove(&serial_watcher);
             let exit_code = status.as_ref().ok().and_then(|s| s.code());
@@ -403,9 +496,10 @@ impl ScrcpyManager {
                         .await
                         .map(|devs| devs.iter().any(|d| d.serial == serial_watcher))
                         .unwrap_or(false);
-                if !stopped_during_wait
-                    && !scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher)
-                    && still_connected
+                if scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher) {
+                    return;
+                }
+                if !stopped_during_wait && still_connected
                 {
                     if let Some(ref tx) = log_tx_watcher {
                         let _ = tx.send(format!("[INFO] Reconnexion automatique du miroir ({})...", serial_watcher)).await;
@@ -421,7 +515,17 @@ impl ScrcpyManager {
                 }
             }
 
-            let _ = scrcpy_mgr_watcher.turn_tablet_screen_on(&serial_watcher);
+            if scrcpy_mgr_watcher.is_device_mirror_active(&serial_watcher) {
+                return;
+            }
+            let no_active_games = !scrcpy_mgr_watcher.has_any_active_instance_on_device(&serial_watcher);
+            let _ = scrcpy_mgr_watcher.turn_tablet_screen_on_with_restore(&serial_watcher, no_active_games);
+            if no_active_games {
+                let _ = scrcpy_mgr_watcher
+                    .adb
+                    .restore_tablet_dnd_if_saved(&serial_watcher)
+                    .await;
+            }
 
             if let Some(ref tx) = log_tx_watcher {
                 let _ = tx.send(format!("[DEVICE_MIRROR_STATE] {}:false", serial_watcher)).await;
@@ -453,6 +557,14 @@ impl ScrcpyManager {
     }
 
     pub fn stop_mirror(&self, serial: &str) -> Result<()> {
+        self.stop_mirror_inner(serial, true)
+    }
+
+    pub fn stop_mirror_quiet(&self, serial: &str) -> Result<()> {
+        self.stop_mirror_inner(serial, false)
+    }
+
+    fn stop_mirror_inner(&self, serial: &str, restore_display_now: bool) -> Result<()> {
         let ser = if serial.is_empty() {
             self.default_serial.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_default()
         } else {
@@ -462,15 +574,27 @@ impl ScrcpyManager {
         if !ser.is_empty() {
             self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner()).insert(ser.clone());
             self.mirror_retry_state.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
+            self.allocated_mirror_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
+            let was_screen_off = self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser);
             if let Some(pid) = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).remove(&ser) {
                 crate::window::focus::unregister_mirror_pid(pid);
-                spawn_terminate_pids_gracefully(vec![pid], 220);
+                crate::window::focus::mark_window_registry_dirty();
+                let tracked = self.take_process_handles_for_pids(&[pid]);
+                spawn_terminate_tracked_pids_gracefully(tracked, 220);
             }
-            let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
-            if is_empty {
-                *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
+            crate::window::hooks::update_mouse_hook_demand(
+                self.has_any_active_instance() || self.is_mirror_active(),
+            );
+            let any_off = !self.mirror_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
+            *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = any_off;
+            if restore_display_now {
+                let no_active_games = !self.has_any_active_instance_on_device(&ser);
+                if was_screen_off {
+                    let _ = self.turn_tablet_screen_on_with_restore(&ser, no_active_games);
+                } else if no_active_games {
+                    self.restore_stayon_only(&ser);
+                }
             }
-            self.turn_tablet_screen_on(&ser)?;
         } else {
             let drained: Vec<(String, u32)> = self
                 .mirror_processes
@@ -478,6 +602,14 @@ impl ScrcpyManager {
                 .unwrap_or_else(|p| p.into_inner())
                 .drain()
                 .collect();
+            self.allocated_mirror_ports
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+            self.mirror_screen_off_serials
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
             let mut stopped_serials = Vec::new();
             {
                 let mut stopped_guard = self.user_stopped_mirrors.lock().unwrap_or_else(|p| p.into_inner());
@@ -497,7 +629,14 @@ impl ScrcpyManager {
                     pid
                 })
                 .collect();
-            spawn_terminate_pids_gracefully(mirror_pids, 220);
+            if !mirror_pids.is_empty() {
+                crate::window::focus::mark_window_registry_dirty();
+                let tracked = self.take_process_handles_for_pids(&mirror_pids);
+                spawn_terminate_tracked_pids_gracefully(tracked, 220);
+            }
+            crate::window::hooks::update_mouse_hook_demand(
+                self.has_any_active_instance() || self.is_mirror_active(),
+            );
             let is_empty = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
             if is_empty {
                 *self.mirror_screen_off.lock().unwrap_or_else(|p| p.into_inner()) = false;
@@ -511,5 +650,42 @@ impl ScrcpyManager {
             }
         }
         Ok(())
+    }
+
+    /// Snapshots active mirrors (plus screen-off state), stops them cleanly, and relaunches them
+    /// with refreshed display/codec/comfort settings.
+    pub async fn restart_active_mirrors(
+        &self,
+        log_tx: Option<mpsc::Sender<String>>,
+    ) -> Vec<String> {
+        let snapshot: Vec<(String, bool)> = {
+            let procs = self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner());
+            let off_set = self
+                .mirror_screen_off_serials
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            procs
+                .iter()
+                .filter(|(_, pid)| **pid != 0 && self.is_tracked_pid_alive(**pid))
+                .map(|(ser, _)| (ser.clone(), off_set.contains(ser)))
+                .collect()
+        };
+        if snapshot.is_empty() {
+            return Vec::new();
+        }
+        for (ser, _) in &snapshot {
+            let _ = self.stop_mirror_quiet(ser);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let mut relaunched = Vec::new();
+        for (ser, was_screen_off) in snapshot {
+            if self.launch_mirror(&ser, log_tx.clone()).await.is_ok() {
+                if was_screen_off && !self.is_device_screen_off(&ser) {
+                    let _ = self.turn_tablet_screen_off(&ser).await;
+                }
+                relaunched.push(ser);
+            }
+        }
+        relaunched
     }
 }

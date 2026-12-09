@@ -8,11 +8,6 @@ static TEAM_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CACHED_TEAMS: Mutex<Option<Vec<TeamPreset>>> = Mutex::new(None);
 static CACHED_ACTIVE_TEAM: Mutex<Option<String>> = Mutex::new(None);
 
-fn atomic_write_team_file(path: &std::path::Path, content: &str) -> Result<()> {
-    crate::storage::atomic_write_str(path, content)?;
-    Ok(())
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamMember {
     pub device_serial: String,
@@ -39,28 +34,11 @@ pub struct TeamPreset {
 }
 
 pub fn get_teams_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("teams.json")
-    } else {
-        let tools_dir = PathBuf::from("tools");
-        if tools_dir.exists() {
-            tools_dir.join("teams.json")
-        } else {
-            PathBuf::from("teams.json")
-        }
-    }
+    crate::storage::dtsync_config_path("teams.json", true)
 }
 
 pub fn get_active_team_path() -> PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local_appdata).join("DTSync");
-        let _ = fs::create_dir_all(&dir);
-        dir.join("active_team.txt")
-    } else {
-        PathBuf::from("active_team.txt")
-    }
+    crate::storage::dtsync_config_path("active_team.txt", false)
 }
 
 pub fn get_default_teams() -> Vec<TeamPreset> {
@@ -189,7 +167,7 @@ pub fn load_teams() -> Vec<TeamPreset> {
     }
     let defaults = get_default_teams();
     if let Ok(json) = serde_json::to_string_pretty(&defaults) {
-        let _ = atomic_write_team_file(&path, &json);
+        let _ = crate::storage::atomic_write_str(&path, &json);
     }
     *cache = Some(defaults.clone());
     defaults
@@ -199,7 +177,7 @@ pub fn save_all_teams(teams: &[TeamPreset]) -> Result<()> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_teams_path();
     let json = serde_json::to_string_pretty(teams)?;
-    atomic_write_team_file(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(teams.to_vec());
     Ok(())
 }
@@ -228,7 +206,7 @@ pub fn save_team(preset: TeamPreset) -> Result<Vec<TeamPreset>> {
         teams.push(preset);
     }
     let json = serde_json::to_string_pretty(&teams)?;
-    atomic_write_team_file(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(teams.clone());
     Ok(teams)
 }
@@ -239,7 +217,7 @@ pub fn delete_team(id: &str) -> Result<Vec<TeamPreset>> {
     let mut teams = load_teams_unlocked(&path);
     teams.retain(|t| t.id != id);
     let json = serde_json::to_string_pretty(&teams)?;
-    atomic_write_team_file(&path, &json)?;
+    crate::storage::atomic_write_str(&path, &json)?;
     *CACHED_TEAMS.lock().unwrap_or_else(|p| p.into_inner()) = Some(teams.clone());
 
     let cur_active = {
@@ -262,7 +240,7 @@ pub fn delete_team(id: &str) -> Result<Vec<TeamPreset>> {
         let next_id = teams.first().map(|t| t.id.as_str()).unwrap_or("all");
         let active_path = get_active_team_path();
         let trimmed_next = next_id.trim().to_string();
-        if atomic_write_team_file(&active_path, &trimmed_next).is_ok() {
+        if crate::storage::atomic_write_str(&active_path, &trimmed_next).is_ok() {
             *CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner()) = Some(trimmed_next);
         }
     }
@@ -298,7 +276,7 @@ pub fn set_active_team_id(id: &str) -> Result<()> {
     let _guard = TEAM_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = get_active_team_path();
     let trimmed = id.trim().to_string();
-    atomic_write_team_file(&path, &trimmed)?;
+    crate::storage::atomic_write_str(&path, &trimmed)?;
     *CACHED_ACTIVE_TEAM.lock().unwrap_or_else(|p| p.into_inner()) = Some(trimmed);
     Ok(())
 }

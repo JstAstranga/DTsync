@@ -8,10 +8,11 @@ use crate::scrcpy::{self, ScrcpyManager};
 use crate::window;
 
 pub mod accounts;
+pub mod capture;
 pub mod devices;
 pub mod workspace;
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MultiDeviceItem {
     pub serial: String,
     pub model: String,
@@ -76,6 +77,8 @@ pub enum UserEvent {
     DiagnosticResult(String),
     UsbDebugStatus(String),
     UpdateAvailable(String),
+    UpdateCheckResult(String),
+    UpdateProgress(String),
     ActiveWindows(String),
     QuickScreenshotClipboard,
     QuickToggleMute,
@@ -91,14 +94,17 @@ pub enum UserEvent {
         count: usize,
     },
     TrayCommand(crate::window::TrayCommand),
+    MiniHudResize(bool),
+    UiReady,
 }
 
-#[derive(serde::Deserialize, Clone, Debug)]
+#[derive(serde::Deserialize, Clone, Debug, Default)]
 pub struct IpcMessage {
     pub action: String,
     pub id: Option<String>,
     pub user_id: Option<u32>,
     pub name: Option<String>,
+    pub class_id: Option<String>,
     pub alias: Option<String>,
     pub preset: Option<String>,
     pub mode: Option<String>,
@@ -125,7 +131,6 @@ pub struct IpcMessage {
     pub team_id: Option<String>,
     pub vk: Option<u32>,
     pub key_name: Option<String>,
-    pub text: Option<String>,
     pub key: Option<String>,
     pub value: Option<String>,
     pub settings: Option<std::collections::HashMap<String, String>>,
@@ -133,9 +138,13 @@ pub struct IpcMessage {
     pub apply_all: Option<bool>,
     pub apply_to_all: Option<bool>,
     pub auto_tile: Option<bool>,
+    pub version: Option<String>,
+    pub download_url: Option<String>,
+    pub sha256_url: Option<String>,
+    pub confirm_close_sessions: Option<bool>,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct UsbDebugStatus {
     pub state: String,
     pub model: String,
@@ -179,35 +188,11 @@ pub(crate) fn default_account_label(uid: u32) -> String {
 }
 
 pub(crate) fn resolve_cache_dir() -> std::path::PathBuf {
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        return std::path::PathBuf::from(local_appdata)
-            .join("DTSync")
-            .join("cache");
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        return dir.join("cache");
-    }
-    std::path::PathBuf::from("cache")
+    crate::storage::dtsync_config_path("cache", false)
 }
 
-pub(crate) fn resolve_tools_dir() -> std::path::PathBuf {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let candidate = dir.join("tools");
-        if candidate.exists() {
-            return candidate;
-        }
-        if let Some(root) = dir.parent().and_then(|p| p.parent()) {
-            let root_tools = root.join("tools");
-            if root_tools.exists() {
-                return root_tools;
-            }
-        }
-    }
-    std::path::PathBuf::from("tools")
+pub(crate) fn resolve_tools_dir() -> anyhow::Result<std::path::PathBuf> {
+    crate::storage::resolve_exe_tools_dir()
 }
 
 pub(crate) fn emit_clone_progress_from_log(
@@ -303,12 +288,25 @@ pub(crate) async fn resolve_target_serials_async(
     if s.is_empty() { vec![] } else { vec![s] }
 }
 
+pub fn is_valid_adb_serial(serial: &str) -> bool {
+    let trimmed = serial.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.starts_with('-')
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
 pub(crate) async fn resolve_serial_async(
     adb: &AdbClient,
     active_serial: &Arc<Mutex<String>>,
     explicit: Option<String>,
 ) -> String {
-    if let Some(s) = explicit.filter(|s| !s.trim().is_empty()) {
+    if let Some(s) = explicit
+        .map(|v| v.trim().to_string())
+        .filter(|s| !s.is_empty() && is_valid_adb_serial(s))
+    {
         return s;
     }
     let current = active_serial.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -355,9 +353,23 @@ pub(crate) fn spawn_scrcpy_log_forwarder(
 ) -> tokio::sync::mpsc::Sender<String> {
     let (log_tx, mut log_rx) = tokio::sync::mpsc::channel::<String>(128);
     tokio::spawn(async move {
+        let mut last_fps: Option<(String, std::time::Instant)> = None;
         while let Some(line) = log_rx.recv().await {
             if let Some(fps) = line.strip_prefix("[LIVE_FPS] ") {
-                let _ = proxy.send_event(UserEvent::LiveFps(fps.to_string()));
+                let fps_trimmed = fps.trim();
+                let is_reset = fps_trimmed == "--";
+                let should_send = is_reset
+                    || last_fps.as_ref().is_none_or(|(prev, ts)| {
+                        prev != fps_trimmed && ts.elapsed() >= std::time::Duration::from_millis(500)
+                    });
+                if should_send {
+                    if is_reset {
+                        last_fps = None;
+                    } else {
+                        last_fps = Some((fps_trimmed.to_string(), std::time::Instant::now()));
+                    }
+                    let _ = proxy.send_event(UserEvent::LiveFps(fps_trimmed.to_string()));
+                }
             } else if let Some(crash_payload) = line.strip_prefix("[INSTANCE_CRASHED] ") {
                 let parts: Vec<&str> = crash_payload.splitn(4, '|').collect();
                 if parts.len() == 4
@@ -499,16 +511,8 @@ pub(crate) async fn broadcast_devices_and_accounts(
     }
 }
 
-pub(crate) async fn emit_vitals_snapshot(
-    adb: &AdbClient,
-    scrcpy: &ScrcpyManager,
-    proxy: &EventLoopProxy<UserEvent>,
-    serial: &str,
-) {
-    if serial.is_empty() {
-        return;
-    }
-    let mut vitals = adb.get_vitals(serial).await;
+/// Formats the live bandwidth/codec status pill text shared by polling and on-demand vitals broadcasts.
+pub fn format_live_bandwidth_label(scrcpy: &ScrcpyManager, serial: &str) -> String {
     let bw = scrcpy.get_live_bandwidth_mbps();
     let codec_label = scrcpy::builder::format_codec_label(&scrcpy.get_video_codec());
     let target_mbps = scrcpy::builder::bitrate_mbps_for(
@@ -522,12 +526,25 @@ pub(crate) async fn emit_vitals_snapshot(
     };
     let is_streaming = scrcpy.has_any_active_instance() || scrcpy.is_mirror_active();
     if bw > 0.05 {
-        vitals.live_bandwidth_mbps = Some(format!("{:.1} Mbps ({} · {})", bw, conn_tag, codec_label));
+        format!("{:.1} Mbps ({} · {})", bw, conn_tag, codec_label)
     } else if is_streaming {
-        vitals.live_bandwidth_mbps = Some(format!("{}.0 Mbps ({} · {})", target_mbps, conn_tag, codec_label));
+        format!("{}.0 Mbps ({} · {})", target_mbps, conn_tag, codec_label)
     } else {
-        vitals.live_bandwidth_mbps = Some(format!("Prêt ({} · {})", conn_tag, codec_label));
+        format!("Prêt ({} · {})", conn_tag, codec_label)
     }
+}
+
+pub(crate) async fn emit_vitals_snapshot(
+    adb: &AdbClient,
+    scrcpy: &ScrcpyManager,
+    proxy: &EventLoopProxy<UserEvent>,
+    serial: &str,
+) {
+    if serial.is_empty() {
+        return;
+    }
+    let mut vitals = adb.get_vitals(serial).await;
+    vitals.live_bandwidth_mbps = Some(format_live_bandwidth_label(scrcpy, serial));
     let _ = proxy.send_event(UserEvent::Vitals(vitals));
 }
 
@@ -538,7 +555,47 @@ pub(crate) fn emit_capture_status(ctx: &IpcContext) {
 }
 
 pub fn handle_ipc_message(ctx: &IpcContext, msg: IpcMessage) {
+    for raw_ser in [
+        msg.device_serial.as_deref(),
+        msg.serial.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    {
+        if !is_valid_adb_serial(raw_ser) {
+            let _ = ctx.proxy.send_event(UserEvent::Log(format!(
+                "[WARN] Identifiant ADB invalide ignoré : '{}'",
+                raw_ser
+            )));
+            return;
+        }
+    }
+    if let Some(ip) = msg.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let host = ip.split(':').next().unwrap_or(ip).trim();
+        if !crate::adb::wifi::is_valid_ipv4(host) {
+            let _ = ctx.proxy.send_event(UserEvent::Log(format!(
+                "[WARN] Adresse IP invalide ignorée : '{}'",
+                ip
+            )));
+            return;
+        }
+    }
+    if let Some(ep) = msg.endpoint.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && !is_valid_adb_serial(ep)
+    {
+        let _ = ctx.proxy.send_event(UserEvent::Log(format!(
+            "[WARN] Endpoint ADB invalide ignoré : '{}'",
+            ep
+        )));
+        return;
+    }
     let action_norm = msg.action.to_lowercase().replace('-', "_");
+    if action_norm == "ui_ready" {
+        let _ = ctx.proxy.send_event(UserEvent::UiReady);
+        return;
+    }
     if accounts::handle_account_action(ctx, &action_norm, &msg) {
         return;
     }

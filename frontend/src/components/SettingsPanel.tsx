@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { DailyTasksTab } from './DailyTasksTab';
@@ -16,7 +16,7 @@ import {
 } from './Icons';
 import type { RightTabId } from '../types/dtsync';
 
-export const SettingsPanel: React.FC = () => {
+export const SettingsPanel: React.FC<{ hidden?: boolean }> = ({ hidden = false }) => {
   const { t } = useI18n();
   const {
     deviceInfo,
@@ -35,13 +35,20 @@ export const SettingsPanel: React.FC = () => {
     loadAlmanaxData,
     isMirrorActive,
     deviceMirrorStates,
+    runningAccounts,
+    hasPendingNextLaunchChanges,
+    dismissPendingNextLaunchChanges,
+    applyAndRelaunch,
     openModal,
   } = useDtsync();
 
   const [selectedPresetName, setSelectedPresetName] = useState('');
   const [openHelpId, setOpenHelpId] = useState<string | null>(null);
-  const toggleHelpTip = (id: string) => setOpenHelpId((prev) => (prev === id ? null : id));
-  const clearPreset = () => setSelectedPresetName('');
+  const toggleHelpTip = useCallback(
+    (id: string) => setOpenHelpId((prev) => (prev === id ? null : id)),
+    [],
+  );
+  const clearPreset = useCallback(() => setSelectedPresetName(''), []);
   const isUserCustomPreset = Boolean(selectedPresetName && customPresets[selectedPresetName]);
 
   const handleOpenAlmanaxTab = () => {
@@ -83,11 +90,31 @@ export const SettingsPanel: React.FC = () => {
   const isMaintMirrorActive = maintMirrorTarget
     ? Boolean(deviceMirrorStates[maintMirrorTarget])
     : isMirrorActive;
+  const hasActiveSession =
+    Object.values(runningAccounts).some(Boolean) ||
+    isMirrorActive ||
+    Object.values(deviceMirrorStates).some(Boolean);
+  const showNextLaunchBanner =
+    hasActiveSession &&
+    hasPendingNextLaunchChanges &&
+    (activeRightTab === 'quality' ||
+      activeRightTab === 'screen' ||
+      activeRightTab === 'maintenance');
 
   return (
-    <aside className="w-[292px] xl:w-[360px] shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] flex flex-col min-h-0">
-      {/* Top Target Device & Preset Picker */}
-      <div className="p-2.5 border-b border-[var(--border-subtle)] flex flex-col gap-2 shrink-0">
+    <aside
+      className={`w-[320px] xl:w-[360px] shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] ${
+        hidden ? 'hidden' : 'flex'
+      } flex-col min-h-0`}
+    >
+      {/* Top Target Device & Preset Picker (hidden on Almanax & Daily to keep focus) */}
+      <div
+        className={
+          activeRightTab === 'almanax' || activeRightTab === 'daily'
+            ? 'hidden'
+            : 'p-2.5 border-b border-[var(--border-subtle)] flex flex-col gap-2 shrink-0'
+        }
+      >
         <div className="flex items-center gap-2">
           <select
             id="select-target-device"
@@ -163,7 +190,7 @@ export const SettingsPanel: React.FC = () => {
                 deleteCustomPreset(selectedPresetName);
                 setSelectedPresetName('');
               }}
-              className="h-8 px-2 rounded-md text-[11px] bg-[var(--bg-card)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0 flex items-center justify-center"
+              className="h-8 px-2 rounded-md text-[11px] bg-[var(--bg-card)] hover:border-[var(--status-err-border)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer shrink-0 flex items-center justify-center"
               title={t('btn_del_team', 'Supprimer ce profil personnalisé')}
               aria-label={t('btn_del_team', 'Supprimer ce profil personnalisé')}
             >
@@ -182,7 +209,7 @@ export const SettingsPanel: React.FC = () => {
       </div>
 
       {/* 5 Clean Underline Tabs */}
-      <nav className="right-tabs-bar" role="tablist" aria-label="Configuration">
+      <nav className="right-tabs-bar" role="tablist" aria-label={t('settings_tabs_aria', 'Configuration')}>
         <button
           id="tab-btn-quality"
           type="button"
@@ -274,6 +301,44 @@ export const SettingsPanel: React.FC = () => {
 
       {/* Active Tab Content */}
       <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-3">
+        {showNextLaunchBanner && (
+          <div
+            id="next-launch-notice-banner"
+            role="status"
+            aria-live="polite"
+            className="rounded-lg bg-[var(--bg-inset)] border border-[var(--border-strong)] px-2.5 py-2 flex flex-col gap-2 text-[11px] text-[var(--text-secondary)] leading-snug shrink-0"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <span>
+                {t(
+                  'next_launch_banner_msg',
+                  'Réglage modifié : il s’appliquera à la prochaine ouverture de fenêtre (les fenêtres déjà ouvertes restent intactes).',
+                )}
+              </span>
+              <button
+                id="btn-dismiss-next-launch-banner"
+                type="button"
+                onClick={dismissPendingNextLaunchChanges}
+                aria-label={t('next_launch_banner_dismiss', 'Masquer')}
+                title={t('next_launch_banner_dismiss', 'Masquer')}
+                className="w-5 h-5 rounded bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <IconX size={11} />
+              </button>
+            </div>
+            <div className="flex items-center justify-end">
+              <button
+                id="btn-apply-relaunch-banner"
+                type="button"
+                onClick={applyAndRelaunch}
+                className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--cta-bg)] hover:bg-[var(--cta-bg-hover)] text-[var(--cta-text)] cursor-pointer transition-colors"
+              >
+                {t('next_launch_apply_relaunch', 'Appliquer & Relancer')}
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeRightTab === 'quality' && (
           <QualityTab
             openHelpId={openHelpId}
@@ -302,7 +367,7 @@ export const SettingsPanel: React.FC = () => {
         {activeRightTab === 'almanax' && <AlmanaxTab />}
 
         {activeRightTab === 'daily' && (
-          <div id="right-tab-daily-panel" role="tabpanel" aria-labelledby="tab-btn-daily">
+          <div id="right-tab-daily" role="tabpanel" aria-labelledby="tab-btn-daily">
             <DailyTasksTab />
           </div>
         )}

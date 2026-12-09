@@ -1,40 +1,76 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
-import { useDtsync, useDtsyncLogs, useDtsyncToasts } from '../hooks/useDtsyncIpc';
+import { useDtsync, useDtsyncLogs, useDtsyncToasts, useDtsyncWifiDraft } from '../hooks/useDtsyncIpc';
 import { IconX } from './Icons';
 import { UsbAndAccountModals } from './modals/UsbAndAccountModals';
 import { WifiConnectModal } from './modals/WifiConnectModal';
 import { TeamAndDeviceModals } from './modals/TeamAndDeviceModals';
 import { InfoModals } from './modals/InfoModals';
 import type { UsbDebugStatus } from '../types/dtsync';
+import { buildEffectiveDevices } from '../utils/devices';
 
 export const Modals: React.FC = () => {
+  const { t } = useI18n();
   const {
     activeModal,
+    closeModal,
     cloneTipSlot,
     wifiTabMode,
     wifiDetectedIp,
-    wifiPairIp,
-    setWifiPairIp,
     usbDebugStatus,
+    multiDevices,
+    deviceInfo,
+    accountsDetected,
+    accountAliases,
+    accountClasses,
+    accountOrder,
+    setActiveRightTab,
+    setAlmanaxDrawerOpen,
   } = useDtsync();
+  const { wifiPairIp, setWifiPairIp } = useDtsyncWifiDraft();
 
   const [showUsbTutoInModal, setShowUsbTutoInModal] = useState(false);
   const usbTutoInitKeyRef = useRef<string>('');
+  const prevFocusedRef = useRef<HTMLElement | null>(null);
+  const skipNextFocusRestoreRef = useRef(false);
+
+  const effectiveDevices = buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected);
 
   const effectiveUsbStatus: UsbDebugStatus = usbDebugStatus || {
     state: 'not_detected',
     model: '',
     usb_serial: '',
     wifi_serial: '',
-    detail: 'Débogage USB non activé ou aucun câble data détecté.',
+    detail: t('usb_not_detected_detail', 'Débogage USB non activé ou aucun câble data détecté.'),
   };
 
   const isAnyDialogOpen = Boolean(activeModal) || cloneTipSlot !== null;
 
   useEffect(() => {
     if (!isAnyDialogOpen) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('.modal-backdrop')) {
+      prevFocusedRef.current = active;
+    }
+    return () => {
+      const prev = prevFocusedRef.current;
+      prevFocusedRef.current = null;
+      if (skipNextFocusRestoreRef.current) {
+        skipNextFocusRestoreRef.current = false;
+        return;
+      }
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
+      }
+    };
+  }, [isAnyDialogOpen]);
+
+  useEffect(() => {
+    if (!isAnyDialogOpen) return;
+    const getTopDialog = () => {
+      const all = document.querySelectorAll<HTMLElement>('.modal-backdrop [role="dialog"]');
+      return all.length > 0 ? all[all.length - 1] : null;
+    };
     const getFocusable = (dialog: HTMLElement) =>
       Array.from(
         dialog.querySelectorAll<HTMLElement>(
@@ -47,7 +83,7 @@ export const Modals: React.FC = () => {
       });
 
     const rafId = window.requestAnimationFrame(() => {
-      const dialog = document.querySelector<HTMLElement>('.modal-backdrop [role="dialog"]');
+      const dialog = getTopDialog();
       if (!dialog) return;
       const list = getFocusable(dialog);
       if (list.length > 0 && !dialog.contains(document.activeElement)) {
@@ -56,7 +92,7 @@ export const Modals: React.FC = () => {
     });
 
     const onKeyTrap = (e: KeyboardEvent) => {
-      const dialog = document.querySelector<HTMLElement>('.modal-backdrop [role="dialog"]');
+      const dialog = getTopDialog();
       if (!dialog) return;
       if (e.key === 'Tab') {
         const list = getFocusable(dialog);
@@ -80,11 +116,25 @@ export const Modals: React.FC = () => {
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyTrap, true);
-      if (prevFocused && typeof prevFocused.focus === 'function') {
-        prevFocused.focus();
-      }
     };
-  }, [isAnyDialogOpen]);
+  }, [isAnyDialogOpen, activeModal, cloneTipSlot]);
+
+  const handleCustomizeHotkeys = () => {
+    skipNextFocusRestoreRef.current = true;
+    closeModal();
+    setAlmanaxDrawerOpen(false);
+    setActiveRightTab('maintenance');
+    window.requestAnimationFrame(() => {
+      const section = document.getElementById('slots-direct-section');
+      if (section && typeof section.scrollIntoView === 'function') {
+        section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      const focusTarget =
+        document.getElementById('btn-rebind-cycle') ||
+        document.getElementById('slot-card-1');
+      focusTarget?.focus();
+    });
+  };
 
   useEffect(() => {
     const contextKey =
@@ -133,7 +183,13 @@ export const Modals: React.FC = () => {
         setShowUsbTutoInModal={setShowUsbTutoInModal}
       />
       <TeamAndDeviceModals />
-      <InfoModals />
+      <InfoModals
+        effectiveDevices={effectiveDevices}
+        accountAliases={accountAliases}
+        accountClasses={accountClasses}
+        accountOrder={accountOrder}
+        onCustomizeHotkeys={handleCustomizeHotkeys}
+      />
       <ToastOverlay />
     </>
   );
@@ -149,7 +205,7 @@ const ToastOverlay: React.FC = () => {
       id="toast-container"
       aria-live="polite"
       style={{ bottom: isLogsOpen ? `${Math.min(logsHeight + 52, 420)}px` : '44px' }}
-      className="fixed right-[18px] z-[1100] flex flex-col gap-2 pointer-events-none max-w-sm transition-[bottom] duration-150"
+      className="fixed right-4 z-[1100] flex flex-col gap-2 pointer-events-none max-w-sm transition-transform duration-150"
     >
       {toasts.map((toast) => (
         <div
@@ -188,9 +244,9 @@ const ToastOverlay: React.FC = () => {
             type="button"
             onClick={() => dismissToast(toast.id)}
             aria-label={t('close_label', 'Fermer')}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-0.5 flex items-center justify-center shrink-0"
+            className="w-6 h-6 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer flex items-center justify-center shrink-0"
           >
-            <IconX size={12} />
+            <IconX size={13} />
           </button>
         </div>
       ))}

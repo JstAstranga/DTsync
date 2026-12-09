@@ -2,48 +2,78 @@
 
 /*! @dtsync-tokens-start */
 /* ============================================================================
-   DTSync Design Tokens — Carbon-Slate V1 (Default), Slate V2, Tactical V3,
+   DTSync Design Tokens - Carbon-Slate V1 (Default), Slate V2, Tactical V3,
    plus 8 Legacy Themes (Amakna, Bonta, Brakmar, Pandala, Tokyo Night, Nord,
    Catppuccin, Dracula). Zero neon/glow bleed on secondary actions.
    ============================================================================ */
 
 :root,
 [data-theme="obsidian"] {
-  --bg-base: #07090E;
-  --bg-panel: #0D111A;
-  --bg-card: #131824;
-  --bg-card-hover: #1A2133;
-  --bg-inset: #090C13;
-  --border-subtle: #1C2333;
-  --border-strong: #2A354D;
-  --accent: #00E5C0;
-  --accent-hover: #00FFE0;
-  --accent-muted: rgba(0, 229, 192, 0.12);
-  --accent-border: rgba(0, 229, 192, 0.35);
-  --cta-bg: #00E5C0;
-  --cta-text: #07090E;
-  --cta-bg-hover: #1AF2CE;
-  --text-primary: #F3F6FA;
+  color-scheme: dark;
+  --bg-base: #0C0E13;
+  --bg-panel: #12151D;
+  --bg-card: #181C27;
+  --bg-card-hover: #202636;
+  --bg-inset: #090B10;
+  --border-subtle: #252C3D;
+  --border-strong: #364059;
+  --accent: #2CC990;
+  --accent-hover: #3EE0A6;
+  --accent-muted: rgba(44, 201, 144, 0.13);
+  --accent-border: rgba(44, 201, 144, 0.38);
+  --cta-bg: #2CC990;
+  --cta-text: #06140F;
+  --cta-bg-hover: #3EE0A6;
+  --text-primary: #F2F5F9;
   --text-secondary: #C5D0DF;
-  --text-muted: #8E9EB3;
-  --status-ok: #00E5C0;
+  --text-muted: #93A3B8;
+  --status-ok: #2CC990;
+  --status-ok-bg: rgba(44, 201, 144, 0.14);
+  --status-ok-border: rgba(44, 201, 144, 0.35);
   --status-warn: #F59E0B;
-  --status-err: #EF4444;
-
-  /* Unified semantic aliases */
-  --bg-primary: var(--bg-base);
-  --bg-secondary: var(--bg-panel);
-  --bg-elevated: var(--bg-card);
-  --border: var(--border-subtle);
-  --accent-teal: var(--accent);
-  --accent-blue: var(--accent);
-  --text-main: var(--text-primary);
-  --text-dim: var(--text-secondary);
-  --success: var(--status-ok);
-  --warning: var(--status-warn);
-  --danger: var(--status-err);
+  --status-warn-bg: rgba(245, 158, 11, 0.14);
+  --status-warn-border: rgba(245, 158, 11, 0.35);
+  --status-err: #F87171;
+  --status-err-bg: rgba(239, 68, 68, 0.14);
+  --status-err-border: rgba(239, 68, 68, 0.38);
+  --status-info: #38BDF8;
+  --status-info-bg: rgba(56, 189, 248, 0.14);
+  --status-info-border: rgba(56, 189, 248, 0.35);
   --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;
+}
+
+[data-theme="ivoire-jour"] {
+  color-scheme: light;
+  --bg-base: #F6F7F9;
+  --bg-panel: #FFFFFF;
+  --bg-card: #F9FAFB;
+  --bg-card-hover: #EEF1F5;
+  --bg-inset: #ECEFF4;
+  --border-subtle: #D7DCE4;
+  --border-strong: #B8C1CE;
+  --accent: #096D4C;
+  --accent-hover: #07573D;
+  --accent-muted: rgba(9, 109, 76, 0.11);
+  --accent-border: rgba(9, 109, 76, 0.36);
+  --cta-bg: #096D4C;
+  --cta-text: #FFFFFF;
+  --cta-bg-hover: #07573D;
+  --text-primary: #14181F;
+  --text-secondary: #3F4856;
+  --text-muted: #5B6573;
+  --status-ok: #065F46;
+  --status-ok-bg: rgba(6, 95, 70, 0.10);
+  --status-ok-border: rgba(6, 95, 70, 0.28);
+  --status-warn: #92400E;
+  --status-warn-bg: rgba(146, 64, 14, 0.11);
+  --status-warn-border: rgba(146, 64, 14, 0.34);
+  --status-err: #B91C1C;
+  --status-err-bg: rgba(185, 28, 28, 0.10);
+  --status-err-border: rgba(185, 28, 28, 0.36);
+  --status-info: #1D4ED8;
+  --status-info-bg: rgba(29, 78, 216, 0.10);
+  --status-info-border: rgba(29, 78, 216, 0.32);
 }
 
 [data-theme="slate"] {
@@ -211,8 +241,9 @@
   --cta-bg-hover: #89B4FA;
   --text-primary: #C0CAF5;
   --text-secondary: #A9B5DD;
-  --text-muted: #8E9AC3;
+  --text-muted: #A2AFD8;
   --status-ok: #9ECE6A;
+  --status-err: #FCA5A5;
 }
 
 [data-theme="nord-frost"] {
@@ -223,17 +254,18 @@
   --bg-inset: #20242D;
   --border-subtle: #4C566A;
   --border-strong: #5E6A82;
-  --accent: #88C0D0;
-  --accent-hover: #8FBCBB;
-  --accent-muted: rgba(136, 192, 208, 0.14);
-  --accent-border: rgba(136, 192, 208, 0.42);
-  --cta-bg: #88C0D0;
-  --cta-text: #242933;
-  --cta-bg-hover: #8FBCBB;
+  --accent: #A5D8EB;
+  --accent-hover: #BDE4F3;
+  --accent-muted: rgba(165, 216, 235, 0.14);
+  --accent-border: rgba(165, 216, 235, 0.45);
+  --cta-bg: #A5D8EB;
+  --cta-text: #1B2028;
+  --cta-bg-hover: #BDE4F3;
   --text-primary: #ECEFF4;
   --text-secondary: #D8DEE9;
-  --text-muted: #B0C0D4;
-  --status-ok: #A3BE8C;
+  --text-muted: #BACADE;
+  --status-ok: #A6D997;
+  --status-err: #FCA5A5;
 }
 
 [data-theme="catppuccin"] {
@@ -276,6 +308,7 @@
   --text-secondary: #D6CEEA;
   --text-muted: #A4B0D6;
   --status-ok: #50FA7B;
+  --status-err: #FF9494;
 }
 
 /* Base Shell & Scrollbars */
@@ -339,6 +372,45 @@
 
   ::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
+  }
+
+  /* Custom theme-aware checkboxes (replaces jarring native white controls) */
+  input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    background-color: var(--bg-inset);
+    border: 1.5px solid var(--border-strong);
+    border-radius: 4px;
+    display: inline-grid;
+    place-content: center;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+    vertical-align: middle;
+  }
+
+  input[type="checkbox"]:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  input[type="checkbox"]:checked {
+    background-color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 5px;
+    height: 8px;
+    border-right: 2px solid var(--cta-text);
+    border-bottom: 2px solid var(--cta-text);
+    transform: rotate(40deg) translateY(-1px);
+  }
+
+  input[type="checkbox"]:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 }
 
@@ -505,9 +577,9 @@
 
   .btn-mirror.active,
   #btn-mirror-maint.active {
-    border-color: #EF4444;
-    color: #FCA5A5;
-    background: rgba(239, 68, 68, 0.14);
+    border-color: var(--status-err);
+    color: var(--status-err);
+    background: var(--status-err-bg);
   }
 
   /* Modal Backdrop */

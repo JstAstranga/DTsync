@@ -6,12 +6,14 @@ import { safeGetStorage, safeSetStorage } from '../utils/storage';
 interface I18nContextValue {
   lang: LangCode;
   setLang: (next: LangCode) => void;
+  hydrateLang: (next: LangCode) => void;
   t: (key: string, fallback?: string) => string;
 }
 
 const I18nContext = createContext<I18nContextValue>({
   lang: 'fr',
   setLang: () => undefined,
+  hydrateLang: () => undefined,
   t: (key, fallback) => fallback ?? key,
 });
 
@@ -24,6 +26,12 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lang, setLangState] = useState<LangCode>(() =>
     normalizeLang(safeGetStorage('dtsync_lang') || safeGetStorage('krosmosync_lang')),
   );
+
+  const hydrateLang = useCallback((next: LangCode) => {
+    const clean = normalizeLang(next);
+    setLangState(clean);
+    document.documentElement.setAttribute('lang', clean);
+  }, []);
 
   const setLang = useCallback((next: LangCode) => {
     const clean = normalizeLang(next);
@@ -38,8 +46,8 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>;
-    win.setLanguage = (code: string) => setLang(normalizeLang(code));
-  }, [setLang]);
+    win.setLanguage = (code: string) => hydrateLang(normalizeLang(code));
+  }, [hydrateLang]);
 
   const t = useCallback(
     (key: string, fallback?: string) => {
@@ -50,8 +58,8 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const value = useMemo<I18nContextValue>(
-    () => ({ lang, setLang, t }),
-    [lang, setLang, t],
+    () => ({ lang, setLang, hydrateLang, t }),
+    [lang, setLang, hydrateLang, t],
   );
 
   return (

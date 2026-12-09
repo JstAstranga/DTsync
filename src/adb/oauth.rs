@@ -1,88 +1,19 @@
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::AdbClient;
 
-static PENDING_OAUTH_LOCK: Mutex<()> = Mutex::new(());
-
-fn pending_oauth_restore_path() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    std::env::var("LOCALAPPDATA")
-        .ok()
-        .map(|d| PathBuf::from(d).join("DTSync").join("pending_oauth_restore.json"))
-}
-
 pub fn record_pending_oauth_restore(serial: &str, paused_packages: &[String]) {
-    if serial.is_empty() || paused_packages.is_empty() {
-        return;
-    }
-    let Some(path) = pending_oauth_restore_path() else {
-        return;
-    };
-    let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map: HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let entry = map.entry(serial.to_string()).or_default();
-    for pkg in paused_packages {
-        if !entry.contains(pkg) {
-            entry.push(pkg.clone());
-        }
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let _ = crate::storage::atomic_write_str(&path, &json);
-    }
+    super::recovery::record_oauth_packages(serial, paused_packages);
 }
 
 pub fn clear_pending_oauth_restore(serial: &str) {
-    let Some(path) = pending_oauth_restore_path() else {
-        return;
-    };
-    let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    if !path.exists() {
-        return;
-    }
-    let mut map: HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    if map.remove(serial).is_some() {
-        if map.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else if let Ok(json) = serde_json::to_string_pretty(&map) {
-            let _ = crate::storage::atomic_write_str(&path, &json);
-        }
-    }
+    super::recovery::clear_oauth_packages(serial);
 }
 
 fn replace_pending_oauth_restore(serial: &str, remaining: &[String]) {
-    let Some(path) = pending_oauth_restore_path() else {
-        return;
-    };
-    let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map: HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    if remaining.is_empty() {
-        map.remove(serial);
-    } else {
-        map.insert(serial.to_string(), remaining.to_vec());
-    }
-    if map.is_empty() {
-        let _ = std::fs::remove_file(&path);
-    } else if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let _ = crate::storage::atomic_write_str(&path, &json);
-    }
+    super::recovery::replace_oauth_packages(serial, remaining);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,14 +49,6 @@ pub enum OAuthAction {
     BlockedByRunningMain {
         clone_pkg: String,
     },
-}
-
-#[derive(Clone, Debug)]
-pub struct OAuthWatchRequest {
-    pub clone_pkg: String,
-    pub paused_packages: Vec<String>,
-    pub started_at: Instant,
-    pub force: bool,
 }
 
 #[derive(Default, Debug)]
@@ -258,10 +181,6 @@ impl OAuthRouterState {
         });
     }
 
-    pub fn clear_isolation(&mut self) {
-        self.isolated = None;
-    }
-
     pub fn step(
         &mut self,
         resumed: &[ResumedEntry],
@@ -375,10 +294,11 @@ impl OAuthRouterState {
         }
 
         // Safety guard: never silently disable Main or another clone if it is actively open in scrcpy
-        if pause_packages
-            .iter()
-            .any(|p| scrcpy_active_pkgs.iter().any(|active| active == p))
-        {
+        // or currently resumed on the tablet (e.g. played on physical Display 0 through Mirror).
+        if pause_packages.iter().any(|p| {
+            scrcpy_active_pkgs.iter().any(|active| active == p)
+                || resumed.iter().any(|e| e.package == *p && e.user_id == 0)
+        }) {
             let should_warn = self
                 .warned_main_active_at
                 .map(|t| now.duration_since(t) >= Duration::from_secs(30))
@@ -428,11 +348,12 @@ impl AdbClient {
         package: &str,
         enabled: bool,
     ) -> Result<()> {
+        super::validate_package_name(package)?;
         let action = if enabled { "enable" } else { "disable-user" };
         let out = self
             .shell_async(serial, &["pm", action, "--user", "0", package])
             .await?;
-        if out.contains("Error:") || out.contains("SecurityException") {
+        if super::shell_output_has_error(&out) {
             anyhow::bail!("pm {} --user 0 {} failed: {}", action, package, out.trim());
         }
         Ok(())
@@ -472,20 +393,7 @@ impl AdbClient {
     }
 
     pub async fn recover_pending_oauth(&self, serial: &str) -> Vec<String> {
-        let Some(path) = pending_oauth_restore_path() else {
-            return Vec::new();
-        };
-        if !path.exists() {
-            return Vec::new();
-        }
-        let pkgs = {
-            let _g = PENDING_OAUTH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-            std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<HashMap<String, Vec<String>>>(&s).ok())
-                .and_then(|mut map| map.remove(serial))
-                .unwrap_or_default()
-        };
+        let pkgs = super::recovery::get_oauth_packages(serial);
         if pkgs.is_empty() {
             return Vec::new();
         }

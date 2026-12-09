@@ -1,57 +1,37 @@
 use anyhow::Result;
 use std::path::PathBuf;
 
-fn clean_path(path: PathBuf) -> PathBuf {
-    let s = path.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        PathBuf::from(stripped)
-    } else {
-        path
-    }
-}
-
 pub fn discover_adb_path() -> Result<PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Ok(exe_path) = std::env::current_exe()
-        && let Some(exe_dir) = exe_path.parent() {
-            candidates.push(exe_dir.join("tools").join("adb.exe"));
-            candidates.push(exe_dir.join("tools").join("platform-tools").join("adb.exe"));
-            candidates.push(exe_dir.join("adb.exe"));
-            if let Some(project_root) = exe_dir.parent().and_then(|p| p.parent()) {
-                candidates.push(project_root.join("tools").join("adb.exe"));
+    if let Ok(tools_dir) = crate::storage::resolve_exe_tools_dir() {
+        for candidate in [
+            tools_dir.join("adb.exe"),
+            tools_dir.join("platform-tools").join("adb.exe"),
+        ] {
+            if candidate.is_file() {
+                crate::storage::verify_tool_sha256(&tools_dir, &candidate)?;
+                let canon = candidate
+                    .canonicalize()
+                    .map(crate::storage::clean_windows_extended_path)
+                    .unwrap_or(candidate);
+                return Ok(canon);
             }
         }
-
-    // Absolute working directory candidates
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("tools").join("adb.exe"));
-        candidates.push(cwd.join("tools").join("platform-tools").join("adb.exe"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("tools").join("adb.exe"));
-        }
     }
 
-    let local_fallback = if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        let dtsync_base = PathBuf::from(&local_appdata).join("DTSync").join("tools");
-        candidates.push(dtsync_base.join("adb.exe"));
-        candidates.push(dtsync_base.join("platform-tools").join("adb.exe"));
-        dtsync_base.join("adb.exe")
-    } else if let Ok(exe_path) = std::env::current_exe()
-        && let Some(dir) = exe_path.parent()
-    {
-        dir.join("tools").join("adb.exe")
-    } else {
-        PathBuf::from(r"C:\DTSync\tools\adb.exe")
-    };
-
-    for c in &candidates {
-        if c.exists() {
-            let canon = c.canonicalize().map(clean_path).unwrap_or_else(|_| c.clone());
-            return Ok(canon);
+    if crate::storage::is_test_binary_process() {
+        // Keep test-mode discovery non-panicking even if tools/ is absent in an isolated CI runner,
+        // without falling back to ambient PATH or cwd/tools.
+        if let Ok(exe_path) = std::env::current_exe()
+            && let Some(dir) = exe_path.parent()
+        {
+            return Ok(dir.join("tools").join("adb.exe"));
         }
+        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tools")
+            .join("adb.exe"));
     }
 
-    // Never resolve bare "adb.exe" from ambient PATH/CWD; keep an isolated absolute path fallback.
-    Ok(local_fallback)
+    anyhow::bail!(
+        "Outil adb.exe introuvable ou corrompu dans le dossier tools/ de l'application."
+    )
 }

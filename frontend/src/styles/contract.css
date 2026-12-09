@@ -24,6 +24,12 @@
   text-overflow: ellipsis;
 }
 
+.vital-temp-scale-contract {
+  --legacy-temp-cool: #00F5D4;
+  --legacy-temp-ok: #10B981;
+  --legacy-temp-warn: #F59E0B;
+}
+
 .header-device-title {
   max-width: clamp(180px, 22vw, 320px);
   overflow: hidden;
@@ -71,16 +77,16 @@
 }
 
 .btn-mirror.active {
-  border-color: #EF4444;
-  color: #FCA5A5;
-  background: rgba(239, 68, 68, 0.14);
-  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45);
+  border-color: var(--status-err);
+  color: var(--status-err);
+  background: var(--status-err-bg);
+  box-shadow: 0 0 0 1px var(--status-err-border);
   animation: none;
 }
 
 #btn-mirror-maint.active {
-  border-color: #EF4444;
-  color: #FCA5A5;
+  border-color: var(--status-err);
+  color: var(--status-err);
 }
 
 .btn-device-mirror-action,
@@ -127,9 +133,9 @@
 }
 
 .tag-initiative {
-  background: rgba(245, 158, 11, 0.16);
-  color: #F59E0B;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  border: 1px solid var(--status-warn-border);
 }
 
 .acc-title:focus ~ .acc-edit-icon,
@@ -188,8 +194,8 @@
 }
 
 .btn-disconnect-all:hover {
-  border-color: rgba(239, 68, 68, 0.45);
-  color: #FCA5A5;
+  border-color: var(--status-err-border);
+  color: var(--status-err);
 }
 
 .device-group-bento {
@@ -201,7 +207,13 @@
   opacity: 0;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1279px) and (min-width: 1025px) {
+  .workspace-responsive-row > aside {
+    width: 280px !important;
+  }
+}
+
+@media (max-width: 1024px) {
   .workspace-responsive-row {
     flex-wrap: wrap;
     overflow-y: auto;
@@ -220,4 +232,11 @@
     order: -1;
     min-height: 360px;
   }
+}
+
+.switch-row button:focus-visible,
+[role="tab"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
 }

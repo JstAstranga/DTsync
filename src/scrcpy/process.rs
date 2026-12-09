@@ -1,265 +1,130 @@
 use anyhow::{Context, Result};
 use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
-use super::{builder, ScrcpyManager};
+use super::{builder, lock_unpoison, ScrcpyManager};
+pub use super::process_win32::*;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
-pub fn get_total_process_read_bytes(pids: &[u32]) -> u64 {
-    use windows_sys::Win32::System::Threading::{OpenProcess, GetProcessIoCounters, PROCESS_QUERY_INFORMATION, IO_COUNTERS};
-    use windows_sys::Win32::Foundation::CloseHandle;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
-    let mut total: u64 = 0;
-    for &pid in pids {
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
-            if !handle.is_null() {
-                let mut counters: IO_COUNTERS = std::mem::zeroed();
-                if GetProcessIoCounters(handle, &mut counters) != 0 {
-                    total += counters.ReadTransferCount;
-                }
-                CloseHandle(handle);
-            }
-        }
-    }
-    total
-}
-
-#[cfg(not(windows))]
-pub fn get_total_process_read_bytes(_pids: &[u32]) -> u64 { 0 }
-
-#[cfg(windows)]
-pub fn kill_process_by_pid(pid: u32) {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-
-    unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if !handle.is_null() {
-            let _ = TerminateProcess(handle, 1);
-            CloseHandle(handle);
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn kill_process_by_pid(_pid: u32) {}
-
-#[cfg(windows)]
-pub fn terminate_process_gracefully(pid: u32, max_wait_ms: u64) {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
-    };
-
-    if pid == 0 || !is_pid_alive(pid) {
-        return;
-    }
-
-    struct CloseCtx {
-        target_pid: u32,
-        posted: bool,
-    }
-
-    unsafe extern "system" fn post_close_for_pid(hwnd: HWND, lparam: LPARAM) -> i32 {
-        unsafe {
-            let ctx = &mut *(lparam as *mut CloseCtx);
-            let mut proc_id = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut proc_id);
-            if proc_id == ctx.target_pid && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
-                ctx.posted = true;
-            }
-            1
-        }
-    }
-
-    let mut ctx = CloseCtx {
-        target_pid: pid,
-        posted: false,
-    };
-    unsafe {
-        EnumWindows(Some(post_close_for_pid), &mut ctx as *mut _ as LPARAM);
-    }
-
-    if ctx.posted {
-        let steps = (max_wait_ms / 25).max(1);
-        for _ in 0..steps {
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            if !is_pid_alive(pid) {
-                return;
-            }
-        }
-    }
-
-    if is_pid_alive(pid) {
-        kill_process_by_pid(pid);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn terminate_process_gracefully(_pid: u32, _max_wait_ms: u64) {}
-
-#[cfg(windows)]
-pub fn terminate_pids_gracefully(pids: Vec<u32>, max_wait_ms: u64) {
-    use std::collections::HashSet;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
-    };
-
-    let targets: HashSet<u32> = pids.into_iter().filter(|&p| p > 1 && is_pid_alive(p)).collect();
-    if targets.is_empty() {
-        return;
-    }
-
-    struct BatchCloseCtx {
-        targets: HashSet<u32>,
-        posted_pids: HashSet<u32>,
-    }
-
-    unsafe extern "system" fn post_close_batch(hwnd: HWND, lparam: LPARAM) -> i32 {
-        unsafe {
-            let ctx = &mut *(lparam as *mut BatchCloseCtx);
-            let mut proc_id = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut proc_id);
-            if ctx.targets.contains(&proc_id) && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
-                ctx.posted_pids.insert(proc_id);
-            }
-            1
-        }
-    }
-
-    let mut ctx = BatchCloseCtx {
-        targets: targets.clone(),
-        posted_pids: HashSet::new(),
-    };
-    unsafe {
-        EnumWindows(Some(post_close_batch), &mut ctx as *mut _ as LPARAM);
-    }
-
-    for &pid in &targets {
-        if !ctx.posted_pids.contains(&pid) {
-            kill_process_by_pid(pid);
-        }
-    }
-
-    if !ctx.posted_pids.is_empty() && max_wait_ms > 0 {
-        let steps = (max_wait_ms / 25).max(1);
-        for _ in 0..steps {
-            if ctx.posted_pids.iter().all(|&pid| !is_pid_alive(pid)) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-    }
-
-    for pid in ctx.posted_pids {
-        if is_pid_alive(pid) {
-            kill_process_by_pid(pid);
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn terminate_pids_gracefully(_pids: Vec<u32>, _max_wait_ms: u64) {}
-
-pub fn spawn_terminate_pids_gracefully(pids: Vec<u32>, max_wait_ms: u64) {
-    let valid: Vec<u32> = pids.into_iter().filter(|&p| p > 1).collect();
-    if valid.is_empty() {
-        return;
-    }
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.spawn_blocking(move || terminate_pids_gracefully(valid, max_wait_ms));
-    } else {
-        std::thread::spawn(move || terminate_pids_gracefully(valid, max_wait_ms));
-    }
-}
-
-#[cfg(windows)]
-pub fn trim_process_working_set() {
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-    unsafe {
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn trim_process_working_set() {}
-
-#[cfg(windows)]
-pub fn init_job_object() -> Option<isize> {
-    use windows_sys::Win32::System::JobObjects::{
-        CreateJobObjectW, SetInformationJobObject, JobObjectExtendedLimitInformation,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-    unsafe {
-        let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if handle.is_null() { return None; }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let ok = SetInformationJobObject(
-            handle, JobObjectExtendedLimitInformation,
-            &info as *const _ as *const std::ffi::c_void,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        if ok == 0 {
-            windows_sys::Win32::Foundation::CloseHandle(handle);
-            None
-        } else {
-            Some(handle as isize)
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn init_job_object() -> Option<isize> { None }
-
-pub fn assign_to_job(job_handle: Option<isize>, pid: u32) {
+/// Shared scrcpy `Command` builder so process, mirror, screen-off, and capture launchers
+/// stay 100% consistent (no console window, `SCRCPY_SERVER_PATH`, `SCRCPY_ICON_PATH`, `ADB`).
+pub fn build_scrcpy_base_command(
+    scrcpy_path: &std::path::Path,
+    adb_path: &std::path::Path,
+    new_process_group: bool,
+) -> Command {
+    let mut cmd = Command::new(scrcpy_path);
     #[cfg(windows)]
-    if let Some(h) = job_handle {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
-        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
-
-        unsafe {
-            let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-            if !proc_handle.is_null() {
-                AssignProcessToJobObject(h as _, proc_handle);
-                CloseHandle(proc_handle);
-            }
-        }
+    {
+        let flags = if new_process_group {
+            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        } else {
+            CREATE_NO_WINDOW
+        };
+        cmd.creation_flags(flags);
     }
     #[cfg(not(windows))]
-    let _ = (job_handle, pid);
+    let _ = new_process_group;
+    if let Some(parent) = scrcpy_path.parent() {
+        cmd.current_dir(parent);
+        let srv = parent.join("scrcpy-server");
+        if srv.exists() {
+            cmd.env("SCRCPY_SERVER_PATH", &srv);
+        }
+        let icon = parent.join("scrcpy.png");
+        if icon.exists() {
+            cmd.env("SCRCPY_ICON_PATH", &icon);
+        }
+    }
+    cmd.env("ADB", adb_path)
+        .env("ADB_MDNS_AUTO_CONNECT", "0")
+        .env("ADB_MDNS_OPENSCREEN", "0");
+    cmd
 }
 
-#[cfg(windows)]
-pub fn is_pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return false;
+struct InFlightLaunchGuard {
+    set: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, u32)>>>,
+    key: (String, u32),
+}
+
+impl Drop for InFlightLaunchGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.set.lock() {
+            guard.remove(&self.key);
         }
-        let mut exit_code: u32 = 0;
-        let success = GetExitCodeProcess(handle, &mut exit_code);
-        CloseHandle(handle);
-        success != 0 && exit_code == 259
     }
 }
 
-#[cfg(not(windows))]
-pub fn is_pid_alive(_pid: u32) -> bool {
-    false
+struct StreamReaderCfg {
+    mgr: ScrcpyManager,
+    user_id: u32,
+    serial: String,
+    codec_display: &'static str,
+    tx: Option<mpsc::Sender<String>>,
+    is_err: bool,
+    encoder_unsupported: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+fn spawn_scrcpy_stream_reader<R: AsyncRead + Unpin + Send + 'static>(
+    stream: R,
+    cfg: StreamReaderCfg,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stream).lines();
+        let mut last_fps_sent: Option<(String, std::time::Instant)> = None;
+        while let Ok(Some(line)) = reader.next_line().await {
+            if let Some(ref enc_flag) = cfg.encoder_unsupported
+                && cfg
+                    .mgr
+                    .check_and_mark_unsupported_encoder(&line, &cfg.serial, &cfg.tx)
+                    .await
+                    .is_some()
+            {
+                enc_flag.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if (line.contains(" fps") || line.contains("fps="))
+                && let Some(fps_val) = builder::extract_fps_value(&line)
+            {
+                let should_send = last_fps_sent.as_ref().is_none_or(|(prev, ts)| {
+                    prev != &fps_val && ts.elapsed() >= std::time::Duration::from_millis(500)
+                });
+                if should_send {
+                    last_fps_sent = Some((fps_val, std::time::Instant::now()));
+                    cfg.mgr
+                        .handle_scrcpy_output_line(
+                            &line,
+                            cfg.user_id,
+                            &cfg.serial,
+                            cfg.codec_display,
+                            &cfg.tx,
+                            cfg.is_err,
+                        )
+                        .await;
+                }
+                continue;
+            }
+            cfg.mgr
+                .handle_scrcpy_output_line(
+                    &line,
+                    cfg.user_id,
+                    &cfg.serial,
+                    cfg.codec_display,
+                    &cfg.tx,
+                    cfg.is_err,
+                )
+                .await;
+        }
+    })
 }
 
 impl ScrcpyManager {
+
     pub async fn launch_instance(
         &self,
         serial: &str,
@@ -268,7 +133,8 @@ impl ScrcpyManager {
         log_tx: Option<mpsc::Sender<String>>,
     ) -> Result<()> {
         let slot = self.get_account_slot_for_device(serial, user_id);
-        self.launch_instance_with_slot(serial, user_id, account_name, slot, log_tx).await
+        self.launch_instance_with_slot(serial, user_id, account_name, slot, log_tx)
+            .await
     }
 
     pub fn launch_instance_with_slot<'a>(
@@ -280,376 +146,408 @@ impl ScrcpyManager {
         log_tx: Option<mpsc::Sender<String>>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
-        let instance_key = (serial.to_string(), user_id);
-        self.user_stopped_instances
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&instance_key);
-        let already_running = {
-            let mut dev_procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
-            let mut ports = self.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner());
-            dev_procs.retain(|_, &mut pid| pid != 0 && is_pid_alive(pid));
-            ports.retain(|k, _| dev_procs.contains_key(k));
-            if let Some(&existing_pid) = dev_procs.get(&instance_key) {
-                if is_pid_alive(existing_pid) {
-                    true
+            let instance_key = (serial.to_string(), user_id);
+            lock_unpoison(&self.user_stopped_instances).remove(&instance_key);
+            let already_running = {
+                let mut dev_procs = lock_unpoison(&self.active_device_processes);
+                let mut ports = lock_unpoison(&self.allocated_device_ports);
+                let in_flight = lock_unpoison(&self.in_flight_launches);
+                dev_procs.retain(|_, &mut pid| pid != 0 && self.is_tracked_pid_alive(pid));
+                ports.retain(|k, _| dev_procs.contains_key(k) || in_flight.contains(k));
+                if let Some(&existing_pid) = dev_procs.get(&instance_key) {
+                    if self.is_tracked_pid_alive(existing_pid) {
+                        true
+                    } else {
+                        dev_procs.remove(&instance_key);
+                        ports.remove(&instance_key);
+                        lock_unpoison(&self.active_device_displays).remove(&instance_key);
+                        false
+                    }
                 } else {
-                    dev_procs.remove(&instance_key);
-                    ports.remove(&instance_key);
-                    self.active_device_displays.lock().unwrap_or_else(|p| p.into_inner()).remove(&instance_key);
                     false
                 }
-            } else {
-                false
-            }
-        };
-
-        if already_running {
-            if let Some(ref tx) = log_tx {
-                let _ = tx.send(format!("[INFO] Compte {} ({}) est déjà actif. Activation du focus (F{})...", slot, account_name, slot)).await;
-                let _ = tx.send(format!("[ACCOUNT_STATE] {} true", user_id)).await;
-            }
-            crate::window::focus_account(slot as u32);
-            return Ok(());
-        }
-
-        struct InFlightLaunchGuard {
-            set: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, u32)>>>,
-            key: (String, u32),
-        }
-        impl Drop for InFlightLaunchGuard {
-            fn drop(&mut self) {
-                if let Ok(mut guard) = self.set.lock() {
-                    guard.remove(&self.key);
-                }
-            }
-        }
-
-        let _launch_guard = {
-            let inserted = self
-                .in_flight_launches
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(instance_key.clone());
-            if !inserted {
-                if let Some(ref tx) = log_tx {
-                    let _ = tx.send(format!("[INFO] Lancement déjà en cours pour Compte {} ({})...", slot, account_name)).await;
-                }
-                return Ok(());
-            }
-            InFlightLaunchGuard {
-                set: self.in_flight_launches.clone(),
-                key: instance_key.clone(),
-            }
-        };
-
-        *self.default_serial.lock().unwrap_or_else(|p| p.into_inner()) = Some(serial.to_string());
-
-        let preset = *self.preset.lock().unwrap_or_else(|p| p.into_inner());
-        let requested_codec = self.get_video_codec();
-        let (effective_codec, fallback_from) = self.resolve_codec_for_device(serial, &requested_codec);
-        let video_codec = effective_codec.to_string();
-        let codec_display = builder::format_codec_label(&video_codec);
-        if let Some(bad_codec) = fallback_from
-            && let Some(ref tx) = log_tx
-        {
-            let dev_label = if serial.is_empty() { "Tablette" } else { serial };
-            let bad_label = if bad_codec == "h265" { "H.265 (HEVC)" } else { "AV1" };
-            let _ = tx
-                .send(format!(
-                    "[CODEC-AUTO] Cette tablette ({}) ne supporte pas le codec {} : utilisation automatique de H.264.",
-                    dev_label, bad_label
-                ))
-                .await;
-        }
-        let display_preset = *self.display_preset.lock().unwrap_or_else(|p| p.into_inner());
-        let camera_zoom = *self.camera_zoom.lock().unwrap_or_else(|p| p.into_inner());
-        let physical_keyboard = self.is_physical_keyboard_enabled();
-        let comfort = self.get_comfort_options();
-
-        // Terminate only this device's background screen-off keeper process to prevent resource contention,
-        // remembering if the user had explicitly blanked the physical display beforehand (Choix 1).
-        {
-            let ser_key = if serial.is_empty() {
-                self.default_serial
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone()
-                    .unwrap_or_default()
-            } else {
-                serial.to_string()
             };
-            let was_screen_off = !self.is_device_mirror_active(&ser_key) && self.is_device_screen_off(&ser_key);
-            if was_screen_off && !ser_key.is_empty() {
-                self.rearm_screen_off_serials
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(ser_key);
-            }
-            let mut off_guard = self.screen_off_serials.lock().unwrap_or_else(|p| p.into_inner());
-            let mut pids_to_stop = Vec::new();
-            if let Some(pid) = off_guard.remove(serial) {
-                pids_to_stop.push(pid);
-            } else if off_guard.is_empty()
-                && let Some(pid) = self.screen_off_pid.lock().unwrap_or_else(|p| p.into_inner()).take()
-            {
-                pids_to_stop.push(pid);
-            }
-            spawn_terminate_pids_gracefully(pids_to_stop, 150);
-            self.adb_screen_off_serials.lock().unwrap_or_else(|p| p.into_inner()).remove(serial);
-        }
 
-        // Ensure device is awake and responsive only for the first instance on this device
-        // (avoids 3 redundant ADB spawns on sibling accounts 2..4).
-        let has_sibling_on_device = {
-            let mut procs = self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner());
-            procs.retain(|_, &mut pid| pid != 0 && is_pid_alive(pid));
-            procs.iter().any(|((s, _), _)| s == serial)
-        };
-        if !has_sibling_on_device {
-            if !self.adb.is_screen_awake(serial).await {
-                let _ = self.adb.turn_screen_on_hardware(serial).await;
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            }
-            crate::scrcpy::screen::capture_prior_stayon_if_unset(&self.adb, serial).await;
-            let _ = self
-                .adb
-                .shell_async(serial, &["svc", "power", "stayon", "true", ";", "wm", "dismiss-keyguard"])
-                .await;
-        }
-
-        // Ensure non-zero Android user profile is awake and initialized prior to scrcpy attach
-        self.sync_clone_package_for_slot(serial, user_id).await;
-        let (target_uid, _) = self.resolve_account_target(serial, user_id);
-        if target_uid != 0 {
-            let _ = self.adb.shell_async(serial, &["am", "start-user", &target_uid.to_string()]).await;
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        }
-
-        self.set_account_slot_for_device(serial, user_id, slot);
-        let port = self.allocate_port_for_device(serial, user_id);
-        let args = builder::build_instance_args_with_options(
-            serial, user_id, account_name, preset, &video_codec, display_preset, camera_zoom, physical_keyboard, Some(slot), Some(port), &comfort
-        );
-
-        let mut cmd = Command::new(&self.scrcpy_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        if let Some(parent) = self.scrcpy_path.parent() {
-            cmd.current_dir(parent);
-            let srv = parent.join("scrcpy-server");
-            if srv.exists() {
-                cmd.env("SCRCPY_SERVER_PATH", &srv);
-            }
-            let icon = parent.join("scrcpy.png");
-            if icon.exists() {
-                cmd.env("SCRCPY_ICON_PATH", &icon);
-            }
-        }
-        for a in args { cmd.arg(a); }
-        cmd.env("ADB", self.adb.absolute_adb_path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        let mut child: Child = cmd.spawn().with_context(|| format!("Failed to spawn scrcpy for {}", account_name))?;
-        let child_pid_for_exit = child.id();
-        if let Some(pid) = child_pid_for_exit {
-            if let Some(ref tx) = log_tx {
-                let _ = tx.send(format!("[SCRCPY] Processus scrcpy démarré (PID: {}) pour Compte {} ({}) sur {}. Initialisation du flux...", pid, slot, account_name, if serial.is_empty() { "USB" } else { serial })).await;
-            }
-            self.active_device_processes.lock().unwrap_or_else(|p| p.into_inner()).insert((serial.to_string(), user_id), pid);
-            crate::window::placement::register_pid_user(pid, serial, user_id);
-            crate::window::focus::mark_window_registry_dirty();
-            self.assign_to_job(pid);
-        }
-
-        // Exact Win32 Window Layout & Maximization Applicator
-        if let Some(pid) = child_pid_for_exit {
-            let uid = user_id;
-            let acc = account_name.to_string();
-            let ser_for_layout = serial.to_string();
-            tokio::spawn(async move {
-                #[cfg(windows)]
-                {
-                    use windows_sys::Win32::Foundation::HWND;
-                    use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        SetWindowPos, ShowWindow, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE,
-                        SWP_NOZORDER, SWP_SHOWWINDOW,
-                    };
-
-                    if let Some(found_hwnd) = crate::window::focus::wait_visible_hwnd_by_pid(pid, 80).await {
-                        crate::window::focus::register_tracked_window(found_hwnd, pid, false);
-                        let h = found_hwnd as HWND;
-                        let auto_max = crate::window::placement::is_auto_maximize_enabled();
-                        let saved = if crate::window::placement::is_layout_persistence_enabled() {
-                            crate::window::placement::get_placement_for_device_user(&ser_for_layout, uid)
-                                .or_else(|| crate::window::placement::get_placement_for_user(uid))
-                                .or_else(|| crate::window::placement::get_placement_for_account(&acc))
-                        } else {
-                            None
-                        };
-
-                        unsafe {
-                            if auto_max || saved.map(|p| p.is_maximized).unwrap_or(false) {
-                                ShowWindow(h, SW_MAXIMIZE);
-                            } else if let Some(p) = saved {
-                                ShowWindow(h, SW_RESTORE);
-                                SetWindowPos(
-                                    h,
-                                    std::ptr::null_mut(),
-                                    p.x,
-                                    p.y,
-                                    p.width as i32,
-                                    p.height as i32,
-                                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                                );
-                            }
-                        }
-                        crate::window::focus::focus_window(found_hwnd);
-                    }
-                }
-                #[cfg(not(windows))]
-                let _ = (uid, acc, ser_for_layout, pid);
-            });
-        }
-
-        let stdout = child.stdout.take().context("Failed to capture scrcpy stdout")?;
-        let stderr = child.stderr.take();
-        let encoder_unsupported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-        // Stderr monitoring spawned before exit watcher so watcher can await flush without fixed sleep
-        let mgr_err = self.clone();
-        let ser_err = serial.to_string();
-        let tx_err = log_tx.clone();
-        let enc_flag_err = encoder_unsupported.clone();
-        let stderr_handle = stderr.map(|err| {
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(err).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if mgr_err
-                        .check_and_mark_unsupported_encoder(&line, &ser_err, &tx_err)
-                        .await
-                        .is_some()
-                    {
-                        enc_flag_err.store(true, std::sync::atomic::Ordering::Release);
-                    }
-                    mgr_err.handle_scrcpy_output_line(&line, user_id, &ser_err, codec_display, &tx_err, true).await;
-                }
-            })
-        });
-
-        let mgr_out = self.clone();
-        let ser_out = serial.to_string();
-        let tx_out = log_tx.clone();
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                mgr_out.handle_scrcpy_output_line(&line, user_id, &ser_out, codec_display, &tx_out, false).await;
-            }
-        });
-
-        // Process watcher task
-        let dev_act_watch = self.active_device_processes.clone();
-        let dev_disp_watch = self.active_device_displays.clone();
-        let tx_watch = log_tx.clone();
-        let mgr_watch = self.clone();
-        let ser_watch = serial.to_string();
-        let acc_watch = account_name.to_string();
-        let codec_watch = video_codec.clone();
-        let enc_flag_watch = encoder_unsupported;
-        tokio::spawn(async move {
-            let status = child.wait().await;
-            if let Some(pid) = child_pid_for_exit {
-                crate::window::placement::unregister_pid_user(pid);
-                crate::window::focus::mark_window_registry_dirty();
-            }
-            dev_act_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
-            mgr_watch.allocated_device_ports.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
-            dev_disp_watch.lock().unwrap_or_else(|p| p.into_inner()).remove(&(ser_watch.clone(), user_id));
-
-            if let Some(h) = stderr_handle {
-                let _ = tokio::time::timeout(std::time::Duration::from_millis(250), h).await;
-            }
-            let was_user_stopped = mgr_watch
-                .user_stopped_instances
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&(ser_watch.clone(), user_id));
-            let exit_code = status.as_ref().ok().and_then(|s| s.code());
-            if !was_user_stopped
-                && exit_code != Some(0)
-                && codec_watch != "h264"
-                && enc_flag_watch.load(std::sync::atomic::Ordering::Acquire)
-            {
-                let still_connected = ser_watch.is_empty()
-                    || mgr_watch
-                        .adb
-                        .list_devices_async()
-                        .await
-                        .map(|devs| devs.iter().any(|d| d.serial == ser_watch))
-                        .unwrap_or(false);
-                let stopped_now = mgr_watch
-                    .user_stopped_instances
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .contains(&(ser_watch.clone(), user_id));
-                if still_connected
-                    && !stopped_now
-                    && let Ok(()) = Box::pin(mgr_watch.launch_instance_with_slot(
-                        &ser_watch,
-                        user_id,
-                        &acc_watch,
-                        slot,
-                        tx_watch.clone(),
-                    ))
-                    .await
-                {
-                    return;
-                }
-            }
-
-            if let Some(ref tx) = tx_watch {
-                if !was_user_stopped && exit_code != Some(0) {
-                    let clean_name = acc_watch.replace('|', " ");
+            if already_running {
+                if let Some(ref tx) = log_tx {
                     let _ = tx
                         .send(format!(
-                            "[INSTANCE_CRASHED] {}|{}|{}|{}",
-                            ser_watch, user_id, slot, clean_name
+                            "[INFO] Compte {} ({}) est déjà actif. Activation du focus (F{})...",
+                            slot, account_name, slot
+                        ))
+                        .await;
+                    let _ = tx.send(format!("[ACCOUNT_STATE] {} true", user_id)).await;
+                }
+                crate::window::focus_account(slot as u32);
+                return Ok(());
+            }
+
+            let _launch_guard = {
+                if !lock_unpoison(&self.in_flight_launches).insert(instance_key.clone()) {
+                    if let Some(ref tx) = log_tx {
+                        let _ = tx
+                            .send(format!(
+                                "[INFO] Lancement déjà en cours pour Compte {} ({})...",
+                                slot, account_name
+                            ))
+                            .await;
+                    }
+                    return Ok(());
+                }
+                InFlightLaunchGuard {
+                    set: self.in_flight_launches.clone(),
+                    key: instance_key.clone(),
+                }
+            };
+
+            *lock_unpoison(&self.default_serial) = Some(serial.to_string());
+            crate::storage::verify_scrcpy_companions_once()?;
+
+            let preset = *lock_unpoison(&self.preset);
+            let requested_codec = self.get_video_codec();
+            let (effective_codec, fallback_from) =
+                self.resolve_codec_for_device(serial, &requested_codec);
+            let video_codec = effective_codec.to_string();
+            let codec_display = builder::format_codec_label(&video_codec);
+            if let Some(bad_codec) = fallback_from
+                && let Some(ref tx) = log_tx
+            {
+                let dev_label = if serial.is_empty() { "Tablette" } else { serial };
+                let bad_label = if bad_codec == "h265" { "H.265 (HEVC)" } else { "AV1" };
+                let _ = tx
+                    .send(format!(
+                        "[CODEC-AUTO] Cette tablette ({}) ne supporte pas le codec {} : utilisation automatique de H.264.",
+                        dev_label, bad_label
+                    ))
+                    .await;
+            }
+            let display_preset = *lock_unpoison(&self.display_preset);
+            let camera_zoom = *lock_unpoison(&self.camera_zoom);
+            let physical_keyboard = self.is_physical_keyboard_enabled();
+            let comfort = self.get_comfort_options();
+
+            // Terminate only this device's background screen-off keeper process to prevent resource contention,
+            // remembering if the user had explicitly blanked the physical display beforehand (Choix 1).
+            {
+                let ser_key = if serial.is_empty() {
+                    lock_unpoison(&self.default_serial).clone().unwrap_or_default()
+                } else {
+                    serial.to_string()
+                };
+                if !self.is_device_mirror_active(&ser_key)
+                    && self.is_device_screen_off(&ser_key)
+                    && !ser_key.is_empty()
+                {
+                    lock_unpoison(&self.rearm_screen_off_serials).insert(ser_key);
+                }
+                let mut off_guard = lock_unpoison(&self.screen_off_serials);
+                let mut pids_to_stop = Vec::new();
+                if let Some(pid) = off_guard.remove(serial) {
+                    pids_to_stop.push(pid);
+                } else if off_guard.is_empty()
+                    && let Some(pid) = lock_unpoison(&self.screen_off_pid).take()
+                {
+                    pids_to_stop.push(pid);
+                }
+                drop(off_guard);
+                lock_unpoison(&self.allocated_screen_off_ports).remove(serial);
+                let tracked = self.take_process_handles_for_pids(&pids_to_stop);
+                spawn_stop_tracked_headless_pids_gracefully(tracked, 200);
+                lock_unpoison(&self.adb_screen_off_serials).remove(serial);
+            }
+
+            // Ensure device is awake and responsive only for the first instance on this device
+            // (avoids 3 redundant ADB spawns on sibling accounts 2..4).
+            let has_sibling_on_device = {
+                let mut procs = lock_unpoison(&self.active_device_processes);
+                procs.retain(|_, &mut pid| pid != 0 && self.is_tracked_pid_alive(pid));
+                let active_sibling = procs.iter().any(|((s, _), _)| s == serial);
+                let in_flight_sibling = lock_unpoison(&self.in_flight_launches)
+                    .iter()
+                    .any(|(s, uid)| s == serial && *uid != user_id);
+                active_sibling || in_flight_sibling
+            };
+            if !has_sibling_on_device {
+                crate::scrcpy::screen::cancel_pending_power_off(serial);
+                if !self.adb.is_screen_awake(serial).await {
+                    let _ = self.adb.turn_screen_on_hardware(serial).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                crate::scrcpy::screen::capture_prior_stayon_if_unset(&self.adb, serial).await;
+                let _ = self
+                    .adb
+                    .shell_async(
+                        serial,
+                        &["svc", "power", "stayon", "true", ";", "wm", "dismiss-keyguard"],
+                    )
+                    .await;
+            }
+
+            // Ensure non-zero Android user profile is awake and initialized prior to scrcpy attach
+            self.sync_clone_package_for_slot(serial, user_id).await;
+            let (target_uid, target_pkg) = self.resolve_account_target(serial, user_id);
+            self.record_session_target(serial, target_uid, &target_pkg);
+            if target_uid != 0 {
+                let _ = self
+                    .adb
+                    .shell_async(serial, &["am", "start-user", &target_uid.to_string()])
+                    .await;
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+
+            // Multi-VD Audio Conflict Guard: Android REMOTE_SUBMIX/AudioRecord only permits
+            // a single audio capture stream per physical device; sibling virtual displays on the
+            // same device must use `--no-audio` to avoid IllegalStateException / audio dropouts.
+            let mut effective_comfort = comfort.clone();
+            if has_sibling_on_device || self.is_device_mirror_active(serial) {
+                effective_comfort.audio_focus_mode = "off".to_string();
+            }
+
+            self.set_account_slot_for_device(serial, user_id, slot);
+            let port = self.allocate_port_for_device(serial, user_id);
+            let args = builder::build_instance_args_with_options(
+                serial,
+                user_id,
+                account_name,
+                preset,
+                &video_codec,
+                display_preset,
+                camera_zoom,
+                physical_keyboard,
+                Some(slot),
+                Some(port),
+                &effective_comfort,
+            );
+
+            let mut cmd = build_scrcpy_base_command(
+                &self.scrcpy_path,
+                &self.adb.absolute_adb_path(),
+                false,
+            );
+            for a in args {
+                cmd.arg(a);
+            }
+            cmd.env("SDL_MOUSE_AUTO_CAPTURE", "0")
+                .env("SDL_MOUSE_FOCUS_CLICKTHROUGH", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+
+            let mut child: Child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    lock_unpoison(&self.allocated_device_ports)
+                        .remove(&(serial.to_string(), user_id));
+                    return Err(e)
+                        .with_context(|| format!("Failed to spawn scrcpy for {}", account_name));
+                }
+            };
+            let child_pid_for_exit = child.id();
+            if let Some(pid) = child_pid_for_exit {
+                if let Some(ref tx) = log_tx {
+                    let _ = tx
+                        .send(format!(
+                            "[SCRCPY] Processus scrcpy démarré (PID: {}) pour Compte {} ({}) sur {}. Initialisation du flux...",
+                            pid,
+                            slot,
+                            account_name,
+                            if serial.is_empty() { "USB" } else { serial }
                         ))
                         .await;
                 }
-                if !ser_watch.is_empty() {
-                    let _ = tx.send(format!("[DEVICE_ACCOUNT_STATE] {} {} false", ser_watch, user_id)).await;
-                } else {
-                    let _ = tx.send(format!("[SESSION_CLOSED] {}", user_id)).await;
-                }
-                let code_msg = status.map(|s| format!("(Code: {:?})", s.code())).unwrap_or_else(|e| format!(": {}", e));
-                let _ = tx.send(format!("[DTSync] Session terminée pour User {} {}.", user_id, code_msg)).await;
+                self.track_process_handle(pid);
+                lock_unpoison(&self.active_device_processes)
+                    .insert((serial.to_string(), user_id), pid);
+                crate::window::placement::register_pid_user(pid, serial, user_id);
+                crate::window::focus::mark_window_registry_dirty();
+                crate::window::hooks::update_mouse_hook_demand(true);
+                crate::window::preview_dock::notify_preview_dock();
+                self.assign_to_job(pid);
+                spawn_saved_window_layout_task(
+                    pid,
+                    user_id,
+                    account_name.to_string(),
+                    serial.to_string(),
+                );
             }
-            let (any_on_serial, all_procs_empty) = {
-                let procs = dev_act_watch.lock().unwrap_or_else(|p| p.into_inner());
-                let any_on_ser = if ser_watch.is_empty() {
-                    !procs.is_empty()
-                } else {
-                    procs.keys().any(|(s, _)| s == &ser_watch)
-                };
-                (any_on_ser, procs.is_empty())
-            };
-            if !any_on_serial && !mgr_watch.is_device_mirror_active(&ser_watch) {
-                let _ = mgr_watch.power_off_tablet(&ser_watch);
-                if let Some(ref tx) = tx_watch
-                    && all_procs_empty
-                    && !mgr_watch.is_mirror_active()
-                {
-                    let _ = tx.send("[SCREEN_STATE] true".to_string()).await;
-                    let _ = tx.send("[LIVE_FPS] --".to_string()).await;
-                }
-            }
-        });
 
-        Ok(())
+            let stdout = child
+                .stdout
+                .take()
+                .context("Failed to capture scrcpy stdout")?;
+            let stderr = child.stderr.take();
+            let encoder_unsupported =
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+            // Stderr monitoring spawned before exit watcher so watcher can await flush without fixed sleep
+            let stderr_handle = stderr.map(|err| {
+                spawn_scrcpy_stream_reader(
+                    err,
+                    StreamReaderCfg {
+                        mgr: self.clone(),
+                        user_id,
+                        serial: serial.to_string(),
+                        codec_display,
+                        tx: log_tx.clone(),
+                        is_err: true,
+                        encoder_unsupported: Some(encoder_unsupported.clone()),
+                    },
+                )
+            });
+            spawn_scrcpy_stream_reader(
+                stdout,
+                StreamReaderCfg {
+                    mgr: self.clone(),
+                    user_id,
+                    serial: serial.to_string(),
+                    codec_display,
+                    tx: log_tx.clone(),
+                    is_err: false,
+                    encoder_unsupported: None,
+                },
+            );
+
+            // Process watcher task
+            let dev_act_watch = self.active_device_processes.clone();
+            let dev_disp_watch = self.active_device_displays.clone();
+            let tx_watch = log_tx.clone();
+            let mgr_watch = self.clone();
+            let ser_watch = serial.to_string();
+            let acc_watch = account_name.to_string();
+            let codec_watch = video_codec.clone();
+            let enc_flag_watch = encoder_unsupported;
+            let target_uid_watch = target_uid;
+            let target_pkg_watch = target_pkg;
+            tokio::spawn(async move {
+                let status = child.wait().await;
+                if let Some(pid) = child_pid_for_exit {
+                    mgr_watch.remove_process_handle(pid);
+                    crate::window::placement::unregister_pid_user(pid);
+                    crate::window::focus::mark_window_registry_dirty();
+                }
+                let was_current_owner = {
+                    let mut procs = lock_unpoison(&dev_act_watch);
+                    let key = (ser_watch.clone(), user_id);
+                    match child_pid_for_exit {
+                        Some(pid) if procs.get(&key).copied() == Some(pid) => {
+                            procs.remove(&key);
+                            true
+                        }
+                        None => procs.remove(&key).is_some(),
+                        _ => false,
+                    }
+                };
+                if was_current_owner {
+                    lock_unpoison(&mgr_watch.allocated_device_ports)
+                        .remove(&(ser_watch.clone(), user_id));
+                    lock_unpoison(&dev_disp_watch).remove(&(ser_watch.clone(), user_id));
+                }
+                crate::window::hooks::update_mouse_hook_demand(
+                    mgr_watch.has_any_active_instance() || mgr_watch.is_mirror_active(),
+                );
+                crate::window::preview_dock::notify_preview_dock();
+
+                if let Some(h) = stderr_handle {
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(250), h).await;
+                }
+                if !was_current_owner {
+                    return;
+                }
+                let was_user_stopped = lock_unpoison(&mgr_watch.user_stopped_instances)
+                    .remove(&(ser_watch.clone(), user_id));
+                let exit_code = status.as_ref().ok().and_then(|s| s.code());
+                if !was_user_stopped
+                    && exit_code != Some(0)
+                    && codec_watch != "h264"
+                    && enc_flag_watch.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    let still_connected = ser_watch.is_empty()
+                        || mgr_watch
+                            .adb
+                            .list_devices_async()
+                            .await
+                            .map(|devs| devs.iter().any(|d| d.serial == ser_watch))
+                            .unwrap_or(false);
+                    let stopped_now = lock_unpoison(&mgr_watch.user_stopped_instances)
+                        .contains(&(ser_watch.clone(), user_id));
+                    if still_connected
+                        && !stopped_now
+                        && let Ok(()) = Box::pin(mgr_watch.launch_instance_with_slot(
+                            &ser_watch,
+                            user_id,
+                            &acc_watch,
+                            slot,
+                            tx_watch.clone(),
+                        ))
+                        .await
+                    {
+                        return;
+                    }
+                }
+
+                // Force-stop the Android game process when the user closes the window via X / Alt+F4
+                // or after an unrecovered crash so Dofus Touch never lingers invisibly in tablet RAM.
+                if !was_user_stopped
+                    && !ser_watch.is_empty()
+                    && !mgr_watch.get_comfort_options().keep_game_on_close
+                {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(2500),
+                        mgr_watch.adb.stop_package(
+                            &ser_watch,
+                            target_uid_watch,
+                            &target_pkg_watch,
+                        ),
+                    )
+                    .await;
+                }
+
+                if let Some(ref tx) = tx_watch {
+                    if !was_user_stopped && exit_code != Some(0) {
+                        let clean_name = acc_watch.replace('|', " ");
+                        let _ = tx
+                            .send(format!(
+                                "[INSTANCE_CRASHED] {}|{}|{}|{}",
+                                ser_watch, user_id, slot, clean_name
+                            ))
+                            .await;
+                    }
+                    let _ = tx.send(if !ser_watch.is_empty() {
+                        format!("[DEVICE_ACCOUNT_STATE] {} {} false", ser_watch, user_id)
+                    } else {
+                        format!("[SESSION_CLOSED] {}", user_id)
+                    }).await;
+                    let code_msg = status
+                        .map(|s| format!("(Code: {:?})", s.code()))
+                        .unwrap_or_else(|e| format!(": {}", e));
+                    let _ = tx.send(format!("[DTSync] Session terminée pour User {} {}.", user_id, code_msg)).await;
+                }
+                let (any_on_serial, all_procs_empty) = {
+                    let procs = lock_unpoison(&dev_act_watch);
+                    let any_on_ser = if ser_watch.is_empty() {
+                        !procs.is_empty()
+                    } else {
+                        procs.keys().any(|(s, _)| s == &ser_watch)
+                    };
+                    (any_on_ser, procs.is_empty())
+                };
+                if !any_on_serial && !mgr_watch.is_device_mirror_active(&ser_watch) {
+                    let _ = mgr_watch.power_off_tablet(&ser_watch);
+                    if !ser_watch.is_empty() {
+                        let _ = mgr_watch
+                            .adb
+                            .restore_tablet_dnd_if_saved(&ser_watch)
+                            .await;
+                    }
+                    if let Some(ref tx) = tx_watch && all_procs_empty && !mgr_watch.is_mirror_active() {
+                        let _ = tx.send("[SCREEN_STATE] true".to_string()).await;
+                        let _ = tx.send("[LIVE_FPS] --".to_string()).await;
+                    }
+                }
+            });
+
+            Ok(())
         })
     }
 }

@@ -2,7 +2,7 @@ import React from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync, type CameraZoomId } from '../../hooks/useDtsyncIpc';
 import { IconFocusLayout, IconGrid } from '../Icons';
-import { HelpTip, PillSwitchRow } from './SharedControls';
+import { HelpTip, NextLaunchBadge, PillSwitchRow } from './SharedControls';
 import type { DisplayModeId } from '../../types/dtsync';
 
 interface FormatTabProps {
@@ -34,19 +34,30 @@ export const FormatTab: React.FC<FormatTabProps> = ({
     resetPlacements,
     win11ColoredBorders,
     toggleWin11ColoredBorders,
+    livePreviewDock,
+    toggleLivePreviewDock,
+    audioPingGlow,
+    toggleAudioPingGlow,
+    streamerPrivacy,
+    toggleStreamerPrivacy,
+    isolateClipboard,
+    toggleIsolateClipboard,
+    flexDisplay,
+    toggleFlexDisplay,
     mirrorOrientation,
     setMirrorOrientation,
     mirrorCrop,
     setMirrorCrop,
-    gamepadUhid,
-    toggleGamepadUhid,
   } = useDtsync();
 
   return (
     <div id="right-tab-screen" role="tabpanel" aria-labelledby="tab-btn-screen" className="flex flex-col gap-3">
       <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-          {t('format_header', 'Format & Résolution')}
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {t('format_header', 'Format & Résolution')}
+          </span>
+          <NextLaunchBadge />
         </div>
         <div className="grid grid-cols-2 gap-2">
           {(
@@ -105,8 +116,11 @@ export const FormatTab: React.FC<FormatTabProps> = ({
       </div>
 
       <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          {t('zoom_header', "Angle d'Affichage En Jeu")}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {t('zoom_header', "Angle d'Affichage En Jeu")}
+          </span>
+          <NextLaunchBadge />
         </div>
         <div className="grid grid-cols-3 gap-1.5">
           {(
@@ -141,7 +155,7 @@ export const FormatTab: React.FC<FormatTabProps> = ({
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
             {t('persistence_header', 'Mémorisation des Fenêtres')}
           </span>
           <span
@@ -170,6 +184,7 @@ export const FormatTab: React.FC<FormatTabProps> = ({
           checked={isAutoMaximize}
           onToggle={toggleAutoMaximize}
           badgeId="auto-max-badge"
+          nextLaunch
         />
 
         <PillSwitchRow
@@ -181,6 +196,7 @@ export const FormatTab: React.FC<FormatTabProps> = ({
           )}
           checked={isAutoTileAfterLaunch}
           onToggle={toggleAutoTileAfterLaunch}
+          nextLaunch
         />
 
         <PillSwitchRow
@@ -220,38 +236,125 @@ export const FormatTab: React.FC<FormatTabProps> = ({
           </button>
         </div>
 
-        <PillSwitchRow
-          id="btn-toggle-win11-borders"
-          label={t('win11_borders_label', 'Bordures actives Win11')}
-          sublabel={t(
-            'win11_borders_sub',
-            'Colore la bordure du compte actif selon sa classe',
-          )}
-          checked={win11ColoredBorders}
-          onToggle={toggleWin11ColoredBorders}
-          helpId="win11-borders"
-          helpText={t(
-            'tip_win11_borders',
-            'Sur Windows 11, entoure d’une bordure colorée la fenêtre active (sans effet sur Windows 10).',
-          )}
-          openHelpId={openHelpId}
-          onToggleHelp={onToggleHelp}
-        />
+        <div className="rounded-xl bg-[var(--bg-panel)]/70 border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2 mt-1">
+          <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {t('visual_aids_privacy_hdr', 'Aides visuelles & Confidentialité')}
+          </div>
+
+          <PillSwitchRow
+            id="btn-toggle-win11-borders"
+            label={t('win11_borders_label', 'Bordure colorée du compte actif')}
+            sublabel={t(
+              'win11_borders_sub',
+              'Cadre natif coloré autour de la fenêtre active selon sa classe',
+            )}
+            checked={win11ColoredBorders}
+            onToggle={toggleWin11ColoredBorders}
+            helpId="win11-borders"
+            helpText={t(
+              'tip_win11_borders',
+              'Affiche un cadre coloré natif transparent aux clics autour de la fenêtre active (Windows 10 et 11).',
+            )}
+            openHelpId={openHelpId}
+            onToggleHelp={onToggleHelp}
+          />
+
+          <PillSwitchRow
+            id="btn-toggle-live-preview-dock"
+            label={t('live_preview_dock_label', 'Barre de miniatures live (0 % CPU)')}
+            sublabel={t(
+              'live_preview_dock_sub',
+              'Aperçu vidéo en direct des fenêtres ouvertes (optionnel)',
+            )}
+            checked={livePreviewDock}
+            onToggle={toggleLivePreviewDock}
+            helpId="live-preview-dock"
+            helpText={t(
+              'tip_live_preview_dock',
+              'Affiche une barre flottante Windows de miniatures vidéo en direct (DWM GPU, 0 % CPU). Un clic affiche le compte correspondant.',
+            )}
+            openHelpId={openHelpId}
+            onToggleHelp={onToggleHelp}
+          />
+
+          <PillSwitchRow
+            id="btn-toggle-audio-ping-glow"
+            label={t('audio_ping_glow_label', 'Radar sonore tour de jeu')}
+            sublabel={t(
+              'audio_ping_glow_sub',
+              'Halo visuel quand un compte sonne en arrière-plan (requiert Focus Audio actif)',
+            )}
+            checked={audioPingGlow}
+            onToggle={toggleAudioPingGlow}
+            helpId="audio-ping-glow"
+            helpText={t(
+              'tip_audio_ping_glow',
+              'Surveille passivement le mixeur audio Windows (100 % hors-jeu) et illumine la bordure du compte qui sonne en arrière-plan. Activez Focus Audio dans Système pour transférer le son vers le PC.',
+            )}
+            openHelpId={openHelpId}
+            onToggleHelp={onToggleHelp}
+          />
+
+          <PillSwitchRow
+            id="btn-toggle-streamer-privacy"
+            label={t('streamer_privacy_label', 'Mode Confidentialité Stream / Discord')}
+            sublabel={t(
+              'streamer_privacy_sub',
+              'Masque DTSync et les miniatures des partages d’écran OBS / Discord',
+            )}
+            checked={streamerPrivacy}
+            onToggle={toggleStreamerPrivacy}
+            helpId="streamer-privacy"
+            helpText={t(
+              'tip_streamer_privacy',
+              'Utilise la protection native Windows (WDA_EXCLUDEFROMCAPTURE) : DTSync reste visible sur votre écran mais invisible dans vos partages Discord ou captures OBS.',
+            )}
+            openHelpId={openHelpId}
+            onToggleHelp={onToggleHelp}
+          />
+
+          <PillSwitchRow
+            id="btn-toggle-isolate-clipboard"
+            label={t('isolate_clipboard_label', 'Isoler le presse-papiers PC / Android')}
+            sublabel={t(
+              'isolate_clipboard_sub',
+              'Empêche l’envoi automatique du presse-papiers PC vers la tablette',
+            )}
+            checked={isolateClipboard}
+            onToggle={toggleIsolateClipboard}
+            nextLaunch
+          />
+
+          <PillSwitchRow
+            id="btn-toggle-flex-display"
+            label={t('flex_display_label', 'Redimensionnement libre (Flex)')}
+            sublabel={t(
+              'flex_display_sub',
+              'Adapte la résolution Android quand vous redimensionnez la fenêtre',
+            )}
+            checked={flexDisplay}
+            onToggle={toggleFlexDisplay}
+            nextLaunch
+          />
+        </div>
 
         <div className="rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-              {t('mirror_pro_hdr', 'Miroir Pro & Contrôles')}
+              {t('mirror_pro_hdr', 'Miroir Pro (Orientation & Recadrage)')}
             </span>
-            <HelpTip
-              id="mirror-pro"
-              text={t(
-                'tip_mirror_pro',
-                'Verrouille l’orientation, recadre les bandes noires (W:H:X:Y) ou active une manette PC en mode Miroir.',
-              )}
-              openId={openHelpId}
-              onToggle={onToggleHelp}
-            />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <NextLaunchBadge />
+              <HelpTip
+                id="mirror-pro"
+                text={t(
+                  'tip_mirror_pro',
+                  'Verrouille l’orientation ou recadre les bandes noires (W:H:X:Y) en mode Miroir.',
+                )}
+                openId={openHelpId}
+                onToggle={onToggleHelp}
+              />
+            </div>
           </div>
           {openHelpId === 'mirror-pro' && (
             <div
@@ -260,7 +363,7 @@ export const FormatTab: React.FC<FormatTabProps> = ({
             >
               {t(
                 'tip_mirror_pro',
-                'Verrouille l’orientation, recadre les bandes noires (W:H:X:Y) ou active une manette PC en mode Miroir.',
+                'Verrouille l’orientation ou recadre les bandes noires (W:H:X:Y) en mode Miroir.',
               )}
             </div>
           )}
@@ -279,9 +382,9 @@ export const FormatTab: React.FC<FormatTabProps> = ({
                 className="w-full h-8 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] cursor-pointer"
               >
                 <option value="">{t('mirror_orient_auto', 'Libre (Auto)')}</option>
-                <option value="@90">@90° (Verrouillé)</option>
-                <option value="@180">@180° (Verrouillé)</option>
-                <option value="@270">@270° (Verrouillé)</option>
+                <option value="@90">@90° ({t('mirror_orient_locked', 'Verrouillé')})</option>
+                <option value="@180">@180° ({t('mirror_orient_locked', 'Verrouillé')})</option>
+                <option value="@270">@270° ({t('mirror_orient_locked', 'Verrouillé')})</option>
                 <option value="0">0°</option>
                 <option value="90">90°</option>
                 <option value="180">180°</option>
@@ -308,17 +411,6 @@ export const FormatTab: React.FC<FormatTabProps> = ({
               />
             </div>
           </div>
-
-          <PillSwitchRow
-            id="btn-toggle-gamepad-uhid"
-            label={t('gamepad_uhid_label', 'Manette UHID')}
-            sublabel={t(
-              'gamepad_uhid_sub',
-              'Relais manette USB/Bluetooth natif vers Android',
-            )}
-            checked={gamepadUhid}
-            onToggle={toggleGamepadUhid}
-          />
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
-import { HelpTip, PillSwitchRow } from './SharedControls';
+import { HelpTip, NextLaunchBadge, PillSwitchRow } from './SharedControls';
 import type { DisplayModeId, QualityPresetId } from '../../types/dtsync';
 
 function bitrateMbpsFor(preset: QualityPresetId, displayMode: DisplayModeId): string {
@@ -89,6 +89,8 @@ export const QualityTab: React.FC<QualityTabProps> = ({
     toggleLowLatencyIdr,
     renderDriverD3d11,
     toggleRenderDriverD3d11,
+    lowLatencyEncoder,
+    toggleLowLatencyEncoder,
   } = useDtsync();
 
   const activeCodecText =
@@ -98,45 +100,53 @@ export const QualityTab: React.FC<QualityTabProps> = ({
   return (
     <div id="right-tab-quality" role="tabpanel" aria-labelledby="tab-btn-quality" className="flex flex-col gap-3">
       <div>
-        <div className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
-          {t('codec_header', 'Codec Vidéo')}
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {t('codec_header', 'Codec Vidéo')}
+          </span>
+          <NextLaunchBadge />
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {CODEC_CARDS.map((card) => (
-            <div key={card.id} className="relative">
-              <button
-                id={`codec-${card.id}`}
-                type="button"
-                onClick={() => {
-                  onClearPreset();
-                  selectCodec(card.id);
-                }}
-                className={`w-full h-full p-2 pr-7 rounded-lg border text-left cursor-pointer transition-colors ${
-                  videoCodec === card.id
-                    ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                    : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
-                }`}
-              >
-                <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
-                  {card.title}
-                </div>
-                <div className="text-[10.5px] font-medium text-[var(--accent)] mt-0.5 leading-tight">
-                  {t(card.hintKey, card.hintFallback)}
-                </div>
-                <div className="text-[10.5px] text-[var(--text-secondary)] leading-tight">
-                  {t(card.subKey, card.subFallback)}
-                </div>
-              </button>
-              <div className="absolute top-2 right-2">
-                <HelpTip
+        <div className="flex flex-col gap-1.5">
+          {CODEC_CARDS.map((card) => {
+            const active = videoCodec === card.id;
+            return (
+              <div key={card.id} className="relative">
+                <button
                   id={`codec-${card.id}`}
-                  text={t(card.tipKey, card.tipFallback)}
-                  openId={openHelpId}
-                  onToggle={onToggleHelp}
-                />
+                  type="button"
+                  onClick={() => {
+                    onClearPreset();
+                    selectCodec(card.id);
+                  }}
+                  className={`w-full py-2 px-2.5 pr-9 rounded-lg border text-left cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      {card.title}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]">
+                      {t(card.hintKey, card.hintFallback)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                    {t(card.subKey, card.subFallback)}
+                  </div>
+                </button>
+                <div className="absolute top-2 right-2">
+                  <HelpTip
+                    id={`codec-${card.id}`}
+                    text={t(card.tipKey, card.tipFallback)}
+                    openId={openHelpId}
+                    onToggle={onToggleHelp}
+                  />
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {activeCodecMeta && (
           <div
@@ -149,8 +159,11 @@ export const QualityTab: React.FC<QualityTabProps> = ({
       </div>
 
       <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-          {t('fluidity_header', 'Profils de Fluidité')}
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {t('fluidity_header', 'Profils de Fluidité')}
+          </span>
+          <NextLaunchBadge />
         </div>
         <div className="flex flex-col gap-1.5">
           {(
@@ -219,6 +232,7 @@ export const QualityTab: React.FC<QualityTabProps> = ({
           )}
           checked={autoUsbWifiCodec}
           onToggle={toggleAutoUsbWifiCodec}
+          nextLaunch
           helpId="auto-codec"
           helpText={t(
             'tip_auto_codec',
@@ -237,6 +251,7 @@ export const QualityTab: React.FC<QualityTabProps> = ({
           )}
           checked={lowLatencyIdr}
           onToggle={toggleLowLatencyIdr}
+          nextLaunch
           helpId="low-latency-idr"
           helpText={t(
             'tip_low_latency_idr',
@@ -248,13 +263,14 @@ export const QualityTab: React.FC<QualityTabProps> = ({
 
         <PillSwitchRow
           id="btn-toggle-render-d3d11"
-          label={t('render_d3d11_label', 'Rendu Direct3D')}
+          label={t('render_d3d11_label', 'Décodage GPU Direct3D 11')}
           sublabel={t(
             'render_d3d11_sub',
-            'Accélération vidéo matérielle sous Windows',
+            'Décodage matériel D3D11VA zéro-copie sur la carte graphique PC',
           )}
           checked={renderDriverD3d11}
           onToggle={toggleRenderDriverD3d11}
+          nextLaunch
           helpId="render-d3d11"
           helpText={t(
             'tip_render_d3d11',
@@ -262,6 +278,18 @@ export const QualityTab: React.FC<QualityTabProps> = ({
           )}
           openHelpId={openHelpId}
           onToggleHelp={onToggleHelp}
+        />
+
+        <PillSwitchRow
+          id="btn-toggle-low-latency-encoder"
+          label={t('low_latency_enc_label', 'Encodeur faible latence (MediaTek)')}
+          sublabel={t(
+            'low_latency_enc_sub',
+            'Active low-latency=1 sur puces Android 14+ compatibles (optionnel)',
+          )}
+          checked={lowLatencyEncoder}
+          onToggle={toggleLowLatencyEncoder}
+          nextLaunch
         />
       </div>
     </div>

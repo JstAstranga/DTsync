@@ -1,75 +1,17 @@
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use tokio::time::{sleep, Duration};
 use super::users::{parse_users, AndroidUserAccount, DetectedAccountStatus};
 use super::AdbClient;
 
-static PENDING_PP_LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct PendingPlayProtectState {
-    prev_verify: Option<String>,
-    prev_consent: Option<String>,
+pub fn record_pending_play_protect(serial: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
+    super::recovery::record_play_protect(serial, prev_verify, prev_consent);
 }
 
-fn pending_play_protect_path() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    std::env::var("LOCALAPPDATA")
-        .ok()
-        .map(|d| PathBuf::from(d).join("DTSync").join("pending_play_protect.json"))
-}
-
-fn record_pending_play_protect(serial: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
-    if serial.is_empty() {
-        return;
-    }
-    let Some(path) = pending_play_protect_path() else {
-        return;
-    };
-    let _g = PENDING_PP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut map: HashMap<String, PendingPlayProtectState> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    map.insert(
-        serial.to_string(),
-        PendingPlayProtectState {
-            prev_verify: prev_verify.map(str::to_string),
-            prev_consent: prev_consent.map(str::to_string),
-        },
-    );
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let _ = crate::storage::atomic_write_str(&path, &json);
-    }
-}
-
-fn clear_pending_play_protect(serial: &str) {
-    let Some(path) = pending_play_protect_path() else {
-        return;
-    };
-    let _g = PENDING_PP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    if !path.exists() {
-        return;
-    }
-    let mut map: HashMap<String, PendingPlayProtectState> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    if map.remove(serial).is_some() {
-        if map.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else if let Ok(json) = serde_json::to_string_pretty(&map) {
-            let _ = crate::storage::atomic_write_str(&path, &json);
-        }
-    }
+pub fn clear_pending_play_protect(serial: &str) {
+    super::recovery::clear_play_protect(serial);
 }
 
 impl AdbClient {
@@ -191,10 +133,6 @@ impl AdbClient {
         Ok(count)
     }
 
-    pub async fn whitelist_battery_optimization(&self, serial: &str) -> Result<usize> {
-        self.set_battery_optimization_whitelist(serial, true).await
-    }
-
     pub async fn get_installed_dtsync_packages(&self, serial: &str) -> Vec<String> {
         let mut pkgs = Vec::new();
         if let Ok(out) = self
@@ -213,6 +151,9 @@ impl AdbClient {
     }
 
     pub async fn is_package_installed(&self, serial: &str, user_id: u32, package: &str) -> bool {
+        if super::validate_package_name(package).is_err() {
+            return false;
+        }
         let user_str = user_id.to_string();
         if let Ok(out) = self.shell_async(serial, &["pm", "list", "packages", "--user", &user_str, package]).await {
             parse_package_installed_output(&out, package)
@@ -221,123 +162,40 @@ impl AdbClient {
         }
     }
 
-    pub async fn install_existing_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+    pub async fn install_existing_package_with_tcp_addr(
+        &self,
+        tcp_addr: &str,
+        serial: &str,
+        user_id: u32,
+        package: &str,
+    ) -> Result<String> {
+        super::validate_package_name(package)?;
         let user_str = user_id.to_string();
-        let out = self.shell_async(serial, &["pm", "install-existing", "--user", &user_str, package]).await?;
-        if out.contains("Error:") || out.contains("Exception") {
-            anyhow::bail!("pm install-existing failed for user {} pkg {}: {}", user_id, package, out.trim());
+        let out = self
+            .shell_with_tcp_addr_or_fallback(
+                tcp_addr,
+                serial,
+                &["pm", "install-existing", "--user", &user_str, package],
+            )
+            .await?;
+        if super::shell_output_has_error(&out) {
+            anyhow::bail!(
+                "pm install-existing failed for user {} pkg {}: {}",
+                user_id,
+                package,
+                out.trim()
+            );
         }
         Ok(out)
     }
 
-    pub async fn install_existing_dofus(&self, serial: &str, user_id: u32) -> Result<String> {
-        self.install_existing_package(serial, user_id, "com.ankama.dofustouch").await
+    pub async fn install_existing_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+        self.install_existing_package_with_tcp_addr(super::ADB_TCP_ADDR, serial, user_id, package)
+            .await
     }
 
-    pub async fn create_and_install_clone(&self, serial: &str) -> Result<u32> {
-        // 1. Check if a clone profile already exists
-        let pm_out = self.shell_async(serial, &["pm", "list", "users"]).await.unwrap_or_default();
-        let raw_users = super::users::parse_raw_users(&pm_out);
-
-        let secondary_user = raw_users.iter().find(|u| {
-            u.id != 0
-                && ((u.flags & 0x00000020) != 0
-                    || u.id == 10
-                    || u.raw_name.to_lowercase().contains("work"))
-        });
-
-        let existing_clone = raw_users.iter().find(|u| {
-            u.id != 0
-                && secondary_user.map(|i| i.id != u.id).unwrap_or(true)
-                && (u.id == 999
-                    || u.id == 13
-                    || (u.flags & 0x00001000) != 0
-                    || u.raw_name.to_lowercase().contains("dual")
-                    || u.raw_name.to_lowercase().contains("clone")
-                    || u.raw_name.to_lowercase().contains("twin")
-                    || u.raw_name.to_lowercase().contains("parallel"))
-        });
-
-        if let Some(cu) = existing_clone {
-            let user_id = cu.id;
-            let user_str = user_id.to_string();
-            let _ = self.shell_async(serial, &["am", "start-user", &user_str]).await;
-            if !self.is_package_installed(serial, user_id, "com.ankama.dofustouch").await {
-                self.install_existing_package(serial, user_id, "com.ankama.dofustouch").await?;
-            }
-            return Ok(user_id);
-        }
-
-        // 2. Attempt creation of clone profile via standard Android ADB commands (cmd package first, then pm fallback)
-        let create_res = self.shell_async(
-            serial,
-            &[
-                "cmd", "package", "create-user",
-                "--profileOf", "0",
-                "--user-type", "android.os.usertype.profile.CLONE",
-                "Clone",
-            ],
-        ).await;
-
-        let out_str = match create_res {
-            Ok(ref s) if s.contains("created user id") || s.contains("Success") => s.clone(),
-            _ => {
-                self.shell_async(
-                    serial,
-                    &[
-                        "pm", "create-user",
-                        "--profileOf", "0",
-                        "--userType", "android.os.usertype.profile.CLONE",
-                        "Clone",
-                    ],
-                ).await.unwrap_or_else(|e| e.to_string())
-            }
-        };
-
-        if out_str.contains("SecurityException") && (out_str.contains("MANAGE_USERS") || out_str.contains("permission")) {
-            anyhow::bail!(
-                "Erreur de sécurité Xiaomi/MIUI : veuillez activer 'Débogage USB (paramètres de sécurité)' dans les Options pour les développeurs pour autoriser la création de profils."
-            );
-        }
-
-        if out_str.to_lowercase().contains("knox") || out_str.contains("SecurityException: Knox") {
-            anyhow::bail!(
-                "Restriction Knox : Samsung One UI bloque la création de profils secondaires via ADB."
-            );
-        }
-
-        let created_user_id = if let Some(id) = parse_created_user_id(&out_str) {
-            id
-        } else {
-            let new_pm_out = self.shell_async(serial, &["pm", "list", "users"]).await.unwrap_or_default();
-            let new_users = super::users::parse_raw_users(&new_pm_out);
-            let newly_created = new_users.into_iter().find(|u| {
-                u.id != 0
-                    && secondary_user.map(|i| i.id != u.id).unwrap_or(true)
-                    && !raw_users.iter().any(|old| old.id == u.id)
-            });
-
-            if let Some(nu) = newly_created {
-                nu.id
-            } else {
-                anyhow::bail!("Échec de création du profil clone: {}", out_str.trim());
-            }
-        };
-
-        // 3. Initialize/wake user in background
-        let user_str = created_user_id.to_string();
-        let _ = self.shell_async(serial, &["am", "start-user", &user_str]).await;
-
-        // 4. Install Dofus Touch in the newly created clone profile
-        let install_res = self.install_existing_package(serial, created_user_id, "com.ankama.dofustouch").await;
-        if let Err(e) = install_res {
-            anyhow::bail!(
-                "Profil clone {} créé avec succès, mais échec de l'activation du jeu: {}",
-                created_user_id, e
-            );
-        }
-
-        Ok(created_user_id)
+    pub async fn install_existing_dofus(&self, serial: &str, user_id: u32) -> Result<String> {
+        self.install_existing_package(serial, user_id, "com.ankama.dofustouch").await
     }
 
     pub async fn install_apk_file(&self, serial: &str, apk_path: &Path) -> Result<String> {
@@ -373,8 +231,12 @@ impl AdbClient {
                 let pv = self.prev_verify.clone();
                 let pc = self.prev_consent.clone();
                 let restore = move || {
+                    if super::verify_adb_before_spawn().is_err() {
+                        return;
+                    }
                     let run_setting = |key: &str, val: Option<&str>| -> bool {
                         let mut c = std::process::Command::new(&adb);
+                        super::configure_adb_sync_cmd(&mut c, false);
                         if !ser.is_empty() {
                             c.args(["-s", &ser]);
                         }
@@ -439,7 +301,7 @@ impl AdbClient {
             ("package_verifier_user_consent", prev_consent),
         ] {
             let args = play_protect_restore_args(key, prev);
-            if self.shell_async(serial, &args).await.is_err() {
+            if self.shell_checked_async(serial, &args).await.is_err() {
                 all_ok = false;
             }
         }
@@ -447,36 +309,24 @@ impl AdbClient {
     }
 
     pub async fn recover_pending_play_protect(&self, serial: &str) -> bool {
-        let Some(path) = pending_play_protect_path() else {
+        let Some(st) = super::recovery::get_play_protect(serial) else {
             return false;
         };
-        if !path.exists() {
-            return false;
+        let ok = self
+            .restore_play_protect_settings(
+                serial,
+                st.prev_verify.as_deref(),
+                st.prev_consent.as_deref(),
+            )
+            .await;
+        if ok {
+            clear_pending_play_protect(serial);
         }
-        let pending = {
-            let _g = PENDING_PP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-            std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<HashMap<String, PendingPlayProtectState>>(&s).ok())
-                .and_then(|mut map| map.remove(serial))
-        };
-        if let Some(st) = pending {
-            let ok = self
-                .restore_play_protect_settings(
-                    serial,
-                    st.prev_verify.as_deref(),
-                    st.prev_consent.as_deref(),
-                )
-                .await;
-            if ok {
-                clear_pending_play_protect(serial);
-            }
-            return ok;
-        }
-        false
+        ok
     }
 
     pub async fn uninstall_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+        super::validate_package_name(package)?;
         let user_str = user_id.to_string();
         let out = self.shell_async(serial, &["pm", "uninstall", "--user", &user_str, package]).await?;
         if out.contains("Failure") || out.contains("Error") {
@@ -495,14 +345,14 @@ impl AdbClient {
 
     pub async fn set_auto_rotation(&self, serial: &str, enabled: bool) -> Result<()> {
         let val = if enabled { "1" } else { "0" };
-        self.shell_async(serial, &["settings", "put", "system", "accelerometer_rotation", val]).await?;
+        self.shell_checked_async(serial, &["settings", "put", "system", "accelerometer_rotation", val]).await?;
         Ok(())
     }
 
     pub async fn rotate_screen(&self, serial: &str, rotation: u32) -> Result<()> {
         let rot_str = rotation.to_string();
-        let _ = self.shell_async(serial, &["settings", "put", "system", "accelerometer_rotation", "0"]).await;
-        self.shell_async(serial, &["settings", "put", "system", "user_rotation", &rot_str]).await?;
+        let _ = self.shell_checked_async(serial, &["settings", "put", "system", "accelerometer_rotation", "0"]).await;
+        self.shell_checked_async(serial, &["settings", "put", "system", "user_rotation", &rot_str]).await?;
         Ok(())
     }
 
@@ -515,6 +365,9 @@ impl AdbClient {
     }
 
     pub async fn resolve_launch_activity_for_package(&self, serial: &str, user_id: u32, package: &str) -> String {
+        if super::validate_package_name(package).is_err() {
+            return String::new();
+        }
         type LaunchActivityMap = HashMap<(String, u32, String), String>;
         static LAUNCH_ACTIVITY_CACHE: std::sync::OnceLock<Mutex<LaunchActivityMap>> =
             std::sync::OnceLock::new();
@@ -541,7 +394,13 @@ impl AdbClient {
         ).await {
             for line in out.lines() {
                 let line = line.trim();
-                if line.contains('/') && !line.starts_with("priority=") {
+                if line.contains('/')
+                    && !line.starts_with("priority=")
+                    && line.len() <= 200
+                    && line
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+                {
                     let resolved = line.to_string();
                     cache
                         .lock()
@@ -565,6 +424,7 @@ impl AdbClient {
     }
 
     pub async fn launch_package(&self, serial: &str, user_id: u32, display_id: Option<u32>, package: &str) -> Result<()> {
+        super::validate_package_name(package)?;
         let user_str = user_id.to_string();
 
         // Ensure device is awake and keyguard is dismissed when launching without an already-prepared virtual display
@@ -668,28 +528,42 @@ impl AdbClient {
         Ok(())
     }
 
-    pub async fn launch_dofus(&self, serial: &str, user_id: u32, display_id: Option<u32>) -> Result<()> {
-        self.launch_package(serial, user_id, display_id, "com.ankama.dofustouch").await
-    }
-
     pub async fn stop_package(&self, serial: &str, user_id: u32, package: &str) -> Result<()> {
+        super::validate_package_name(package)?;
         let user_str = user_id.to_string();
-        self.shell_async(serial, &["am", "force-stop", "--user", &user_str, package]).await?;
+        self.shell_checked_async(serial, &["am", "force-stop", "--user", &user_str, package]).await?;
         Ok(())
     }
 
-    pub async fn stop_dofus(&self, serial: &str, user_id: u32) -> Result<()> {
-        self.stop_package(serial, user_id, "com.ankama.dofustouch").await
+    /// Force-stops multiple `(user_id, package)` targets in a single batched `adb shell` call
+    /// so closing 3-4 accounts or disconnecting over Wi-Fi finishes in one round-trip.
+    pub async fn stop_packages_batch(&self, serial: &str, targets: &[(u32, String)]) -> Result<usize> {
+        let mut seen = std::collections::HashSet::new();
+        let mut cmds = Vec::new();
+        for (uid, pkg) in targets {
+            let clean = pkg.trim();
+            if clean.is_empty()
+                || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+            {
+                continue;
+            }
+            if seen.insert((*uid, clean.to_string())) {
+                cmds.push(format!("am force-stop --user {} {} 2>/dev/null", uid, clean));
+            }
+        }
+        if cmds.is_empty() {
+            return Ok(0);
+        }
+        let batch = format!("{}; true", cmds.join("; "));
+        let _ = self.shell_async(serial, &[&batch]).await;
+        Ok(cmds.len())
     }
 
     pub fn stop_package_sync(&self, serial: &str, user_id: u32, package: &str) -> Result<()> {
+        super::validate_package_name(package)?;
         let user_str = user_id.to_string();
         let _ = self.shell(serial, &["am", "force-stop", "--user", &user_str, package]);
         Ok(())
-    }
-
-    pub fn stop_dofus_sync(&self, serial: &str, user_id: u32) -> Result<()> {
-        self.stop_package_sync(serial, user_id, "com.ankama.dofustouch")
     }
 }
 
@@ -732,7 +606,7 @@ pub fn parse_created_user_id(output: &str) -> Option<u32> {
         let trimmed = line.trim();
         let lower = trimmed.to_lowercase();
         if let Some(pos) = lower.find("created user id") {
-            let rest = trimmed[pos + "created user id".len()..].trim();
+            let rest = lower[pos + "created user id".len()..].trim();
             let rest = rest.strip_prefix(':').unwrap_or(rest).trim();
             let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(id) = num_str.parse::<u32>() {

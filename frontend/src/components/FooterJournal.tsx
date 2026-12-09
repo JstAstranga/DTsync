@@ -3,7 +3,8 @@ import { useI18n } from './I18nProvider';
 import { translateLogMessage } from '../i18n/logTranslator';
 import { useDtsyncLogs } from '../hooks/useDtsyncIpc';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { IconCopy, IconDownload, IconSearch, IconTrash } from './Icons';
+import { downloadTextFile } from '../utils/devices';
+import { IconChevronDown, IconCopy, IconDownload, IconSearch, IconTrash } from './Icons';
 import type { LangCode, LogCategory, LogEntry } from '../types/dtsync';
 
 const JournalLogRow: React.FC<{
@@ -43,6 +44,8 @@ export const FooterJournal: React.FC = () => {
   const draggingRef = useRef(false);
   const startYRef = useRef(0);
   const startHeightRef = useRef(logsHeight);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
 
   const visibleLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -65,7 +68,24 @@ export const FooterJournal: React.FC = () => {
 
   const lastLog = logs[logs.length - 1] ?? null;
 
+  const handleLogScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distFromBottom <= 24;
+  };
+
   useEffect(() => {
+    if (!isLogsOpen || !stickToBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [visibleLogs, isLogsOpen]);
+
+  const startResizeDrag = (clientY: number) => {
+    draggingRef.current = true;
+    startYRef.current = clientY;
+    startHeightRef.current = logsHeight;
     const onMouseMove = (e: MouseEvent) => {
       if (!draggingRef.current) return;
       const delta = startYRef.current - e.clientY;
@@ -73,14 +93,12 @@ export const FooterJournal: React.FC = () => {
     };
     const onMouseUp = () => {
       draggingRef.current = false;
-    };
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-    return () => {
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [setLogsHeight]);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
 
   const handleCopyLogs = async () => {
     const text = visibleLogs
@@ -98,15 +116,10 @@ export const FooterJournal: React.FC = () => {
     const text = visibleLogs
       .map((l) => `[${l.time}] [${l.tag}] ${translateLogMessage(l.text, lang, technicalMode)}`)
       .join('\n');
-    const blob = new Blob([text || t('log_no_events', 'Aucun événement')], {
-      type: 'text/plain;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `dtsync-journal-${new Date().toISOString().slice(0, 10)}.log`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadTextFile(
+      `dtsync-journal-${new Date().toISOString().slice(0, 10)}.log`,
+      text || t('log_no_events', 'Aucun événement'),
+    );
     showToast(t('toast_log_exported', 'Fichier journal téléchargé.'), 'success');
   };
 
@@ -117,16 +130,14 @@ export const FooterJournal: React.FC = () => {
           id="footer-resizer"
           role="separator"
           aria-orientation="horizontal"
-          aria-label="Redimensionner le journal"
+          aria-label={t('resizer_journal_aria', 'Redimensionner le journal')}
           aria-valuenow={logsHeight}
           aria-valuemin={120}
           aria-valuemax={520}
           tabIndex={0}
           className="footer-resizer"
           onMouseDown={(e) => {
-            draggingRef.current = true;
-            startYRef.current = e.clientY;
-            startHeightRef.current = logsHeight;
+            startResizeDrag(e.clientY);
           }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp') {
@@ -163,7 +174,7 @@ export const FooterJournal: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                className={`min-h-[24px] px-2.5 py-0.5 rounded text-[12px] font-medium cursor-pointer transition-colors ${
                   filter === tab.id
                     ? 'bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border-subtle)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent'
@@ -223,7 +234,7 @@ export const FooterJournal: React.FC = () => {
             <button
               type="button"
               onClick={clearLogs}
-              className="h-6 px-2 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-300 flex items-center gap-1 cursor-pointer"
+              className="h-6 px-2 rounded text-[11px] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--status-err)] flex items-center gap-1 cursor-pointer"
             >
               <IconTrash size={11} />
               <span>{t('log_clear_btn', 'Vider')}</span>
@@ -231,7 +242,11 @@ export const FooterJournal: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3.5 py-2 font-mono text-[12px] flex flex-col gap-1">
+        <div
+          ref={scrollRef}
+          onScroll={handleLogScroll}
+          className="flex-1 overflow-y-auto px-3.5 py-2 font-mono text-[12px] flex flex-col gap-1"
+        >
           {visibleLogs.length === 0 ? (
             <div className="text-[var(--text-muted)] py-4 text-center font-sans">
               {t('log_empty_msg', 'Aucun événement enregistré.')}
@@ -270,8 +285,8 @@ export const FooterJournal: React.FC = () => {
           <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">
             {logs.length}
           </span>
-          <span aria-hidden="true" className="text-[11px] text-[var(--text-muted)] px-1">
-            {isLogsOpen ? '▾' : '▴'}
+          <span aria-hidden="true" className="text-[var(--text-muted)] px-1 inline-flex items-center">
+            <IconChevronDown size={12} className={`transition-transform duration-150 ${isLogsOpen ? '' : 'rotate-180'}`} />
           </span>
         </div>
       </div>

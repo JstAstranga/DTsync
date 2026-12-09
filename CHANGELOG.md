@@ -2,6 +2,14 @@
 
 All notable changes to **DTSync** are documented in this file.
 
+## [1.3.0] - 2026-12-04
+
+### Fixed
+- **scrcpy Ports, Mirror & Recording**: Protected uncommitted scrcpy/mirror/screen-off port allocations with a 15s reservation TTL during concurrent launches; verified exact PID ownership in scrcpy & mirror exit watchers; skipped redundant tablet wakeups when manually relaunching mirror; restored `svc power stayon` atomically; drained `spawn_child_reaper` stderr without blocking; stopped headless MKV recordings gracefully via `CTRL_C_EVENT`/`CTRL_BREAK_EVENT` so MP4/MKV headers finalize; bypassed PNG roundtrip on clipboard screenshots (`BGRA -> CF_DIB`); and preserved `-d` display targeting on screenshots.
+- **ADB Polling & Cloner Reliability**: Kept USB paused devices paused instead of overriding `active_serial`; cleared `tracked_connected_serials` on disconnect; enabled background Wi-Fi `auto_connect` even when another tablet is already connected over USB (skipping already connected endpoints with bounded semaphore concurrency); re-resolved `active_serial` and `vitals` after `DeviceDeduplicator`; debounced `MultiDevicesList("[]")` on single-tick glitches; retried incomplete `get_device_info` fallbacks; preserved secondary identical-model mDNS tablets; scanned all `/sys/class/power_supply/*/online` entries for USB-PD charging; fixed APK clone User 0 updates (`uid < 10`); fixed checked integer offsets and 4-byte `style_pad` in AXML binary XML patching; and eliminated stray `"java"`/`"explorer.exe"` CWD lookups.
+- **Security, IPC & Test Isolation**: Added WebView2 navigation/new-window guards, strict CSP `<meta>` tag, 256 KB IPC payload cap, Ankama domain allowlist for Almanax icons, full IPC validation across `serial`/`device_serial`/`endpoint`/`ip`/`teams`, immediate QR pairing loop cancellation on abort, hotkey reload on settings import, and full temp-directory isolation (`dtsync_config_path`, `saved_devices.json`, `last_wifi_ip.txt`) so unit tests never touch user AppData.
+- **Win32 Focus, Mini-HUD & UI/A11y**: Fixed `PIP_SAVED_RECTS` against minimized `-32000` rects and restored iconic windows before PiP; preserved iconic/foreground state during taskbar reordering; scoped multi-tablet `window_placements.json` keys so shared `user_0` windows never thrash; added native compact floating window resize + `<RecordingPill>` in Mini-HUD mode; eliminated duplicate/premature screenshot toasts and keystroke fan-out from Wi-Fi modal inputs; fixed warm Auto USB/Wi-Fi codec switching and disconnected `deviceSourceFilter` resets; kept game timers alerting across right-panel tab switches; fixed `[SUCCESS]` log parsing and clipboard log translations; improved `nord-frost` WCAG AA contrast and `<1280px` panel sizing; and completed FR/EN/ES localization.
+
 ## [1.2.0] - 2026-11-30
 
 ### Performance & Event-Driven Engine

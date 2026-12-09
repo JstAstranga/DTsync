@@ -73,6 +73,7 @@ foreach ($toolFile in $requiredTools) {
 
 $jreSrc = Join-Path $toolsSrc "jre"
 $jreJavaExe = Join-Path $jreSrc "bin\java.exe"
+$jreKeytoolExe = Join-Path $jreSrc "bin\keytool.exe"
 if (-not (Test-Path $jreJavaExe)) {
     $jlinkCmd = Get-Command "jlink.exe" -ErrorAction SilentlyContinue
     if (-not $jlinkCmd) {
@@ -88,6 +89,25 @@ if (-not (Test-Path $jreJavaExe)) {
         throw "Failed to generate portable JRE via jlink"
     }
 }
+if (-not (Test-Path $jreKeytoolExe)) {
+    throw "Missing required portable keytool at $jreKeytoolExe"
+}
+
+function Write-ToolsManifest {
+    param([string]$ToolsDir)
+    $resolvedRoot = (Resolve-Path $ToolsDir).Path
+    $manifestPath = Join-Path $resolvedRoot "manifest.sha256"
+    $files = Get-ChildItem -Path $resolvedRoot -Recurse -File | Where-Object {
+        $_.FullName -ne $manifestPath
+    } | Sort-Object { $_.FullName.Substring($resolvedRoot.Length + 1).Replace('\', '/') }
+    $lines = foreach ($f in $files) {
+        $rel = $f.FullName.Substring($resolvedRoot.Length + 1).Replace('\', '/')
+        $hashHex = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hashHex *$rel"
+    }
+    $content = ($lines -join "`n") + "`n"
+    [System.IO.File]::WriteAllText($manifestPath, $content, [System.Text.UTF8Encoding]::new($false))
+}
 
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
@@ -99,7 +119,9 @@ $stalePaths = @(
     (Join-Path $dist "DTSync-V1.0 Portable.zip"),
     (Join-Path $dist "DTSync-Portable-v1.0.zip"),
     (Join-Path $dist "DTSync-Portable-v1.0.1.zip"),
-    (Join-Path $dist "DTSync-Portable-v0.1.0.zip")
+    (Join-Path $dist "DTSync-Portable-v0.1.0.zip"),
+    (Join-Path $dist "DTSync-Portable-v1.3.0.zip"),
+    (Join-Path $dist "DTSync-Portable-v1.4.0.zip")
 )
 foreach ($stale in $stalePaths) {
     if (Test-Path $stale) {
@@ -162,6 +184,7 @@ $toolsReadme = Join-Path $toolsSrc "README.md"
 if (Test-Path $toolsReadme) {
     Copy-Item $toolsReadme (Join-Path $stagingTools "README.md") -Force
 }
+Write-ToolsManifest -ToolsDir $stagingTools
 $licenseFile = Join-Path $root "LICENSE"
 if (Test-Path $licenseFile) {
     Copy-Item $licenseFile (Join-Path $staging "LICENSE") -Force
@@ -231,6 +254,10 @@ if ($needsJreSync) {
     if (Test-Path $portableJre) { Remove-Item $portableJre -Recurse -Force -ErrorAction SilentlyContinue }
     Copy-Item $jreSrc $portableJre -Recurse -Force
 }
+if (Test-Path $toolsReadme) {
+    Copy-Item $toolsReadme (Join-Path $portableTools "README.md") -Force
+}
+Write-ToolsManifest -ToolsDir $portableTools
 [System.IO.File]::WriteAllText((Join-Path $portable "README_DEMARRAGE.txt"), $readmeText, [System.Text.UTF8Encoding]::new($false))
 
 $zipPath = Join-Path $dist "DTSync-Portable-v$version.zip"
@@ -244,21 +271,27 @@ Remove-Item $staging -Recurse -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipReader = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
-    $entries = $zipReader.Entries | ForEach-Object { $_.FullName }
+    $entries = $zipReader.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }
     $forbiddenEntries = $entries | Where-Object {
-        $_ -match '(?i)(\.apk$|\.apks$|\.aab$|\.xapk$|\.WebView2/|cache/|/logs/|\.log$)'
+        $_ -ne 'tools/manifest.sha256' -and $_ -match '(?i)(\.apk$|\.apks$|\.aab$|\.xapk$|\.WebView2/|cache/|/logs/|\.log$)'
     }
     if ($forbiddenEntries) {
         throw "Packaging safety check FAILED: forbidden files found in ZIP: $($forbiddenEntries -join ', ')"
     }
-    Write-Host "Safety audit PASSED: $($entries.Count) entries, 0 APK/cache/WebView2 files."
+    if (-not ($entries -contains 'tools/manifest.sha256')) {
+        throw "Packaging safety check FAILED: tools/manifest.sha256 missing from ZIP"
+    }
+    Write-Host "Safety audit PASSED: $($entries.Count) entries, tools/manifest.sha256 verified, 0 APK/cache/WebView2 files."
 } finally {
     $zipReader.Dispose()
 }
 
-$hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash
+$hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $item = Get-Item $zipPath
+$sumsPath = Join-Path $dist "SHA256SUMS.txt"
+[System.IO.File]::WriteAllText($sumsPath, "$hash *$($item.Name)`n", [System.Text.UTF8Encoding]::new($false))
 Write-Host "SUCCESS! Archive created:"
 Write-Host "  File   : $($item.FullName)"
 Write-Host "  Size   : $([math]::Round($item.Length / 1MB, 2)) MB ($($item.Length) bytes)"
 Write-Host "  SHA256 : $hash"
+Write-Host "  Sums   : $sumsPath"

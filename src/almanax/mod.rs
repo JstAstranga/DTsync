@@ -4,6 +4,36 @@ use serde::{Deserialize, Serialize};
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+pub fn is_allowed_ankama_icon_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.contains('\\')
+        || trimmed.contains('@')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let Some(after_scheme) = trimmed.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    {
+        return false;
+    }
+    host == "ankama.com" || host.ends_with(".ankama.com")
+}
+
 /// Structured data for a single day of DOFUS Touch Almanax
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AlmanaxDay {
@@ -134,7 +164,7 @@ pub fn parse_touch_almanax_html(html: &str, date_str: &str, offset: i32) -> Resu
         let after_img = &touch_block[img_pos + "<img src=\"".len()..];
         if let Some(end_quote) = after_img.find('"') {
             let candidate = after_img[..end_quote].trim();
-            if candidate.starts_with("https://") {
+            if is_allowed_ankama_icon_url(candidate) {
                 item_icon_url = candidate.to_string();
             }
         }
@@ -306,22 +336,6 @@ pub fn decode_html_entities(raw: &str) -> String {
     out.replace("&amp;", "&")
 }
 
-fn civil_from_days(z_in: i64) -> (i64, u32, u32) {
-    let z = z_in + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    if m <= 2 {
-        y += 1;
-    }
-    (y, m as u32, d as u32)
-}
-
 fn days_from_civil(y_in: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y_in - 1 } else { y_in };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -336,7 +350,7 @@ fn days_from_civil(y_in: i64, m: u32, d: u32) -> i64 {
 /// EU DST starts on the last Sunday of March at 01:00 UTC and ends on the last Sunday of October at 01:00 UTC.
 pub fn paris_offset_seconds_at(unix_utc_secs: u64) -> u64 {
     let days = (unix_utc_secs / 86_400) as i64;
-    let (year, _, _) = civil_from_days(days);
+    let (year, _, _) = crate::storage::civil_from_days(days);
     let last_sunday_utc_01 = |month: u32| -> u64 {
         let day31 = days_from_civil(year, month, 31);
         // 1970-01-01 (day 0) was a Thursday (4); Sunday is 0 mod 7
@@ -356,7 +370,7 @@ pub fn paris_offset_seconds_at(unix_utc_secs: u64) -> u64 {
 /// Converts a UNIX UTC timestamp into YYYY-MM-DD in Europe/Paris timezone.
 pub fn paris_date_from_unix_utc(unix_utc_secs: u64) -> String {
     let paris_secs = unix_utc_secs + paris_offset_seconds_at(unix_utc_secs);
-    let (y, m, d) = civil_from_days((paris_secs / 86_400) as i64);
+    let (y, m, d) = crate::storage::civil_from_days((paris_secs / 86_400) as i64);
     format!("{:04}-{:02}-{:02}", y, m, d)
 }
 
@@ -397,9 +411,9 @@ pub async fn fetch_day_html_async(date_str: &str) -> Result<String> {
         anyhow::bail!("Format de date Almanax invalide: {}", date_str);
     }
     let url = format!("https://www.krosmoz.com/fr/almanax/{}?game=dofustouch", date_str);
-    let curl_path = crate::storage::resolve_system32_curl();
+    let curl_path = crate::storage::resolve_system32_exe_checked("curl.exe")?;
 
-    let mut cmd = tokio::process::Command::new(curl_path);
+    let mut cmd = tokio::process::Command::new(&curl_path);
     cmd.args([
         "-s",
         "-f",

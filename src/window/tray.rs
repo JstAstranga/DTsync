@@ -93,8 +93,8 @@ mod win_impl {
         UnregisterDeviceNotification, LoadIconW, LoadImageW, PostMessageW, PostQuitMessage,
         DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DBT_DEVNODES_CHANGED,
         DBT_DEVTYP_DEVICEINTERFACE, DEVICE_NOTIFY_WINDOW_HANDLE, DEV_BROADCAST_DEVICEINTERFACE_W,
-        EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
-        EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND,
         HDEVNOTIFY, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING,
         TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WM_CLOSE,
         WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
@@ -118,7 +118,6 @@ mod win_impl {
     enum WinEventAction {
         Foreground(isize),
         PlacementChanged,
-        WindowDestroyed(isize),
     }
 
     static WIN_EVENT_TX: OnceLock<SyncSender<WinEventAction>> = OnceLock::new();
@@ -135,10 +134,6 @@ mod win_impl {
                                 crate::window::focus::sync_foreground_effects(hwnd);
                             }
                             WinEventAction::PlacementChanged => {
-                                crate::window::placement::schedule_debounced_placement_record();
-                            }
-                            WinEventAction::WindowDestroyed(hwnd) => {
-                                crate::window::focus::unregister_tracked_hwnd(hwnd);
                                 crate::window::placement::schedule_debounced_placement_record();
                             }
                         }
@@ -172,20 +167,6 @@ mod win_impl {
                     && let Some(tx) = WIN_EVENT_TX.get()
                 {
                     let _ = tx.try_send(WinEventAction::PlacementChanged);
-                }
-            }
-            EVENT_OBJECT_LOCATIONCHANGE => {
-                if crate::window::focus::is_tracked_hwnd(h_val)
-                    && let Some(tx) = WIN_EVENT_TX.get()
-                {
-                    let _ = tx.try_send(WinEventAction::PlacementChanged);
-                }
-            }
-            EVENT_OBJECT_DESTROY => {
-                if crate::window::focus::is_tracked_hwnd(h_val)
-                    && let Some(tx) = WIN_EVENT_TX.get()
-                {
-                    let _ = tx.try_send(WinEventAction::WindowDestroyed(h_val));
                 }
             }
             _ => {}
@@ -386,25 +367,7 @@ mod win_impl {
                     0,
                     WINEVENT_OUTOFCONTEXT,
                 );
-                let hook_obj_loc = SetWinEventHook(
-                    EVENT_OBJECT_LOCATIONCHANGE,
-                    EVENT_OBJECT_LOCATIONCHANGE,
-                    std::ptr::null_mut(),
-                    Some(win_event_proc),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT,
-                );
-                let hook_obj_destroy = SetWinEventHook(
-                    EVENT_OBJECT_DESTROY,
-                    EVENT_OBJECT_DESTROY,
-                    std::ptr::null_mut(),
-                    Some(win_event_proc),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT,
-                );
-                if !hook_move.is_null() && !hook_obj_loc.is_null() {
+                if !hook_move.is_null() {
                     crate::window::placement::set_event_driven_placement_active(true);
                 } else {
                     crate::window::placement::start_periodic_placement_recorder();
@@ -449,7 +412,7 @@ mod win_impl {
                 }
 
                 crate::window::placement::set_event_driven_placement_active(false);
-                for hk in [hook_fg, hook_move, hook_min, hook_obj_loc, hook_obj_destroy] {
+                for hk in [hook_fg, hook_move, hook_min] {
                     if !hk.is_null() {
                         UnhookWinEvent(hk);
                     }

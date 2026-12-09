@@ -12,18 +12,19 @@ import { MiniHudBar } from './components/MiniHudBar';
 import { Modals } from './components/Modals';
 
 const AppShell: React.FC = () => {
-  const { isMiniHudMode } = useDtsync();
+  const { isMiniHudMode, isZenMirrorMode, captureStatus, pcRecAudio } = useDtsync();
+  const pcRecAudioEnabled = Boolean(captureStatus.pc_rec_audio_enabled ?? pcRecAudio);
   return (
     <div className="h-screen w-screen flex flex-col bg-[var(--bg-base)] text-[var(--text-primary)] overflow-hidden">
-      <MiniHudBar />
+      <MiniHudBar pcRecAudioEnabled={pcRecAudioEnabled} />
 
       <div className={isMiniHudMode ? 'hidden' : 'flex-1 min-h-0 flex flex-col overflow-hidden'}>
         <HeaderTelemetry />
 
         <div className="workspace-responsive-row flex-1 min-h-0 flex overflow-hidden">
-          <DevicesSidebar />
+          <DevicesSidebar hidden={isZenMirrorMode} />
           <TeamComposer />
-          <SettingsPanel />
+          <SettingsPanel hidden={isZenMirrorMode} />
         </div>
 
         <FooterJournal />

@@ -6,11 +6,16 @@ pub struct ScrcpyComfortOptions {
     pub mirror_audio_dup: bool,
     pub low_latency_idr: bool,
     pub render_driver_d3d11: bool,
+    pub low_latency_encoder: bool,
+    pub flex_display: bool,
     pub mirror_crop: Option<String>,
     pub mirror_orientation: Option<String>,
     pub gamepad_uhid: bool,
     pub keep_game_on_close: bool,
     pub ime_policy_local: bool,
+    pub mirror_screen_policy: String,
+    pub anti_right_click_back: bool,
+    pub isolate_clipboard: bool,
 }
 
 impl Default for ScrcpyComfortOptions {
@@ -19,13 +24,26 @@ impl Default for ScrcpyComfortOptions {
             audio_focus_mode: "off".to_string(),
             mirror_audio_dup: false,
             low_latency_idr: true,
-            render_driver_d3d11: false,
+            render_driver_d3d11: true,
+            low_latency_encoder: false,
+            flex_display: false,
             mirror_crop: None,
             mirror_orientation: None,
             gamepad_uhid: false,
             keep_game_on_close: false,
             ime_policy_local: true,
+            mirror_screen_policy: "immediate".to_string(),
+            anti_right_click_back: false,
+            isolate_clipboard: false,
         }
+    }
+}
+
+pub fn normalize_mirror_screen_policy(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "after_unlock" | "unlock" => "after_unlock",
+        "immediate" | "true" => "immediate",
+        _ => "keep_on",
     }
 }
 
@@ -102,15 +120,28 @@ fn push_common_comfort_args(
     is_mirror: bool,
     serial: &str,
 ) {
+    let mut codec_opts: Vec<&str> = Vec::new();
     // Only apply 1s forced keyframes over Wi-Fi/network links; USB links never drop packets
     // and remain smoother with the encoder's native GOP instead of periodic 1s IDR spikes.
     if comfort.low_latency_idr && !serial.is_empty() && !crate::adb::AdbClient::is_usb_serial(serial) {
-        args.push("--video-codec-options=i-frame-interval=1".to_string());
+        codec_opts.push("i-frame-interval=1");
+    }
+    // Suppress B-frame reordering and prioritize real-time hardware encoding (critical on MediaTek Dimensity / Tab S10 Ultra)
+    if comfort.low_latency_encoder {
+        codec_opts.push("low-latency=1");
+        codec_opts.push("priority=0");
+    }
+    if !codec_opts.is_empty() {
+        args.push(format!("--video-codec-options={}", codec_opts.join(",")));
     }
     if comfort.render_driver_d3d11 {
         // scrcpy 5.0.1 / SDL3 requires "direct3d11" for D3D11VA zero-copy hardware interop
         // ("direct3d" selects legacy D3D9 and disables D3D11VA interop).
+        args.push("--hwdec=auto".to_string());
         args.push("--render-driver=direct3d11".to_string());
+    }
+    if comfort.flex_display && !is_mirror {
+        args.push("--flex-display".to_string());
     }
     if comfort.gamepad_uhid {
         args.push("--gamepad=uhid".to_string());
@@ -375,10 +406,15 @@ pub fn build_instance_args_with_options(
         args.push("--display-ime-policy=local".to_string());
     }
     args.push("--mouse=sdk".to_string());
-    args.push("--mouse-bind=b---:bhsn".to_string());
+    let mouse_bind = if comfort.anti_right_click_back {
+        "--mouse-bind=----:bhsn"
+    } else {
+        "--mouse-bind=b---:bhsn"
+    };
+    args.push(mouse_bind.to_string());
     args.push("--no-mouse-hover".to_string());
     args.push("--legacy-paste".to_string());
-    if slot > 1 {
+    if slot > 1 || comfort.isolate_clipboard {
         args.push("--no-clipboard-autosync".to_string());
     }
     args.push("--print-fps".to_string());
@@ -516,7 +552,8 @@ pub fn build_mirror_args_with_options_and_port(
     args.push("--display-id=0".to_string());
     args.push("--stay-awake".to_string());
     args.push(format!("--window-title={}", window_title));
-    if !is_locked {
+    let screen_policy = normalize_mirror_screen_policy(&comfort.mirror_screen_policy);
+    if !is_locked && screen_policy == "immediate" {
         args.push("--turn-screen-off".to_string());
     }
     if let Some(ms) = max_size_arg {
@@ -540,9 +577,17 @@ pub fn build_mirror_args_with_options_and_port(
     let keyboard_arg = if physical_keyboard { "--keyboard=uhid" } else { "--keyboard=sdk" };
     args.push(keyboard_arg.to_string());
     args.push("--mouse=sdk".to_string());
-    args.push("--mouse-bind=b---:bhsn".to_string());
+    let mouse_bind = if comfort.anti_right_click_back {
+        "--mouse-bind=----:bhsn"
+    } else {
+        "--mouse-bind=b---:bhsn"
+    };
+    args.push(mouse_bind.to_string());
     args.push("--no-mouse-hover".to_string());
     args.push("--legacy-paste".to_string());
+    if comfort.isolate_clipboard {
+        args.push("--no-clipboard-autosync".to_string());
+    }
     push_common_comfort_args(&mut args, comfort, true, serial);
     args.push("--print-fps".to_string());
     if let Some(p) = port_override {

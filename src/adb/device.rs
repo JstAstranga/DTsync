@@ -2,13 +2,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::process::Command;
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
 use super::AdbClient;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+pub const ADB_TRACK_DEVICES_MAX_FRAME_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DeviceSummary {
@@ -50,7 +46,7 @@ impl DeviceDeduplicator {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub is_connected: bool,
     pub serial: String,
@@ -85,7 +81,7 @@ impl Default for DeviceInfo {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeviceVitals {
     pub battery_percent: Option<u8>,
     pub is_charging: bool,
@@ -95,6 +91,18 @@ pub struct DeviceVitals {
     pub thermal_status: String,
     pub temperature_c: Option<f32>,
     pub free_ram_gb: Option<String>,
+    #[serde(default)]
+    pub ram_total_gb: Option<String>,
+    #[serde(default)]
+    pub ram_free_mb: Option<u32>,
+    #[serde(default)]
+    pub ram_total_mb: Option<u32>,
+    #[serde(default)]
+    pub battery_current_ma: Option<i32>,
+    #[serde(default)]
+    pub bypass_charging_requested: bool,
+    #[serde(default)]
+    pub bypass_charging_active: bool,
     pub cpu_load_percent: Option<u8>,
     pub gpu_load_percent: Option<u8>,
     pub latency_ms: Option<u32>,
@@ -117,6 +125,12 @@ impl DeviceVitals {
             thermal_status: "--".to_string(),
             temperature_c: None,
             free_ram_gb: None,
+            ram_total_gb: None,
+            ram_free_mb: None,
+            ram_total_mb: None,
+            battery_current_ma: None,
+            bypass_charging_requested: false,
+            bypass_charging_active: false,
             cpu_load_percent: None,
             gpu_load_percent: None,
             latency_ms: None,
@@ -138,6 +152,12 @@ impl Default for DeviceVitals {
             thermal_status: "28.5°C (Normal)".to_string(),
             temperature_c: Some(28.5),
             free_ram_gb: Some("4.2 Go".to_string()),
+            ram_total_gb: Some("12.0 Go".to_string()),
+            ram_free_mb: Some(4300),
+            ram_total_mb: Some(12288),
+            battery_current_ma: Some(0),
+            bypass_charging_requested: false,
+            bypass_charging_active: false,
             cpu_load_percent: Some(22),
             gpu_load_percent: Some(15),
             latency_ms: Some(12),
@@ -150,6 +170,254 @@ impl Default for DeviceVitals {
 }
 
 impl AdbClient {
+    pub async fn is_adb_server_listening() -> bool {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            tokio::net::TcpStream::connect("127.0.0.1:5037"),
+        )
+        .await
+        .is_ok_and(|res| res.is_ok())
+    }
+
+    pub async fn ensure_adb_server_started_async(&self) -> Result<()> {
+        if Self::is_adb_server_listening().await {
+            return Ok(());
+        }
+        super::verify_adb_before_spawn()?;
+        let mut start_cmd = tokio::process::Command::new(&self.adb_path);
+        super::configure_adb_tokio_cmd(&mut start_cmd, false);
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            start_cmd.arg("start-server").output(),
+        )
+        .await
+        .context("Timeout adb start-server")?
+        .context("Failed to execute adb start-server")?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("adb start-server failed: {}", err.trim());
+        }
+        Ok(())
+    }
+
+    pub async fn query_adb_server_devices_l_tcp_addr(addr: &str) -> Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let fut = async {
+            let mut stream = tokio::net::TcpStream::connect(addr).await?;
+            stream.write_all(b"000ehost:devices-l").await?;
+            stream.flush().await?;
+
+            let mut status = [0u8; 4];
+            stream.read_exact(&mut status).await?;
+
+            let mut len_hex = [0u8; 4];
+            stream.read_exact(&mut len_hex).await?;
+            let len_str = std::str::from_utf8(&len_hex)
+                .map_err(|_| anyhow::anyhow!("Invalid non-UTF8 ADB TCP length header"))?;
+            let payload_len = usize::from_str_radix(len_str, 16)
+                .map_err(|_| anyhow::anyhow!("Invalid hex ADB TCP length: '{}'", len_str))?;
+            if payload_len > 1024 * 1024 {
+                anyhow::bail!("ADB TCP payload too large: {} bytes", payload_len);
+            }
+
+            let mut payload = vec![0u8; payload_len];
+            if payload_len > 0 {
+                stream.read_exact(&mut payload).await?;
+            }
+            let text = String::from_utf8_lossy(&payload).into_owned();
+            if &status == b"FAIL" {
+                anyhow::bail!("ADB server returned FAIL: {}", text.trim());
+            }
+            if &status != b"OKAY" {
+                anyhow::bail!(
+                    "Unexpected ADB server status: {:?}",
+                    String::from_utf8_lossy(&status)
+                );
+            }
+            Ok(text)
+        };
+
+        tokio::time::timeout(std::time::Duration::from_millis(800), fut)
+            .await
+            .map_err(|_| anyhow::anyhow!("Timeout querying ADB server TCP {}", addr))?
+    }
+
+    pub async fn query_adb_server_devices_l_tcp() -> Result<String> {
+        Self::query_adb_server_devices_l_tcp_addr(super::ADB_TCP_ADDR).await
+    }
+
+    async fn read_exact_or_cancel(
+        stream: &mut tokio::net::TcpStream,
+        buf: &mut [u8],
+        tx: &tokio::sync::mpsc::Sender<String>,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<bool> {
+        use std::sync::atomic::Ordering;
+        use tokio::io::AsyncReadExt;
+
+        let mut offset = 0usize;
+        while offset < buf.len() {
+            if stop.load(Ordering::Acquire) || tx.is_closed() {
+                return Ok(false);
+            }
+            tokio::select! {
+                biased;
+                _ = tx.closed() => return Ok(false),
+                res = stream.read(&mut buf[offset..]) => {
+                    match res {
+                        Ok(0) => {
+                            if offset == 0 {
+                                return Ok(false);
+                            }
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "unexpected EOF while reading ADB track-devices-l frame",
+                            ).into());
+                        }
+                        Ok(n) => offset += n,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                    if stop.load(Ordering::Acquire) {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    async fn stream_track_devices_l_tcp_addr_counted(
+        addr: &str,
+        tx: &tokio::sync::mpsc::Sender<String>,
+        notify: Option<&std::sync::Arc<tokio::sync::Notify>>,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<usize> {
+        use std::sync::atomic::Ordering;
+
+        if stop.load(Ordering::Acquire) || tx.is_closed() {
+            return Ok(0);
+        }
+
+        let connect_fut = tokio::time::timeout(std::time::Duration::from_millis(800), async {
+            let mut s = tokio::net::TcpStream::connect(addr).await?;
+            let _ = s.set_nodelay(true);
+            super::write_adb_tcp_packet(&mut s, "host:track-devices-l").await?;
+            super::read_adb_tcp_status(&mut s).await?;
+            Ok::<tokio::net::TcpStream, anyhow::Error>(s)
+        });
+        let mut stream = tokio::select! {
+            biased;
+            _ = tx.closed() => return Ok(0),
+            res = connect_fut => {
+                res.map_err(|_| anyhow::anyhow!("Timeout connecting ADB track-devices-l TCP {}", addr))??
+            }
+        };
+
+        let mut frames = 0usize;
+        loop {
+            if stop.load(Ordering::Acquire) || tx.is_closed() {
+                return Ok(frames);
+            }
+            let mut len_hex = [0u8; 4];
+            if !Self::read_exact_or_cancel(&mut stream, &mut len_hex, tx, stop).await? {
+                return Ok(frames);
+            }
+            let len_str = std::str::from_utf8(&len_hex)
+                .map_err(|_| anyhow::anyhow!("Invalid non-UTF8 ADB track-devices-l length header"))?;
+            let payload_len = usize::from_str_radix(len_str, 16)
+                .map_err(|_| anyhow::anyhow!("Invalid hex ADB track-devices-l length: '{}'", len_str))?;
+            if payload_len > ADB_TRACK_DEVICES_MAX_FRAME_BYTES {
+                anyhow::bail!(
+                    "ADB track-devices-l frame too large: {} bytes (max {})",
+                    payload_len,
+                    ADB_TRACK_DEVICES_MAX_FRAME_BYTES
+                );
+            }
+            let mut payload = vec![0u8; payload_len];
+            if payload_len > 0
+                && !Self::read_exact_or_cancel(&mut stream, &mut payload, tx, stop).await?
+            {
+                return Ok(frames);
+            }
+            let text = String::from_utf8(payload)
+                .map_err(|_| anyhow::anyhow!("Invalid non-UTF8 ADB track-devices-l payload"))?;
+            if tx.send(text).await.is_err() {
+                return Ok(frames);
+            }
+            frames += 1;
+            if let Some(n) = notify {
+                n.notify_one();
+            }
+        }
+    }
+
+    pub async fn stream_track_devices_l_tcp_addr(
+        addr: &str,
+        tx: tokio::sync::mpsc::Sender<String>,
+        notify: Option<std::sync::Arc<tokio::sync::Notify>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let _ = Self::stream_track_devices_l_tcp_addr_counted(
+            addr,
+            &tx,
+            notify.as_ref(),
+            stop.as_ref(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn run_track_devices_l_reconnect_loop_addr(
+        addr: &str,
+        tx: tokio::sync::mpsc::Sender<String>,
+        notify: Option<std::sync::Arc<tokio::sync::Notify>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        use std::sync::atomic::Ordering;
+
+        let mut backoff_ms = 500u64;
+        while !stop.load(Ordering::Acquire) && !tx.is_closed() {
+            match Self::stream_track_devices_l_tcp_addr_counted(
+                addr,
+                &tx,
+                notify.as_ref(),
+                stop.as_ref(),
+            )
+            .await
+            {
+                Ok(frames) if frames > 0 => {
+                    backoff_ms = 500;
+                }
+                Ok(_) | Err(_) => {}
+            }
+            if stop.load(Ordering::Acquire) || tx.is_closed() {
+                break;
+            }
+            let mut remaining = backoff_ms;
+            backoff_ms = (backoff_ms * 2).min(2000);
+            while remaining > 0 && !stop.load(Ordering::Acquire) && !tx.is_closed() {
+                let slice = remaining.min(50);
+                remaining -= slice;
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(slice)) => {},
+                    _ = tx.closed() => return,
+                }
+            }
+        }
+    }
+
+    pub async fn list_devices_and_statuses_tcp_or_fallback_async(
+        &self,
+    ) -> Result<(Vec<DeviceSummary>, Vec<(String, String)>)> {
+        if let Ok(payload) = Self::query_adb_server_devices_l_tcp().await {
+            return Ok(Self::parse_devices_and_statuses_text(&payload));
+        }
+        self.list_devices_and_statuses_async().await
+    }
+
     pub async fn list_device_statuses_async(&self) -> Result<Vec<(String, String)>> {
         let (_, statuses) = self.list_devices_and_statuses_async().await?;
         Ok(statuses)
@@ -163,11 +431,9 @@ impl AdbClient {
     }
 
     pub async fn list_devices_and_statuses_async(&self) -> Result<(Vec<DeviceSummary>, Vec<(String, String)>)> {
+        super::verify_adb_before_spawn()?;
         let mut cmd = tokio::process::Command::new(&self.adb_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.stdin(std::process::Stdio::null());
-        cmd.kill_on_drop(true);
+        super::configure_adb_tokio_cmd(&mut cmd, false);
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             cmd.arg("devices").arg("-l").output(),
@@ -180,7 +446,11 @@ impl AdbClient {
 
     fn parse_device_statuses_text(text: &str) -> Vec<(String, String)> {
         let mut results = Vec::new();
-        for line in text.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('*')) {
+        for line in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('*') && !l.starts_with("List of devices"))
+        {
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() >= 2 {
                 results.push((parts[0].to_string(), parts[1].to_string()));
@@ -293,16 +563,14 @@ impl AdbClient {
     }
 
     pub async fn recover_usb_and_preserve_wifi_async(&self, active_wifi_serials: &[String]) -> Result<()> {
-        self.restart_adb_server_async().await?;
+        self.ensure_adb_server_started_async().await?;
+        let _ = self.reconnect_offline_async().await;
         let mut tls_services: Vec<(String, String, u16)> = Vec::new();
         let needs_mdns = active_wifi_serials.iter().any(|s| s.contains("_adb-tls-connect"));
         if needs_mdns {
+            super::verify_adb_before_spawn()?;
             let mut mdns_cmd = tokio::process::Command::new(&self.adb_path);
-            #[cfg(windows)]
-            mdns_cmd.creation_flags(CREATE_NO_WINDOW);
-            mdns_cmd.stdin(std::process::Stdio::null());
-            mdns_cmd.kill_on_drop(true);
-            mdns_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
+            super::configure_adb_tokio_cmd(&mut mdns_cmd, true);
             mdns_cmd.args(["mdns", "services"]);
             if let Ok(Ok(out)) = tokio::time::timeout(
                 std::time::Duration::from_secs(3),
@@ -350,11 +618,9 @@ impl AdbClient {
     }
 
     pub async fn reconnect_offline_async(&self) -> Result<String> {
+        super::verify_adb_before_spawn()?;
         let mut cmd = tokio::process::Command::new(&self.adb_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.stdin(std::process::Stdio::null());
-        cmd.kill_on_drop(true);
+        super::configure_adb_tokio_cmd(&mut cmd, false);
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(6),
             cmd.args(["reconnect", "offline"]).output(),
@@ -367,11 +633,9 @@ impl AdbClient {
     }
 
     pub async fn restart_adb_server_async(&self) -> Result<()> {
+        super::verify_adb_before_spawn()?;
         let mut kill_cmd = tokio::process::Command::new(&self.adb_path);
-        #[cfg(windows)]
-        kill_cmd.creation_flags(CREATE_NO_WINDOW);
-        kill_cmd.stdin(std::process::Stdio::null());
-        kill_cmd.kill_on_drop(true);
+        super::configure_adb_tokio_cmd(&mut kill_cmd, false);
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(4),
             kill_cmd.arg("kill-server").output(),
@@ -381,11 +645,7 @@ impl AdbClient {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
         let mut start_cmd = tokio::process::Command::new(&self.adb_path);
-        #[cfg(windows)]
-        start_cmd.creation_flags(CREATE_NO_WINDOW);
-        start_cmd.stdin(std::process::Stdio::null());
-        start_cmd.kill_on_drop(true);
-        start_cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
+        super::configure_adb_tokio_cmd(&mut start_cmd, false);
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(8),
             start_cmd.arg("start-server").output(),
@@ -400,10 +660,9 @@ impl AdbClient {
     }
 
     pub fn list_devices(&self) -> Result<Vec<DeviceSummary>> {
+        super::verify_adb_before_spawn()?;
         let mut cmd = Command::new(&self.adb_path);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.stdin(std::process::Stdio::null());
+        super::configure_adb_sync_cmd(&mut cmd, false);
         let output = cmd.arg("devices").arg("-l").output().context("Failed to execute adb devices")?;
         let text = String::from_utf8_lossy(&output.stdout);
         Ok(Self::parse_devices_list_text(&text))
@@ -411,7 +670,11 @@ impl AdbClient {
 
     pub fn parse_devices_list_text(text: &str) -> Vec<DeviceSummary> {
         let mut devices = Vec::new();
-        for line in text.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('*')) {
+        for line in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('*') && !l.starts_with("List of devices"))
+        {
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() >= 2 && parts[1] == "device" {
                 let serial = parts[0].to_string();
@@ -419,38 +682,43 @@ impl AdbClient {
                 devices.push(DeviceSummary { serial, model, is_connected: true });
             }
         }
-        let direct_tcp_models: std::collections::HashSet<String> = devices
+        let usb_serials: std::collections::HashSet<String> = devices
             .iter()
-            .filter(|d| !d.serial.contains("_adb-tls-connect._tcp") && d.serial.contains(':'))
-            .map(|d| d.model.to_lowercase())
+            .filter(|d| !d.serial.contains(':') && !d.serial.contains("_adb-tls-connect"))
+            .map(|d| d.serial.clone())
             .collect();
-        let has_single_direct_match = devices
-            .iter()
-            .filter(|d| !d.serial.contains("_adb-tls-connect._tcp"))
-            .count()
-            == 1
-            && devices
-                .iter()
-                .filter(|d| d.serial.contains("_adb-tls-connect._tcp"))
-                .count()
-                == 1
-            && devices
-                .iter()
-                .map(|d| d.model.to_lowercase())
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                == 1;
-        if !direct_tcp_models.is_empty() || has_single_direct_match {
-            devices.retain(|d| {
-                if !d.serial.contains("_adb-tls-connect._tcp") {
-                    return true;
-                }
-                if has_single_direct_match {
-                    return false;
-                }
-                !direct_tcp_models.contains(&d.model.to_lowercase())
-            });
+        let mut direct_tcp_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for d in &devices {
+            if !d.serial.contains("_adb-tls-connect._tcp") && d.serial.contains(':') {
+                *direct_tcp_counts.entry(d.model.to_lowercase()).or_insert(0) += 1;
+            }
         }
+        let mut mdns_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for d in &devices {
+            if d.serial.contains("_adb-tls-connect._tcp") {
+                *mdns_counts.entry(d.model.to_lowercase()).or_insert(0) += 1;
+            }
+        }
+        devices.retain(|d| {
+            if !d.serial.contains("_adb-tls-connect._tcp") {
+                return true;
+            }
+            // Drop mDNS duplicate if its embedded hardware serial matches an already-connected USB device.
+            if usb_serials
+                .iter()
+                .any(|u| !u.is_empty() && d.serial.starts_with(&format!("adb-{}-", u)))
+            {
+                return false;
+            }
+            // Drop mDNS duplicate matching a direct IP:port TCP entry only when mDNS count does not
+            // exceed direct TCP count for that model (preserves a 2nd identical-model mDNS tablet).
+            let key = d.model.to_lowercase();
+            let direct_cnt = direct_tcp_counts.get(&key).copied().unwrap_or(0);
+            let mdns_cnt = mdns_counts.get(&key).copied().unwrap_or(0);
+            !(direct_cnt > 0 && mdns_cnt <= direct_cnt)
+        });
         devices.sort_by_key(|d| {
             if d.serial.contains(':') || d.serial.contains('.') { 1 } else { 0 }
         });

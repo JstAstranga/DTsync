@@ -1,26 +1,47 @@
 use anyhow::Result;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use super::{AdbClient, DeviceVitals};
+
+#[path = "vitals_parsers.rs"]
+pub mod vitals_parsers;
+pub use vitals_parsers::*;
 
 static LAST_CPU_STAT: Mutex<Option<HashMap<String, (u64, u64)>>> = Mutex::new(None);
 static WIFI_BAND_CACHE: Mutex<Option<HashMap<String, (std::time::Instant, String)>>> = Mutex::new(None);
 static WIFI_LATENCY_CACHE: Mutex<Option<HashMap<String, (std::time::Instant, u32)>>> = Mutex::new(None);
+static VITALS_CACHE_EPOCH: AtomicU64 = AtomicU64::new(1);
+static SAVED_TABLET_DND: Mutex<Option<HashMap<String, (String, String)>>> = Mutex::new(None);
 
 #[derive(Clone, Debug)]
 struct CachedStaticVitals {
     fetched_at: std::time::Instant,
-    sdk: Option<u32>,
-    target_protect_val: &'static str,
     is_battery_protected_80: bool,
+    bypass_charging_requested: bool,
     usb_speed: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct TabletRamFlushReport {
+    pub serial: String,
+    pub free_before_mb: u32,
+    pub free_after_mb: u32,
+    pub total_mb: u32,
+    pub freed_mb: u32,
+    pub ghost_accounts_killed: Vec<String>,
 }
 
 static VITALS_STATIC_CACHE: Mutex<Option<HashMap<String, CachedStaticVitals>>> = Mutex::new(None);
 static LEARNED_MAX_PROTECT_VALUE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
 static LEARNED_PREV_PROTECT_MODE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
+pub fn vitals_cache_epoch() -> u64 {
+    VITALS_CACHE_EPOCH.load(Ordering::Acquire)
+}
+
 pub fn invalidate_vitals_cache(serial: &str) {
+    VITALS_CACHE_EPOCH.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut g) = VITALS_STATIC_CACHE.lock()
         && let Some(ref mut map) = *g
     {
@@ -31,209 +52,6 @@ pub fn invalidate_vitals_cache(serial: &str) {
     {
         map.remove(serial);
     }
-}
-
-pub fn parse_sysfs_battery(raw: &str) -> Option<(Option<u8>, Option<f32>, bool)> {
-    let trimmed = raw.trim();
-    let rest = trimmed.strip_prefix("SYSFS_BAT:")?;
-    let mut parts = rest.splitn(3, ':');
-    let cap_str = parts.next()?.trim();
-    let temp_str = parts.next()?.trim();
-    let status_str = parts.next().unwrap_or_default().trim();
-
-    let pct = cap_str.parse::<u8>().ok().filter(|&v| v <= 100);
-    // Reject missing/out-of-range percentage so dumpsys fallback still runs on corrupt sysfs capacity.
-    pct?;
-
-    let temp_c = temp_str.parse::<f32>().ok().and_then(|raw_temp| {
-        let c = if raw_temp > 1000.0 {
-            raw_temp / 1000.0
-        } else {
-            raw_temp / 10.0
-        };
-        if (10.0..80.0).contains(&c) {
-            Some(c)
-        } else {
-            None
-        }
-    });
-
-    let s_lower = status_str.to_ascii_lowercase();
-    let is_charging = s_lower == "charging" || s_lower == "full";
-    Some((pct, temp_c, is_charging))
-}
-
-pub fn parse_sysfs_battery_with_plugged(raw: &str) -> Option<(Option<u8>, Option<f32>, bool, bool)> {
-    let trimmed = raw.trim();
-    let rest = trimmed.strip_prefix("SYSFS_BAT:")?;
-    let mut parts = rest.splitn(4, ':');
-    let cap_str = parts.next()?.trim();
-    let temp_str = parts.next()?.trim();
-    let status_str = parts.next().unwrap_or_default().trim();
-    let plugged_str = parts.next().unwrap_or_default().trim();
-    let reconstructed = format!("SYSFS_BAT:{}:{}:{}", cap_str, temp_str, status_str);
-    let (pct, temp_c, is_charging) = parse_sysfs_battery(&reconstructed)?;
-    let is_plugged = is_charging || plugged_str == "1";
-    Some((pct, temp_c, is_charging, is_plugged))
-}
-
-pub fn parse_battery_temperature(battery_output: &str) -> Option<f32> {
-    for line in battery_output.lines() {
-        let trimmed = line.trim();
-        // Stop before the historical logs section to only parse current live state
-        if trimmed.starts_with('[') {
-            break;
-        }
-        if let Some(val) = trimmed.strip_prefix("temperature:")
-            && let Ok(raw_temp) = val.trim().parse::<f32>() {
-                let c = raw_temp / 10.0;
-                if (10.0..80.0).contains(&c) {
-                    return Some(c);
-                }
-            }
-    }
-    None
-}
-
-pub fn parse_cpu_stat(stat_output: &str) -> Option<(u64, u64)> {
-    for line in stat_output.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("cpu ") {
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
-            // parts[0] is "cpu"
-            // parts[1]=user, parts[2]=nice, parts[3]=system, parts[4]=idle
-            // parts[5]=iowait, parts[6]=irq, parts[7]=softirq, parts[8]=steal
-            if parts.len() >= 5 {
-                let user: u64 = parts.get(1).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let nice: u64 = parts.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let system: u64 = parts.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let idle: u64 = parts.get(4).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let iowait: u64 = parts.get(5).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let irq: u64 = parts.get(6).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let softirq: u64 = parts.get(7).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let steal: u64 = parts.get(8).and_then(|v| v.parse().ok()).unwrap_or(0);
-
-                let total = user + nice + system + idle + iowait + irq + softirq + steal;
-                let idle_all = idle + iowait;
-                return Some((total, idle_all));
-            }
-        }
-    }
-    None
-}
-
-pub fn calculate_cpu_percent(prev: (u64, u64), current: (u64, u64)) -> u8 {
-    let (prev_total, prev_idle) = prev;
-    let (curr_total, curr_idle) = current;
-
-    if curr_total <= prev_total {
-        return 0;
-    }
-    let delta_total = curr_total - prev_total;
-    let delta_idle = curr_idle.saturating_sub(prev_idle);
-    if delta_total <= delta_idle {
-        return 0;
-    }
-    let delta_busy = delta_total - delta_idle;
-    (delta_busy as f64 / delta_total as f64 * 100.0).round().clamp(0.0, 100.0) as u8
-}
-
-pub fn parse_gpu_busy(gpu_output: &str) -> Option<u8> {
-    for line in gpu_output.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        // Handle "81 %" or "81%"
-        if let Some(pct_str) = trimmed.strip_suffix('%')
-            && let Ok(val) = pct_str.trim().parse::<u8>() {
-                return Some(val.min(100));
-        }
-        // Handle "81" alone
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
-        if parts.len() == 1 {
-            if let Ok(val) = parts[0].parse::<u8>() {
-                return Some(val.min(100));
-            }
-        } else if parts.len() == 2
-            && let (Ok(busy), Ok(total)) = (parts[0].parse::<u64>(), parts[1].parse::<u64>())
-            && total > 0 && busy <= total {
-                return Some(((busy as f64 / total as f64) * 100.0).round() as u8);
-        }
-    }
-    None
-}
-
-pub fn parse_usb_speed(speed_output: &str) -> Option<String> {
-    let lower = speed_output.to_lowercase();
-    if lower.contains("super-speed-plus") || lower.contains("super-speed") || lower.contains("superspeed") || lower.contains("5000") || lower.contains("10000") {
-        Some("USB 3.0".to_string())
-    } else if lower.contains("high-speed") || lower.contains("highspeed") || lower.contains("480") {
-        Some("USB 2.0".to_string())
-    } else if lower.contains("full-speed") {
-        Some("USB 1.1".to_string())
-    } else {
-        None
-    }
-}
-
-pub fn detect_maximum_protect_value(
-    sdk: Option<u32>,
-    oneui: Option<u32>,
-    default_val: Option<&str>,
-) -> &'static str {
-    // On One UI 7/8/9 (SDK >= 35, oneui >= 70000, or battery_protection_default_value == "3"),
-    // Samsung swapped the Basic/Maximum enum values:
-    // "1" = Maximum (80% OPTION), "2" = Adaptive, "3"/"4" = Basic (100% / recharge 95%).
-    // On One UI 6.1 (SDK 34 without default_val == "3"), "3" = Maximum and "1" = Basic.
-    // On One UI <= 6.0 (SDK <= 33), "1" = Protect battery (85%).
-    if default_val.is_some_and(|v| v.trim() == "3")
-        || oneui.is_some_and(|v| v >= 70000)
-        || sdk.is_some_and(|v| v >= 35)
-    {
-        "1"
-    } else if sdk == Some(34) {
-        "3"
-    } else {
-        "1"
-    }
-}
-
-pub fn battery_protection_target_value(sdk: Option<u32>) -> &'static str {
-    detect_maximum_protect_value(sdk, None, None)
-}
-
-pub fn is_battery_protection_active_with_target(raw: &str, expected_max: &str) -> bool {
-    raw.trim() == expected_max
-}
-
-pub fn is_battery_protection_active(raw: &str, sdk: Option<u32>) -> bool {
-    let target = battery_protection_target_value(sdk);
-    is_battery_protection_active_with_target(raw, target)
-}
-
-/// Checks whether Samsung's `dumpsys battery` [EventLogBuffer] shows that the just-applied
-/// threshold was rejected because `tested_mode` is NOT the firmware's MaximumMode.
-pub fn is_maximum_mode_rejected(dumpsys_out: &str, tested_mode: &str) -> bool {
-    let mut in_event_buf = false;
-    let mut last_event_line: Option<&str> = None;
-    for line in dumpsys_out.lines() {
-        let trimmed = line.trim();
-        if trimmed == "[EventLogBuffer]" {
-            in_event_buf = true;
-            continue;
-        }
-        if in_event_buf {
-            if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                break;
-            }
-            if !trimmed.is_empty() {
-                last_event_line = Some(trimmed);
-            }
-        }
-    }
-    let marker = format!("when not MaximumMode:{}", tested_mode.trim());
-    last_event_line.is_some_and(|line| line.contains(&marker))
 }
 
 fn learned_max_protect_for(serial: &str) -> Option<&'static str> {
@@ -274,15 +92,24 @@ impl AdbClient {
              BAT_STAT=$(cat /sys/class/power_supply/battery/status 2>/dev/null); \
              AC_ON=$(cat /sys/class/power_supply/ac/online 2>/dev/null); \
              USB_ON=$(cat /sys/class/power_supply/usb/online 2>/dev/null); \
-             PLUGGED=0; if [ \"$AC_ON\" = \"1\" ] || [ \"$USB_ON\" = \"1\" ]; then PLUGGED=1; fi; \
+             PLUGGED=0; \
+             if [ \"$AC_ON\" = \"1\" ] || [ \"$USB_ON\" = \"1\" ]; then \
+               PLUGGED=1; \
+             else \
+               for f in /sys/class/power_supply/*/online; do \
+                 case \"$f\" in *battery*|*bms*) continue;; esac; \
+                 if [ \"$(cat \"$f\" 2>/dev/null)\" = \"1\" ]; then PLUGGED=1; break; fi; \
+               done; \
+             fi; \
              if [ -n \"$BAT_CAP\" ] && [ -n \"$BAT_TEMP\" ]; then \
                echo \"SYSFS_BAT:$BAT_CAP:$BAT_TEMP:$BAT_STAT:$PLUGGED\"; \
              else \
                dumpsys battery 2>/dev/null; \
              fi; \
-             echo '===DTSYNC_V==='; grep -m1 '^MemAvailable:' /proc/meminfo 2>/dev/null; \
+             echo '===DTSYNC_V==='; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null; \
              echo '===DTSYNC_V==='; head -n1 /proc/stat 2>/dev/null; \
-             echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null || cat /sys/devices/platform/*.mali*/utilization 2>/dev/null || cat /sys/module/ged/parameters/gpu_busy 2>/dev/null",
+             echo '===DTSYNC_V==='; cat /sys/kernel/gpu/gpu_busy 2>/dev/null || cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null || cat /sys/devices/platform/*.mali*/utilization 2>/dev/null || cat /sys/module/ged/parameters/gpu_busy 2>/dev/null; \
+             echo '===DTSYNC_V==='; cat /sys/class/power_supply/battery/current_now 2>/dev/null",
         );
         if cached_static.is_none() {
             batch_cmd.push_str(
@@ -290,7 +117,8 @@ impl AdbClient {
                  echo '===DTSYNC_V==='; getprop ro.build.version.sdk 2>/dev/null; \
                  echo '===DTSYNC_V==='; cat /sys/class/android_usb/android0/speed 2>/dev/null; \
                  echo '===DTSYNC_V==='; getprop ro.build.version.oneui 2>/dev/null; \
-                 echo '===DTSYNC_V==='; settings get global battery_protection_default_value 2>/dev/null",
+                 echo '===DTSYNC_V==='; settings get global battery_protection_default_value 2>/dev/null; \
+                 echo '===DTSYNC_V==='; settings get system pass_through 2>/dev/null",
             );
         }
         batch_cmd.push_str("; true");
@@ -319,15 +147,22 @@ impl AdbClient {
         } else {
             Err(anyhow::anyhow!("batch_cmd failed"))
         };
-        let (sdk_opt, is_protected_80, usb_speed_opt) = if let Some(ref c) = cached_static {
-            let _ = c.target_protect_val;
-            (c.sdk, c.is_battery_protected_80, c.usb_speed.clone())
+        let current_ma = if batch_ok {
+            parse_battery_current_ma(sections.get(4).copied().unwrap_or_default())
+                .or_else(|| parse_dumpsys_battery_current_ma(sections.first().copied().unwrap_or_default()))
         } else {
-            let prot_raw = sections.get(4).copied().unwrap_or_default();
-            let sdk = sections.get(5).and_then(|s| s.trim().parse::<u32>().ok());
-            let usb_spd = parse_usb_speed(sections.get(6).copied().unwrap_or_default());
-            let oneui = sections.get(7).and_then(|s| s.trim().parse::<u32>().ok());
-            let def_val = sections.get(8).copied();
+            None
+        };
+        let (is_protected_80, bypass_req, usb_speed_opt) = if let Some(ref c) = cached_static {
+            (c.is_battery_protected_80, c.bypass_charging_requested, c.usb_speed.clone())
+        } else {
+            let prot_raw = sections.get(5).copied().unwrap_or_default();
+            let sdk = sections.get(6).and_then(|s| s.trim().parse::<u32>().ok());
+            let usb_spd = parse_usb_speed(sections.get(7).copied().unwrap_or_default());
+            let oneui = sections.get(8).and_then(|s| s.trim().parse::<u32>().ok());
+            let def_val = sections.get(9).copied();
+            let bypass_raw = sections.get(10).copied().unwrap_or_default().trim();
+            let bypass_req = bypass_raw == "1";
             let target_val = learned_max_protect_for(serial)
                 .unwrap_or_else(|| detect_maximum_protect_value(sdk, oneui, def_val));
             let protected = is_battery_protection_active_with_target(prot_raw, target_val);
@@ -337,22 +172,20 @@ impl AdbClient {
                     serial.to_string(),
                     CachedStaticVitals {
                         fetched_at: std::time::Instant::now(),
-                        sdk,
-                        target_protect_val: target_val,
                         is_battery_protected_80: protected,
+                        bypass_charging_requested: bypass_req,
                         usb_speed: usb_spd.clone(),
                     },
                 );
             }
-            (sdk, protected, usb_spd)
+            (protected, bypass_req, usb_spd)
         };
-        let _ = sdk_opt;
 
         if !batch_ok {
             return vitals;
         }
 
-        let is_wifi = serial.contains('.') || serial.contains(':');
+        let is_wifi = !Self::is_usb_serial(serial);
         let mut conn_label = if is_wifi { "Wi-Fi".to_string() } else { "USB".to_string() };
 
         if is_wifi {
@@ -453,16 +286,16 @@ impl AdbClient {
             }
         }
 
-        // 2. Memory section (Accurate MemAvailable)
+        // 2. Memory section (Accurate MemAvailable + MemTotal)
         if let Ok(mem_out) = mem_res {
-            for line in mem_out.lines() {
-                if let Some(val) = line.trim().strip_prefix("MemAvailable:") {
-                    let num_str = val.trim().trim_end_matches("kB").trim();
-                    if let Ok(kb) = num_str.parse::<u64>() {
-                        vitals.free_ram_gb = Some(format!("{:.1} Go", (kb as f64) / 1024.0 / 1024.0));
-                        break;
-                    }
-                }
+            let (avail_mb, total_mb) = parse_meminfo_mb(&mem_out);
+            if avail_mb > 0 {
+                vitals.ram_free_mb = Some(avail_mb);
+                vitals.free_ram_gb = Some(format!("{:.1} Go", (avail_mb as f64) / 1024.0));
+            }
+            if total_mb > 0 {
+                vitals.ram_total_mb = Some(total_mb);
+                vitals.ram_total_gb = Some(format!("{:.1} Go", (total_mb as f64) / 1024.0));
             }
         }
 
@@ -480,19 +313,231 @@ impl AdbClient {
             }
         }
 
-        // 4. GPU section (/sys/kernel/gpu/gpu_busy or Qualcomm kgsl — already fetched in batch_cmd)
+        // 4. GPU section (/sys/kernel/gpu/gpu_busy or Qualcomm kgsl - already fetched in batch_cmd)
         if let Ok(raw) = gpu_res
             && !raw.trim().is_empty()
         {
             vitals.gpu_load_percent = parse_gpu_busy(&raw);
         }
 
-        // 5. Samsung Battery Protection 80% (cached 20s TTL)
+        // 5. Samsung Battery Protection 80% + Hardware Bypass Charging (`pass_through`, verified ~0 mA)
         vitals.is_battery_protected_80 = is_protected_80;
+        vitals.battery_current_ma = current_ma;
+        vitals.bypass_charging_requested = bypass_req;
+        vitals.bypass_charging_active = bypass_req
+            && vitals.is_plugged
+            && current_ma.is_some_and(|ma| ma.abs() <= 150)
+            && !vitals.is_charging;
 
         vitals.is_layout_persistence_enabled = Some(crate::window::placement::is_layout_persistence_enabled());
 
         vitals
+    }
+
+    /// Toggles Samsung hardware Bypass Charging ("Pause USB Power Delivery": `settings put system pass_through 1/0`)
+    /// and verifies real hardware current (~0 mA) via sysfs with automatic `dumpsys battery` fallback for
+    /// SELinux-hardened Android 14-16 devices (e.g. Samsung Tab S10 Ultra).
+    pub async fn set_bypass_charging(&self, serial: &str, enabled: bool) -> Result<(bool, Option<i32>, bool)> {
+        let val = if enabled { "1" } else { "0" };
+        let cmd = format!(
+            "PRIOR_PT=$(settings get system pass_through 2>/dev/null); \
+             settings put system pass_through {}; \
+             sleep 0.25; \
+             echo '===BP==='; settings get system pass_through 2>/dev/null; \
+             echo '===BP==='; cat /sys/class/power_supply/battery/current_now 2>/dev/null; \
+             echo '===BP==='; cat /sys/class/power_supply/battery/status 2>/dev/null; \
+             echo '===BP==='; dumpsys battery 2>/dev/null; \
+             echo '===BP==='; echo \"$PRIOR_PT\"; true",
+            val
+        );
+        let out = self.shell_async(serial, &[&cmd]).await?;
+        invalidate_vitals_cache(serial);
+        let parts: Vec<&str> = out.split("===BP===").collect();
+        let confirmed_req = parts.get(1).map(|s| s.trim()) == Some("1");
+        let dumpsys_raw = parts.get(4).copied().unwrap_or_default();
+        let current_ma = parts
+            .get(2)
+            .and_then(|s| parse_battery_current_ma(s))
+            .or_else(|| parse_dumpsys_battery_current_ma(dumpsys_raw));
+        let sysfs_status = parts.get(3).copied().unwrap_or_default();
+        let (is_plugged_now, is_charging_now) =
+            parse_bypass_charging_power_state(sysfs_status, dumpsys_raw);
+        let prior_pt_raw = parts.get(5).map(|s| s.trim()).unwrap_or_default();
+        let hw_active = confirmed_req
+            && is_plugged_now
+            && current_ma.is_some_and(|ma| ma.abs() <= 150)
+            && !is_charging_now;
+        if enabled {
+            if super::recovery::get_bypass_charging(serial).is_none() {
+                let baseline = if prior_pt_raw == "1" { "1" } else { "0" };
+                super::recovery::record_bypass_charging(serial, baseline);
+            }
+        } else if !confirmed_req {
+            super::recovery::clear_bypass_charging(serial);
+        }
+        Ok((confirmed_req, current_ma, hw_active))
+    }
+
+    pub async fn restore_bypass_charging_if_saved(&self, serial: &str) -> bool {
+        let key = serial.trim();
+        if key.is_empty() {
+            return false;
+        }
+        let Some(prev) = super::recovery::get_bypass_charging(key) else {
+            return false;
+        };
+        let target_enabled = prev.trim() == "1";
+        match self.set_bypass_charging(key, target_enabled).await {
+            Ok((confirmed_req, _, _)) => {
+                if confirmed_req == target_enabled {
+                    super::recovery::clear_bypass_charging(key);
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Toggles Android Do Not Disturb (`cmd notification set_dnd priority`) + hides heads-up popup banners
+    /// while playing, saving prior tablet values so disabling or exiting restores the user's exact state.
+    pub async fn set_tablet_dnd_mode(&self, serial: &str, enabled: bool) -> Result<bool> {
+        let key = serial.trim().to_string();
+        if key.is_empty() {
+            return Ok(false);
+        }
+        if enabled {
+            let mem_saved = SAVED_TABLET_DND
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .and_then(|m| m.get(&key).cloned());
+            let disk_saved = super::recovery::get_auto_dnd(&key);
+            if mem_saved.is_none() && disk_saved.is_none() {
+                let read_out = self
+                    .shell_async(
+                        &key,
+                        &["settings get global zen_mode 2>/dev/null; echo '===DND==='; settings get global heads_up_notifications_enabled 2>/dev/null; true"],
+                    )
+                    .await
+                    .unwrap_or_default();
+                let parts: Vec<&str> = read_out.split("===DND===").collect();
+                let (prev_zen, prev_heads) = sanitize_tablet_dnd_values(
+                    parts.first().copied().unwrap_or(""),
+                    parts.get(1).copied().unwrap_or(""),
+                );
+                SAVED_TABLET_DND
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(key.clone(), (prev_zen.clone(), prev_heads.clone()));
+                super::recovery::record_auto_dnd(&key, &prev_zen, &prev_heads);
+            } else if mem_saved.is_none()
+                && let Some((z, h)) = disk_saved
+            {
+                SAVED_TABLET_DND
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(key.clone(), (z, h));
+            }
+            let _ = self
+                .shell_async(
+                    &key,
+                    &["cmd notification set_dnd priority 2>/dev/null || settings put global zen_mode 1 2>/dev/null; settings put global heads_up_notifications_enabled 0 2>/dev/null; true"],
+                )
+                .await?;
+            Ok(true)
+        } else {
+            let mem_saved = SAVED_TABLET_DND
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .and_then(|m| m.get(&key).cloned());
+            let saved = mem_saved.or_else(|| super::recovery::get_auto_dnd(&key));
+            let (zen_raw, heads_raw) = saved.unwrap_or_else(|| ("0".to_string(), "1".to_string()));
+            let cmd = build_tablet_dnd_restore_command(&zen_raw, &heads_raw);
+            self.shell_async(&key, &[&cmd]).await?;
+            if let Some(ref mut map) = *SAVED_TABLET_DND.lock().unwrap_or_else(|p| p.into_inner()) {
+                map.remove(&key);
+            }
+            super::recovery::clear_auto_dnd(&key);
+            Ok(false)
+        }
+    }
+
+    pub async fn restore_tablet_dnd_if_saved(&self, serial: &str) -> bool {
+        let key = serial.trim().to_string();
+        if key.is_empty() {
+            return false;
+        }
+        let has_mem = SAVED_TABLET_DND
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .is_some_and(|m| m.contains_key(&key));
+        let has_disk = super::recovery::get_auto_dnd(&key).is_some();
+        if has_mem || has_disk {
+            self.set_tablet_dnd_mode(&key, false).await.is_ok()
+        } else {
+            false
+        }
+    }
+
+    /// One-click Tablet RAM Hygiene:
+    /// 1. Finds any ghost/closed Dofus Touch processes sitting invisibly in Android RAM (not in `active_targets`)
+    ///    and `am force-stop`s them cleanly.
+    /// 2. Runs `am kill-all` to flush idle non-game background bloat without touching active game accounts.
+    /// 3. Measures exact `MemAvailable` freed in MB.
+    pub async fn flush_tablet_ram(
+        &self,
+        serial: &str,
+        active_targets: &[(u32, String)],
+    ) -> Result<TabletRamFlushReport> {
+        let probe_cmd = "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null; \
+                         echo '===PS==='; \
+                         ps -A -o UID,NAME 2>/dev/null | grep com.ankama.dofustouc; true";
+        let before_out = self.shell_async(serial, &[probe_cmd]).await?;
+        let parts: Vec<&str> = before_out.split("===PS===").collect();
+        let (free_before_mb, total_mb) = parse_meminfo_mb(parts.first().copied().unwrap_or_default());
+        let running_dofus = parse_running_dofus_processes(parts.get(1).copied().unwrap_or_default());
+
+        let active_set: std::collections::HashSet<(u32, String)> = active_targets
+            .iter()
+            .map(|(u, p)| (*u, p.trim().to_string()))
+            .collect();
+
+        let mut ghost_targets: Vec<(u32, String)> = Vec::new();
+        let mut ghost_labels: Vec<String> = Vec::new();
+        for (uid, pkg) in running_dofus {
+            if !active_set.contains(&(uid, pkg.clone())) {
+                ghost_labels.push(format!("User {} ({})", uid, pkg));
+                ghost_targets.push((uid, pkg));
+            }
+        }
+
+        let mut cmds: Vec<String> = Vec::new();
+        for (uid, pkg) in &ghost_targets {
+            cmds.push(format!("am force-stop --user {} {} 2>/dev/null", uid, pkg));
+        }
+        cmds.push("am kill-all 2>/dev/null".to_string());
+        cmds.push("sleep 0.35".to_string());
+        cmds.push("grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null; true".to_string());
+        let flush_cmd = cmds.join("; ");
+        let after_out = self.shell_async(serial, &[&flush_cmd]).await.unwrap_or_default();
+        let (free_after_mb, total_after_mb) = parse_meminfo_mb(&after_out);
+        let final_total = if total_after_mb > 0 { total_after_mb } else { total_mb };
+        let freed_mb = free_after_mb.saturating_sub(free_before_mb);
+
+        Ok(TabletRamFlushReport {
+            serial: serial.to_string(),
+            free_before_mb,
+            free_after_mb,
+            total_mb: final_total,
+            freed_mb,
+            ghost_accounts_killed: ghost_labels,
+        })
     }
 
     async fn read_battery_protection_profile(
@@ -541,10 +586,11 @@ impl AdbClient {
                 guard
                     .get_or_insert_with(HashMap::new)
                     .insert(serial.to_string(), cur_prot.clone());
+                super::recovery::set_learned_prev_protect_mode(serial, &cur_prot);
             }
-            self.shell_async(serial, &["settings", "put", "global", "protect_battery", max_target]).await?;
+            self.shell_checked_async(serial, &["settings", "put", "global", "protect_battery", max_target]).await?;
             let _ = self
-                .shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
+                .shell_checked_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
                 .await;
 
             // Single hardware proof check: if BatteryService rejects threshold because tested_mode != MaximumMode,
@@ -555,27 +601,35 @@ impl AdbClient {
             {
                 let fallback = if max_target == "1" { "3" } else { "1" };
                 record_learned_max_protect(serial, fallback);
-                self.shell_async(serial, &["settings", "put", "global", "protect_battery", fallback]).await?;
+                self.shell_checked_async(serial, &["settings", "put", "global", "protect_battery", fallback]).await?;
                 let _ = self
-                    .shell_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
+                    .shell_checked_async(serial, &["settings", "put", "global", "battery_protection_threshold", "80"])
                     .await;
             }
         } else {
-            let restore_target = {
-                let mut guard = LEARNED_PREV_PROTECT_MODE
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                guard
-                    .as_mut()
-                    .and_then(|m| m.remove(serial))
-                    .filter(|v| !v.is_empty() && v != max_target && v != "null")
-                    .unwrap_or_else(|| "0".to_string())
-            };
+            let mem_target = LEARNED_PREV_PROTECT_MODE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .and_then(|m| m.get(serial).cloned());
+            let disk_target = super::recovery::get_learned_prev_protect_mode(serial);
+            let restore_target = mem_target
+                .or(disk_target)
+                .filter(|v| !v.is_empty() && v != max_target && v != "null")
+                .unwrap_or_else(|| "0".to_string());
             if cur_prot == restore_target {
+                if let Some(ref mut map) = *LEARNED_PREV_PROTECT_MODE.lock().unwrap_or_else(|p| p.into_inner()) {
+                    map.remove(serial);
+                }
+                super::recovery::clear_learned_prev_protect_mode(serial);
                 invalidate_vitals_cache(serial);
                 return Ok(false);
             }
-            self.shell_async(serial, &["settings", "put", "global", "protect_battery", &restore_target]).await?;
+            self.shell_checked_async(serial, &["settings", "put", "global", "protect_battery", &restore_target]).await?;
+            if let Some(ref mut map) = *LEARNED_PREV_PROTECT_MODE.lock().unwrap_or_else(|p| p.into_inner()) {
+                map.remove(serial);
+            }
+            super::recovery::clear_learned_prev_protect_mode(serial);
         }
 
         invalidate_vitals_cache(serial);

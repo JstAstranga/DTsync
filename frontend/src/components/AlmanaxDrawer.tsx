@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { IconCheck, IconX } from './Icons';
+import { sanitizeImageUrl } from '../utils/storage';
 import { classifyAlmanaxBonus } from '../types/dtsync';
 import {
   ALMANAX_FILTER_TAGS,
@@ -32,6 +33,7 @@ export const AlmanaxDrawer: React.FC = () => {
   } = useDtsync();
 
   const [almanaxTimedOut, setAlmanaxTimedOut] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
   const [horizonDays, setHorizonDays] = useState<7 | 30>(30);
   const [selectedTag, setSelectedTag] = useState<string>('Tous');
   const [searchText, setSearchText] = useState<string>('');
@@ -109,9 +111,10 @@ export const AlmanaxDrawer: React.FC = () => {
       setAlmanaxTimedOut(false);
       return;
     }
+    setAlmanaxTimedOut(false);
     const timer = window.setTimeout(() => setAlmanaxTimedOut(true), 6000);
     return () => window.clearTimeout(timer);
-  }, [isAlmanaxDrawerOpen, almanaxDays.length]);
+  }, [isAlmanaxDrawerOpen, almanaxDays.length, retrySeq]);
 
   const { teamScale, allTeamChecked } = computeAlmanaxTeamScale(
     multiDevices,
@@ -203,7 +206,7 @@ export const AlmanaxDrawer: React.FC = () => {
               onClick={() => checkAlmanaxForTeam(teamScale)}
               className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors inline-flex items-center gap-1 ${
                 allTeamChecked || todayChecked
-                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok-border)] text-[var(--status-ok)]'
                   : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
               }`}
               title={`Cocher / décocher l'Almanax pour toute l'équipe (${teamScale} persos)`}
@@ -224,7 +227,7 @@ export const AlmanaxDrawer: React.FC = () => {
               onClick={handleCopyShoppingList}
               disabled={filteredDays.length === 0}
               className="px-2 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer disabled:opacity-45"
-              title="Copier la liste des offrandes affichées"
+              title={t('almanax_copy_list_title', 'Copier la liste des offrandes affichées')}
             >
               {lang === 'en' ? `Copy ${horizonDays}d` : lang === 'es' ? `Copiar ${horizonDays}d` : `Copier ${horizonDays}j`}
             </button>
@@ -318,6 +321,7 @@ export const AlmanaxDrawer: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setAlmanaxTimedOut(false);
+                    setRetrySeq((n) => n + 1);
                     loadAlmanaxData(true);
                   }}
                   className="px-3 py-1.5 rounded-md text-[12px] font-semibold bg-[var(--cta-bg)] text-[var(--cta-text)] cursor-pointer"
@@ -326,11 +330,28 @@ export const AlmanaxDrawer: React.FC = () => {
                 </button>
               )}
             </div>
+          ) : filteredDays.length === 0 ? (
+            <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 text-center flex flex-col items-center gap-3">
+              <span className="text-[13px] text-[var(--text-muted)]">
+                {t('almanax_empty_filter', 'Aucune offrande ne correspond à ce filtre.')}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTag('Tous');
+                  setSearchText('');
+                }}
+                className="min-h-[32px] px-3 py-1.5 rounded-md text-[12px] font-medium bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--accent)] cursor-pointer"
+              >
+                {t('almanax_reset_filters', 'Réinitialiser les filtres')}
+              </button>
+            </div>
           ) : (
             filteredDays.map((day, idx) => {
               const isToday = day.day_offset === 0 || (idx === 0 && selectedTag === 'Tous' && !searchText);
               const qty = day.item_quantity * almanaxMultiplier;
               const highlight = classifyAlmanaxBonus(day.bonus_title, day.bonus_desc);
+              const safeImg = sanitizeImageUrl(day.item_icon_url);
 
               return (
                 <button
@@ -343,15 +364,25 @@ export const AlmanaxDrawer: React.FC = () => {
                       : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  <img
-                    src={day.item_icon_url}
-                    alt={day.item_name}
-                    className="w-11 h-11 rounded-lg bg-[var(--bg-inset)] p-1 object-contain border border-[var(--border-subtle)] shrink-0"
-                  />
+                  {safeImg ? (
+                    <img
+                      src={safeImg}
+                      alt={day.item_name}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      className="w-11 h-11 rounded-lg bg-[var(--bg-inset)] p-1 object-contain border border-[var(--border-subtle)] shrink-0"
+                    />
+                  ) : (
+                    <span
+                      className="w-11 h-11 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`text-[11.5px] font-semibold uppercase tracking-wide ${
+                        className={`text-[12px] font-medium ${
                           isToday ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
                         }`}
                       >
@@ -359,17 +390,17 @@ export const AlmanaxDrawer: React.FC = () => {
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {highlight && (
-                          <span className="px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                          <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-[var(--accent-muted)] border border-[var(--accent-border)] text-[var(--accent)]">
                             {highlight.badge}
                           </span>
                         )}
-                        <span className="text-[11px] text-[var(--text-secondary)]">
+                        <span className="text-[12px] text-[var(--text-secondary)]">
                           {day.meryde_name}
                         </span>
                       </div>
                     </div>
 
-                    <div className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate mt-0.5">
+                    <div className="text-[14px] font-medium text-[var(--text-primary)] truncate mt-0.5">
                       <span className="text-[var(--accent)] tabular-nums">{qty}x</span>{' '}
                       {day.item_name}
                     </div>

@@ -137,11 +137,12 @@ export const UsbAndAccountModals: React.FC<UsbAndAccountModalsProps> = ({
             id="account-guide-modal"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="account-guide-modal-title"
             className="modal-panel max-w-4xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              <h3 id="account-guide-modal-title" className="text-[15px] font-semibold text-[var(--text-primary)]">
                 Architecture Multi-Comptes (Jusqu’à 4 Comptes)
               </h3>
               <button
@@ -231,7 +232,7 @@ export const UsbAndAccountModals: React.FC<UsbAndAccountModalsProps> = ({
                     1. Ouvrez le jeu sur votre tablette et authentifiez-vous directement dans la page officielle Ankama (DTSync n&apos;a jamais accès à vos identifiants).
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] leading-[1.55]">
-                    2. Dans la fenêtre Android <strong className="text-[var(--text-primary)]">Ouvrir avec</strong>, sélectionnez d&apos;abord votre application <strong className="text-[var(--text-primary)]">DOFUS Touch #1 / #2 / #3</strong> puis appuyez sur <strong className="text-emerald-300">« Une seule fois / Just once »</strong> (jamais « Toujours »).
+                    2. Dans la fenêtre Android <strong className="text-[var(--text-primary)]">Ouvrir avec</strong>, sélectionnez d&apos;abord votre application <strong className="text-[var(--text-primary)]">DOFUS Touch #1 / #2 / #3</strong> puis appuyez sur <strong className="text-[var(--status-ok)]">« Une seule fois / Just once »</strong> (jamais « Toujours »).
                   </p>
                   <p className="text-[12px] text-[var(--text-muted)] leading-[1.5]">
                     Déjà cliqué « Toujours » par erreur ? Sur la tablette :{' '}
@@ -266,6 +267,7 @@ export const UsbAndAccountModals: React.FC<UsbAndAccountModalsProps> = ({
               id="clone-ready-modal"
               role="dialog"
               aria-modal="true"
+              aria-labelledby="clone-ready-modal-title"
               className="modal-panel max-w-3xl"
               onClick={(e) => e.stopPropagation()}
             >
@@ -276,7 +278,7 @@ export const UsbAndAccountModals: React.FC<UsbAndAccountModalsProps> = ({
                     style={{ backgroundColor: badgeColor }}
                   />
                   <div>
-                    <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)] leading-tight">
+                    <h3 id="clone-ready-modal-title" className="text-[15.5px] font-semibold text-[var(--text-primary)] leading-tight">
                       {cloneLabel} est prêt pour le Compte {cloneTipSlot}
                     </h3>
                     <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
@@ -317,7 +319,7 @@ export const UsbAndAccountModals: React.FC<UsbAndAccountModalsProps> = ({
                       <p className="text-[var(--text-primary)] leading-snug">
                         Lorsque la fenêtre Android <strong>« Ouvrir avec »</strong> s&apos;affiche, touchez d&apos;abord l&apos;icône{' '}
                         <strong className="whitespace-nowrap">{cloneLabel}</strong>, puis appuyez sur{' '}
-                        <strong className="text-emerald-300 whitespace-nowrap">« Une seule fois / Just once »</strong>.
+                        <strong className="text-[var(--status-ok)] whitespace-nowrap">« Une seule fois / Just once »</strong>.
                       </p>
                     </div>
 

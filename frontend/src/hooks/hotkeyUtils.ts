@@ -110,14 +110,23 @@ export function shallowEqualVitals(a: DeviceVitals, b: DeviceVitals): boolean {
   return (
     a.battery_percent === b.battery_percent &&
     a.is_charging === b.is_charging &&
+    a.is_plugged === b.is_plugged &&
     a.is_battery_protected_80 === b.is_battery_protected_80 &&
     a.thermal_status === b.thermal_status &&
     a.temperature_c === b.temperature_c &&
     a.free_ram_gb === b.free_ram_gb &&
+    a.ram_total_gb === b.ram_total_gb &&
+    a.ram_free_mb === b.ram_free_mb &&
+    a.ram_total_mb === b.ram_total_mb &&
+    a.battery_current_ma === b.battery_current_ma &&
+    a.bypass_charging_requested === b.bypass_charging_requested &&
+    a.bypass_charging_active === b.bypass_charging_active &&
     a.cpu_load_percent === b.cpu_load_percent &&
     a.gpu_load_percent === b.gpu_load_percent &&
     a.latency_ms === b.latency_ms &&
     a.live_bandwidth_mbps === b.live_bandwidth_mbps &&
+    a.is_layout_persistence_enabled === b.is_layout_persistence_enabled &&
+    a.is_auto_maximize_enabled === b.is_auto_maximize_enabled &&
     a.connection_type === b.connection_type &&
     a.usb_speed === b.usb_speed
   );
@@ -178,10 +187,13 @@ export function areMultiDevicesEqual(a: MultiDeviceItem[], b: MultiDeviceItem[])
       x.serial !== y.serial ||
       x.model !== y.model ||
       x.custom_name !== y.custom_name ||
+      x.manufacturer !== y.manufacturer ||
+      x.form_factor !== y.form_factor ||
       x.connection_type !== y.connection_type ||
       x.is_connected !== y.is_connected ||
       x.is_mirror_active !== y.is_mirror_active ||
       x.is_paused !== y.is_paused ||
+      x.oauth_active !== y.oauth_active ||
       x.battery_percent !== y.battery_percent ||
       x.temperature_c !== y.temperature_c ||
       x.latency_ms !== y.latency_ms ||
@@ -201,6 +213,11 @@ export function areMultiDevicesEqual(a: MultiDeviceItem[], b: MultiDeviceItem[])
         ca.state !== cb.state ||
         ca.action_type !== cb.action_type ||
         ca.is_running !== cb.is_running ||
+        ca.needs_update !== cb.needs_update ||
+        ca.profile_name !== cb.profile_name ||
+        ca.can_auto_install !== cb.can_auto_install ||
+        ca.kind_desc !== cb.kind_desc ||
+        ca.color_hex !== cb.color_hex ||
         ca.display_name !== cb.display_name ||
         ca.status_badge !== cb.status_badge
       ) {

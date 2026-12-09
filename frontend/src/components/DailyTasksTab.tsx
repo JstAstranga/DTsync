@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync } from '../hooks/useDtsyncIpc';
 import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
-import { buildEffectiveDevices, sortAccountsByOrder } from '../utils/devices';
+import { buildEffectiveDevices, formatDurationMmSs, sortAccountsByOrder } from '../utils/devices';
 import { IconX } from './Icons';
 import { safeGetStorage, safeSetStorage } from '../utils/storage';
 
@@ -28,9 +28,10 @@ function computeRemainingFromEpoch(endEpochMs: number, nowMs = Date.now()): numb
 function loadInitialTimers(): ManualTimer[] {
   try {
     const raw = safeGetStorage(DAILY_TIMERS_STORAGE_KEY);
-    if (!raw) return DEFAULT_TIMERS;
+    if (raw === null) return DEFAULT_TIMERS;
     const parsed = JSON.parse(raw) as ManualTimer[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_TIMERS;
+    if (!Array.isArray(parsed)) return DEFAULT_TIMERS;
+    if (parsed.length === 0) return [];
     const nowMs = Date.now();
     return parsed
       .filter((tm) => tm && typeof tm.id === 'string' && typeof tm.label === 'string' && typeof tm.durationSec === 'number')
@@ -74,10 +75,7 @@ function formatUtcMidnightCountdown(): string {
 }
 
 function formatTimerClock(secs: number): string {
-  const safe = Math.max(0, Math.floor(secs));
-  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
-  const ss = String(safe % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
+  return formatDurationMmSs(secs);
 }
 
 const UtcMidnightClock: React.FC<{ label: string }> = React.memo(({ label }) => {
@@ -213,10 +211,10 @@ export const DailyTasksTab: React.FC = () => {
   };
 
   return (
-    <div id="right-tab-daily" className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="text-[11px] font-semibold text-[var(--text-muted)]">
             {t('daily_hdr', 'Tâches Quotidiennes (Équipe)')}
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
@@ -264,7 +262,7 @@ export const DailyTasksTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => removeDailyTask(task.id)}
-                  className="w-5 h-5 rounded inline-flex items-center justify-center text-[var(--text-muted)] hover:text-red-400 cursor-pointer shrink-0"
+                  className="w-6 h-6 rounded inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer shrink-0"
                   title={t('daily_delete_task_title', 'Supprimer cette tâche')}
                   aria-label={`${t('daily_delete_task_title', 'Supprimer cette tâche')} : ${task.title}`}
                 >
@@ -352,7 +350,7 @@ export const DailyTasksTab: React.FC = () => {
                       }),
                     )
                   }
-                  className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                  className="min-h-[24px] px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
                 >
                   {tm.running ? t('timers_pause', 'Pause') : t('timers_start', 'Démarrer')}
                 </button>
@@ -367,7 +365,7 @@ export const DailyTasksTab: React.FC = () => {
                       ),
                     )
                   }
-                  className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                  className="min-h-[24px] px-2 py-0.5 rounded text-[11px] bg-[var(--bg-inset)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
                 >
                   {t('timers_reset', 'Réinit.')}
                 </button>
@@ -375,7 +373,7 @@ export const DailyTasksTab: React.FC = () => {
                   type="button"
                   onClick={() => setTimers((prev) => prev.filter((item) => item.id !== tm.id))}
                   aria-label={`${t('btn_del_team', 'Supprimer')} ${tm.label}`}
-                  className="w-6 h-6 rounded bg-[var(--bg-inset)] hover:border-red-500/40 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-red-400 cursor-pointer flex items-center justify-center"
+                  className="w-6 h-6 rounded bg-[var(--bg-inset)] hover:border-[var(--status-err-border)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer flex items-center justify-center"
                 >
                   <IconX size={12} />
                 </button>

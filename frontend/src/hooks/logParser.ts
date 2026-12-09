@@ -14,11 +14,11 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       id,
       time,
       tag: 'CODEC',
-      tagClass: 'bg-violet-500/20 text-violet-300 border border-violet-500/40',
-      lineClass: 'text-violet-200 font-medium',
+      tagClass: 'bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]',
+      lineClass: 'text-[var(--text-primary)] font-medium',
       text: raw,
       categories: ['all', 'system', 'alert'],
-      lastLineColor: '#A78BFA',
+      lastLineColor: 'var(--accent)',
     };
   }
   if (upper.includes('INITIATIVE')) {
@@ -27,10 +27,10 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       time,
       tag: 'INITIATIVE',
       tagClass: 'tag-initiative',
-      lineClass: 'text-amber-300',
+      lineClass: 'text-[var(--status-warn)] font-medium',
       text: raw,
       categories: ['all', 'game'],
-      lastLineColor: '#F59E0B',
+      lastLineColor: 'var(--status-warn)',
     };
   }
   if (upper.includes('[CLONAGE]') || upper.includes('[CLONE]') || upper.includes('CLONAGE')) {
@@ -38,11 +38,11 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       id,
       time,
       tag: 'CLONE',
-      tagClass: 'bg-sky-500/15 text-sky-300 border border-sky-500/30',
-      lineClass: 'text-sky-200',
+      tagClass: 'bg-[var(--status-info-bg)] text-[var(--status-info)] border border-[var(--status-info-border)]',
+      lineClass: 'text-[var(--status-info)]',
       text: raw,
       categories: ['all', 'system'],
-      lastLineColor: '#38BDF8',
+      lastLineColor: 'var(--status-info)',
     };
   }
   if (upper.includes('ERREUR') || upper.includes('ERROR') || upper.includes('ÉCHEC')) {
@@ -50,11 +50,11 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       id,
       time,
       tag: 'ERROR',
-      tagClass: 'bg-red-500/15 text-red-400 border border-red-500/30',
-      lineClass: 'text-red-300',
+      tagClass: 'bg-[var(--status-err-bg)] text-[var(--status-err)] border border-[var(--status-err-border)]',
+      lineClass: 'text-[var(--status-err)] font-medium',
       text: raw,
       categories: ['all', 'alert'],
-      lastLineColor: '#EF4444',
+      lastLineColor: 'var(--status-err)',
     };
   }
   if (upper.includes('ALERTE') || upper.includes('WARN') || upper.includes('ATTENTION')) {
@@ -62,23 +62,23 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       id,
       time,
       tag: 'WARN',
-      tagClass: 'bg-amber-500/15 text-amber-400 border border-amber-500/30',
-      lineClass: 'text-amber-200',
+      tagClass: 'bg-[var(--status-warn-bg)] text-[var(--status-warn)] border border-[var(--status-warn-border)]',
+      lineClass: 'text-[var(--status-warn)]',
       text: raw,
       categories: ['all', 'alert'],
-      lastLineColor: '#F59E0B',
+      lastLineColor: 'var(--status-warn)',
     };
   }
-  if (upper.includes('SUCCÈS') || upper.includes('PRÊT') || upper.includes('OPÉRATIONNEL')) {
+  if (upper.includes('[SUCCESS]') || upper.includes('SUCCÈS') || upper.includes('PRÊT') || upper.includes('OPÉRATIONNEL')) {
     return {
       id,
       time,
       tag: 'OK',
-      tagClass: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
-      lineClass: 'text-emerald-200',
+      tagClass: 'bg-[var(--status-ok-bg)] text-[var(--status-ok)] border border-[var(--status-ok-border)]',
+      lineClass: 'text-[var(--status-ok)]',
       text: raw,
       categories: ['all', 'system'],
-      lastLineColor: '#00E5C0',
+      lastLineColor: 'var(--status-ok)',
     };
   }
   if (upper.includes('DOFUS') || upper.includes('ALMANAX') || upper.includes('TEAM')) {
@@ -86,21 +86,21 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       id,
       time,
       tag: 'GAME',
-      tagClass: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25',
-      lineClass: 'text-slate-200',
+      tagClass: 'bg-[var(--status-ok-bg)] text-[var(--status-ok)] border border-[var(--status-ok-border)]',
+      lineClass: 'text-[var(--text-primary)]',
       text: raw,
       categories: ['all', 'game'],
-      lastLineColor: '#9BA8BA',
+      lastLineColor: 'var(--text-secondary)',
     };
   }
   return {
     id,
     time,
     tag: 'SYS',
-    tagClass: 'bg-slate-800 text-slate-400 border border-slate-700',
-    lineClass: 'text-slate-300',
+    tagClass: 'bg-[var(--bg-card)] text-[var(--text-muted)] border border-[var(--border-subtle)]',
+    lineClass: 'text-[var(--text-secondary)]',
     text: raw,
     categories: ['all', 'system'],
-    lastLineColor: '#9BA8BA',
+    lastLineColor: 'var(--text-secondary)',
   };
 }

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo } from 'react';
 import { useI18n } from './I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../hooks/useDtsyncIpc';
-import { resolveAccountAlias, resolveAccountClass } from '../types/dtsync';
+import { getClassSwatchStyle, resolveAccountAlias, resolveAccountClass, type DofusClassMeta } from '../types/dtsync';
 import { buildEffectiveDevices, isWifiConnection, sortAccountsByOrder } from '../utils/devices';
 import { IconCamera, IconMonitor } from './Icons';
+import { RecordingPill } from './RecordingPill';
 
 const MiniHudTelemetryStrip: React.FC = React.memo(() => {
   const { t } = useI18n();
@@ -13,7 +14,7 @@ const MiniHudTelemetryStrip: React.FC = React.memo(() => {
   const tempVal = vitals.temperature_c;
   const tempTone =
     typeof tempVal === 'number' && tempVal >= 41.5
-      ? 'text-amber-300'
+      ? 'text-[var(--status-warn)]'
       : 'text-[var(--text-primary)]';
 
   const hasConnectedDev =
@@ -43,7 +44,7 @@ const MiniHudTelemetryStrip: React.FC = React.memo(() => {
                   : 'USB'
             }
             className={`w-2 h-2 rounded-full ${
-              isHighLatency ? 'bg-amber-400' : 'bg-emerald-400'
+              isHighLatency ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-ok)]'
             }`}
           />
         )}
@@ -52,7 +53,7 @@ const MiniHudTelemetryStrip: React.FC = React.memo(() => {
           <span
             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
               isHighLatency
-                ? 'bg-amber-500/15 border-amber-500/45 text-amber-300'
+                ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)] text-[var(--status-warn)]'
                 : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
             }`}
           >
@@ -80,7 +81,7 @@ const MiniHudTelemetryStrip: React.FC = React.memo(() => {
       </span>
       <span className="text-[var(--text-secondary)]">
         LAT{' '}
-        <strong className={isHighLatency ? 'text-amber-300' : 'text-[var(--text-primary)]'}>
+        <strong className={isHighLatency ? 'text-[var(--status-warn)]' : 'text-[var(--text-primary)]'}>
           {latVal !== null ? `${latVal} ms` : '-- ms'}
         </strong>
       </span>
@@ -88,19 +89,33 @@ const MiniHudTelemetryStrip: React.FC = React.memo(() => {
   );
 });
 
-export const MiniHudBar: React.FC = () => {
+export interface MiniHudBarProps {
+  pcRecAudioEnabled?: boolean;
+}
+
+export const MiniHudBar: React.FC<MiniHudBarProps> = ({ pcRecAudioEnabled }) => {
   const { t } = useI18n();
   const {
     isMiniHudMode,
     setMiniHudMode,
     isMirrorActive,
     toggleMirror,
+    focusMirror,
+    deviceSourceFilter,
+    targetDeviceSerial,
+    deviceMirrorStates,
     isScreenOff,
     toggleTabletScreen,
+    captureStatus,
+    pcRecAudio,
+    toggleRecording,
     takeScreenshotClipboard,
     togglePip,
     tileWindows,
     activateComfortMode,
+    flushTabletRam,
+    livePreviewDock,
+    toggleLivePreviewDock,
     activeGameWindows,
     refreshActiveWindows,
     focusAccount,
@@ -110,6 +125,7 @@ export const MiniHudBar: React.FC = () => {
     accountAliases,
     accountClasses,
     accountOrder,
+    slotHotkeys,
   } = useDtsync();
 
   useEffect(() => {
@@ -119,10 +135,22 @@ export const MiniHudBar: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [isMiniHudMode, refreshActiveWindows]);
 
+  const activeMirrorSerial = useMemo(() => {
+    if (deviceSourceFilter && deviceSourceFilter !== 'all' && deviceMirrorStates[deviceSourceFilter]) {
+      return deviceSourceFilter;
+    }
+    const activeDev = multiDevices.find(
+      (d) => deviceMirrorStates[d.serial] || d.is_mirror_active,
+    );
+    if (activeDev?.serial) return activeDev.serial;
+    if (targetDeviceSerial) return targetDeviceSerial;
+    return multiDevices[0]?.serial;
+  }, [deviceSourceFilter, deviceMirrorStates, multiDevices, targetDeviceSerial]);
+
   const slotMetaMap = useMemo(() => {
     const map = new Map<
       number,
-      { uid: number; serial: string; alias: string; color?: string; className?: string }
+      { uid: number; serial: string; alias: string; classMeta?: DofusClassMeta }
     >();
     const devs = buildEffectiveDevices(multiDevices, deviceInfo, accountsDetected);
     let globalIdx = 1;
@@ -144,14 +172,16 @@ export const MiniHudBar: React.FC = () => {
           uid,
           serial: dev.serial,
           alias,
-          color: classMeta?.color,
-          className: classMeta?.name,
+          classMeta,
         });
         globalIdx += 1;
       }
     }
     return map;
   }, [multiDevices, deviceInfo, accountsDetected, accountAliases, accountClasses, accountOrder, t]);
+
+  const resolvedAudioEnabled =
+    pcRecAudioEnabled ?? Boolean(captureStatus.pc_rec_audio_enabled ?? pcRecAudio);
 
   if (!isMiniHudMode) return null;
 
@@ -164,6 +194,21 @@ export const MiniHudBar: React.FC = () => {
         <MiniHudTelemetryStrip />
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          <RecordingPill
+            active={isMiniHudMode}
+            isRecording={captureStatus.is_recording}
+            startedEpochMs={captureStatus.recording_started_epoch_ms}
+            audioEnabled={resolvedAudioEnabled}
+            onStop={() => toggleRecording(false, activeMirrorSerial || undefined)}
+            title={
+              resolvedAudioEnabled
+                ? t(
+                    'pc_rec_audio_pill_hint',
+                    'Enregistrement actif avec audio du jeu AAC (cliquer pour arrêter)',
+                  )
+                : t('rec_stop_title', "Arrêter l'enregistrement vidéo")
+            }
+          />
           <button
             type="button"
             onClick={toggleMirror}
@@ -181,16 +226,44 @@ export const MiniHudBar: React.FC = () => {
 
           <button
             type="button"
+            aria-pressed={isScreenOff}
             onClick={toggleTabletScreen}
             className={`h-7 px-2.5 rounded-md text-[11px] font-medium border cursor-pointer ${
               isScreenOff
                 ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
                 : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
             }`}
+            title={
+              isScreenOff
+                ? t('screen_on_label', 'Rallumer dalle (Alt+O)')
+                : t('screen_off_label', 'Éteindre dalle tablette (Alt+O)')
+            }
           >
             {isScreenOff
-              ? t('screen_on_label', 'Rallumer dalle (Alt+O)')
-              : t('screen_off_label', 'Éteindre dalle tablette (Alt+O)')}
+              ? t('screen_on_short', 'Dalle ON (Alt+O)')
+              : t('screen_off_short', 'Dalle OFF (Alt+O)')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => flushTabletRam()}
+            className="h-7 px-2.5 rounded-md text-[11px] font-medium bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+            title={t('ram_flush_sub', 'Ferme les jeux fantômes et apps inactives sur la tablette sans toucher vos fenêtres ouvertes')}
+          >
+            {t('ram_flush_short', 'Purger RAM')}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleLivePreviewDock}
+            className={`h-7 px-2.5 rounded-md text-[11px] font-medium border cursor-pointer ${
+              livePreviewDock
+                ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+            }`}
+            title={t('live_preview_dock_sub', 'Aperçu vidéo en direct des fenêtres ouvertes (optionnel)')}
+          >
+            {t('live_preview_dock_short', 'Miniatures')}
           </button>
 
           <button
@@ -261,25 +334,22 @@ export const MiniHudBar: React.FC = () => {
         ) : (
           activeGameWindows.map((win) => {
             const slotMeta = !win.is_mirror && win.slot > 0 ? slotMetaMap.get(win.slot) : undefined;
+            const slotKey = slotHotkeys[win.slot] || `F${win.slot}`;
             const winLabel = win.is_mirror
               ? t('btn_mirror_label', 'Miroir')
               : slotMeta
-                ? `F${win.slot} · ${slotMeta.alias}`
-                : `F${win.slot}`;
+                ? `${slotKey} · ${slotMeta.alias}`
+                : slotKey;
             return (
               <div
                 key={win.hwnd}
-                className={`flex items-center rounded-md border overflow-hidden ${
-                  win.is_foreground
-                    ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
-                    : 'bg-[var(--bg-card)] border-[var(--border-subtle)]'
-                }`}
+                className="flex items-center gap-1"
               >
                 <button
                   type="button"
                   onClick={() => {
                     if (win.is_mirror) {
-                      toggleMirror();
+                      focusMirror(activeMirrorSerial);
                     } else if (win.slot > 0) {
                       focusAccount(
                         slotMeta?.uid ?? (win.slot === 1 ? 0 : win.slot),
@@ -288,18 +358,24 @@ export const MiniHudBar: React.FC = () => {
                       );
                     }
                   }}
-                  title={slotMeta?.className ? `${winLabel} (${slotMeta.className})` : winLabel}
-                  className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer bg-transparent border-0 max-w-[180px]"
+                  title={slotMeta?.classMeta?.name ? `${winLabel} (${slotMeta.classMeta.name})` : winLabel}
+                  className={`h-7 px-2.5 rounded-md border text-[11px] font-medium text-[var(--text-primary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer max-w-[180px] transition-colors ${
+                    win.is_foreground
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
+                      : 'bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border-[var(--border-subtle)]'
+                  }`}
                 >
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: slotMeta?.color
-                        ? slotMeta.color
-                        : win.is_foreground
-                          ? 'var(--status-ok)'
-                          : 'var(--text-muted)',
-                    }}
+                    style={
+                      slotMeta?.classMeta
+                        ? getClassSwatchStyle(slotMeta.classMeta)
+                        : {
+                            backgroundColor: win.is_foreground
+                              ? 'var(--status-ok)'
+                              : 'var(--text-muted)',
+                          }
+                    }
                   />
                   <span className="truncate">{winLabel}</span>
                 </button>
@@ -311,13 +387,13 @@ export const MiniHudBar: React.FC = () => {
                         ? undefined
                         : (slotMeta?.uid ?? (win.slot === 1 ? 0 : win.slot)),
                       !win.is_pip,
-                      slotMeta?.serial,
+                      win.is_mirror ? activeMirrorSerial : slotMeta?.serial,
                     )
                   }
-                  className={`px-1.5 py-1 text-[10.5px] border-l border-[var(--border-subtle)] cursor-pointer ${
+                  className={`h-7 min-w-[28px] px-2 rounded-md text-[11px] border cursor-pointer transition-colors ${
                     win.is_pip
-                      ? 'bg-[var(--accent)] text-[var(--cta-text)] font-semibold'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--cta-text)] font-semibold'
+                      : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                   title={t('btn_pip_toggle_title', 'Épingler en PiP')}
                 >

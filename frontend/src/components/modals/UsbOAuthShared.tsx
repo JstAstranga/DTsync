@@ -3,7 +3,24 @@ import { IconAlertTriangle, IconCheck, IconRefresh, IconWifi } from '../Icons';
 import type { GuideBrand } from '../../hooks/useDtsyncIpc';
 import type { UsbDebugStatus } from '../../types/dtsync';
 
-export const TEAM_ICONS = ['⚔️', '🐉', '🔥', '🛡️', '💎', '🏹', '🌿', '⚡'];
+export const TEAM_ICONS = [
+  { id: 'sword', label: 'Combat' },
+  { id: 'star', label: 'Principal' },
+  { id: 'shield', label: 'Défense' },
+  { id: 'zap', label: 'Rapide' },
+  { id: 'flame', label: 'Donjon' },
+  { id: 'leaf', label: 'Drop' },
+] as const;
+
+export function normalizeTeamIconId(icon?: string): string {
+  const raw = (icon || '').trim();
+  if (raw === '⭐' || raw === 'star') return 'star';
+  if (raw === '🛡️' || raw === 'shield') return 'shield';
+  if (raw === '⚡' || raw === 'zap') return 'zap';
+  if (raw === '🔥' || raw === '🐉' || raw === 'flame') return 'flame';
+  if (raw === '🌿' || raw === '🌾' || raw === 'leaf') return 'leaf';
+  return 'sword';
+}
 
 interface AndroidOAuthChooserPreviewProps {
   cloneLabel: string;
@@ -60,7 +77,7 @@ export const AndroidOAuthChooserPreview: React.FC<AndroidOAuthChooserPreviewProp
   const c = PREVIEW_COPY[lang] || PREVIEW_COPY.fr;
   return (
     <div className="flex flex-col gap-2">
-      <div className="rounded-xl border border-white/15 bg-[#0A0E16] p-2.5 shadow-inner select-none">
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[#0A0E16] p-2.5 shadow-inner select-none">
         <div className="flex items-center justify-between px-1 pb-2 text-[10px] text-slate-400 tabular-nums">
           <span className="font-medium text-slate-300">20:42</span>
           <span className="text-[10px] text-slate-400">{c.screenLabel}</span>
@@ -88,7 +105,7 @@ export const AndroidOAuthChooserPreview: React.FC<AndroidOAuthChooserPreviewProp
           </div>
         )}
 
-        <div className="rounded-xl bg-[#18202E] border border-white/15 p-3 flex flex-col gap-2.5 shadow-lg">
+        <div className="rounded-lg bg-[#141926] border border-white/10 p-3 flex flex-col gap-2 shadow-lg">
           <div className="flex items-baseline justify-between border-b border-white/10 pb-1.5">
             <span className="text-[12.5px] font-semibold text-white">{c.sheetTitle}</span>
             <span className="text-[10px] text-slate-400">{c.sheetSub}</span>
@@ -178,12 +195,12 @@ export const UsbDebugTestBanner: React.FC<{
   const isWarn = status.state === 'unauthorized' || status.state === 'offline';
 
   const toneClass = isReady
-    ? 'bg-emerald-500/12 border-emerald-500/40'
+    ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok-border)]'
     : isWifi
       ? 'bg-[var(--accent-muted)] border-[var(--accent-border)]'
       : isWarn
-        ? 'bg-amber-500/12 border-amber-500/45'
-        : 'bg-rose-500/10 border-rose-500/35';
+        ? 'bg-[var(--status-warn-bg)] border-[var(--status-warn-border)]'
+        : 'bg-[var(--status-err-bg)] border-[var(--status-err-border)]';
 
   const titleText = isReady
     ? t('usb_banner_ready', 'Débogage USB activé et prêt')
@@ -201,11 +218,14 @@ export const UsbDebugTestBanner: React.FC<{
       <div className="flex items-start gap-2.5 min-w-0">
         <div className="mt-0.5 shrink-0">
           {isReady ? (
-            <IconCheck size={15} className="text-emerald-300" />
+            <IconCheck size={15} className="text-[var(--status-ok)]" />
           ) : isWifi ? (
             <IconWifi size={15} className="text-[var(--accent)]" />
           ) : (
-            <IconAlertTriangle size={15} className={isWarn ? 'text-amber-300' : 'text-rose-300'} />
+            <IconAlertTriangle
+              size={15}
+              className={isWarn ? 'text-[var(--status-warn)]' : 'text-[var(--status-err)]'}
+            />
           )}
         </div>
         <div className="min-w-0">
@@ -281,10 +301,23 @@ export const UsbBrandTutorialBlock: React.FC<{
           <span className="w-5 h-5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent)] flex items-center justify-center shrink-0 mt-0.5">
             {idx + 1}
           </span>
-          <span
-            className="text-[12.5px] leading-relaxed text-[var(--text-primary)]"
-            dangerouslySetInnerHTML={{ __html: t(key) }}
-          />
+          <span className="text-[13px] leading-relaxed text-[var(--text-primary)]">
+            {t(key)
+              .split(/(<b>.*?<\/b>|<strong>.*?<\/strong>|<i>.*?<\/i>)/gi)
+              .map((seg, i) => {
+                const l = seg.toLowerCase();
+                if (l.startsWith('<b>') && l.endsWith('</b>')) {
+                  return <strong key={i} className="font-semibold">{seg.slice(3, -4)}</strong>;
+                }
+                if (l.startsWith('<strong>') && l.endsWith('</strong>')) {
+                  return <strong key={i} className="font-semibold">{seg.slice(8, -9)}</strong>;
+                }
+                if (l.startsWith('<i>') && l.endsWith('</i>')) {
+                  return <em key={i}>{seg.slice(3, -4)}</em>;
+                }
+                return <React.Fragment key={i}>{seg.replace(/<[^>]+>/g, '')}</React.Fragment>;
+              })}
+          </span>
         </div>
       ))}
     </div>

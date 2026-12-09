@@ -6,13 +6,15 @@ import { safeGetStorage, safeSetStorage } from '../utils/storage';
 interface ThemeContextValue {
   theme: ThemeId;
   setTheme: (next: ThemeId) => void;
+  hydrateTheme: (next: ThemeId) => void;
   themeLabel: string;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: 'obsidian',
   setTheme: () => undefined,
-  themeLabel: 'V1 Cockpit Cyan (Défaut)',
+  hydrateTheme: () => undefined,
+  themeLabel: 'Obsidienne Graphite (Défaut)',
 });
 
 function normalizeTheme(raw: string | null | undefined): ThemeId {
@@ -48,6 +50,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     applyDomTheme(theme);
   }, [theme, applyDomTheme]);
 
+  const hydrateTheme = useCallback(
+    (next: ThemeId) => {
+      const clean = normalizeTheme(next);
+      setThemeState(clean);
+      applyDomTheme(clean);
+    },
+    [applyDomTheme],
+  );
+
   const setTheme = useCallback(
     (next: ThemeId) => {
       const clean = normalizeTheme(next);
@@ -60,17 +71,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>;
-    win.setAppTheme = (id: string) => setTheme(normalizeTheme(id));
+    win.setAppTheme = (id: string) => hydrateTheme(normalizeTheme(id));
     win.applyTheme = (id: string) => setTheme(normalizeTheme(id));
-  }, [setTheme]);
+  }, [setTheme, hydrateTheme]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
       setTheme,
+      hydrateTheme,
       themeLabel: THEME_NAMES[theme] ?? theme,
     }),
-    [theme, setTheme],
+    [theme, setTheme, hydrateTheme],
   );
 
   return (

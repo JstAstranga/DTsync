@@ -38,7 +38,11 @@ export function postIpcAction(
 export function safeGetStorage(key: string): string | null {
   try {
     const initial = window.__INITIAL_APP_SETTINGS__;
-    if (initial && typeof initial[key] === 'string' && initial[key] !== '') {
+    if (
+      initial &&
+      Object.prototype.hasOwnProperty.call(initial, key) &&
+      typeof initial[key] === 'string'
+    ) {
       return initial[key];
     }
   } catch {
@@ -54,6 +58,14 @@ export function safeGetStorage(key: string): string | null {
     window.inMemoryStorage = {};
   }
   return window.inMemoryStorage[key] ?? null;
+}
+
+export function sanitizeImageUrl(raw: string | null | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed.startsWith('https://') || /[\s\\@]/.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
 }
 
 export function hydrateLocalStorage(key: string, value: string): void {

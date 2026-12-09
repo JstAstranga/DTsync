@@ -7,10 +7,18 @@ on:
     branches: ["main", "master"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     name: Frontend & Rust Check (Windows)
     runs-on: windows-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -29,11 +37,29 @@ jobs:
 
       - name: Run frontend tests (Vitest)
         working-directory: frontend
-        run: npm test
+        run: npm test -- --run
 
       - name: Build frontend & verify DOM contract
         working-directory: frontend
         run: npm run build
+
+      - name: Hygiene & contract gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $indexSize = (Get-Item "frontend/index.html").Length
+          if ($indexSize -ge 2048) {
+            throw "frontend/index.html size ($indexSize bytes) must be < 2048 bytes"
+          }
+          $files = @("frontend/index.html")
+          $files += (Get-ChildItem -Path "src", "frontend/src" -Recurse -File |
+            Where-Object { $_.Extension -match '\.(rs|ts|tsx|css|html)$' }).FullName
+          $hits = Select-String -Path $files -Pattern "`u{2014}"
+          if ($hits) {
+            $hits | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber): $($_.Line)" }
+            throw "Found forbidden U+2014 em dash characters"
+          }
+          Write-Host "Hygiene gate passed: frontend/index.html=$indexSize bytes, 0 em dashes."
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
