@@ -59,15 +59,16 @@ describe('M4 Frontend UX, Guards, Apply & Relaunch, Dynamic Shortcuts, Audio Opt
       expect(spy.posted.some((p) => p.action === 'focus_account')).toBe(false);
       fireEvent.keyDown(window, { key: 'Escape' });
 
-      // Open clone-tip modal: F1 must be ignored while clone-tip is open
+      // Open Official Account Guide modal via window bridge: F1 must be ignored while modal is open
       act(() => {
-        (window as unknown as { openCloneReadyModal?: (slot?: number) => void }).openCloneReadyModal?.(4);
+        (window as unknown as { openAccountGuideModal?: (tab?: string) => void }).openAccountGuideModal?.('island');
       });
-      expect(container.querySelector('#clone-ready-modal')).not.toBeNull();
+      expect(container.querySelector('#account-guide-modal')).not.toBeNull();
+      expect(container.querySelector('#guide-tab-island')?.getAttribute('aria-selected')).toBe('true');
       fireEvent.keyDown(window, { key: 'F1', code: 'F1' });
       expect(spy.posted.some((p) => p.action === 'focus_account')).toBe(false);
       fireEvent.keyDown(window, { key: 'Escape' });
-      expect(container.querySelector('#clone-ready-modal')).toBeNull();
+      expect(container.querySelector('#account-guide-modal')).toBeNull();
 
       // Plain F1 when idle focuses slot 1
       fireEvent.keyDown(window, { key: 'F1', code: 'F1' });
@@ -168,13 +169,13 @@ describe('M4 Frontend UX, Guards, Apply & Relaunch, Dynamic Shortcuts, Audio Opt
       expect(window.localStorage?.getItem('dtsync_display_mode')).toBe('phone900p');
       expect(window.localStorage?.getItem('dtsync_camera_zoom')).toBe('wide_black_bars');
 
-      // Clearing classId deletes BOTH scoped and legacy keys
+      // Clearing scoped classId deletes ONLY the scoped key so other devices keep their legacy fallback
       act(() => {
         latest.setAccountClass(0, '', 'TAB_A');
       });
       const storedClasses = JSON.parse(window.localStorage?.getItem('dtsync_account_classes') || '{}');
       expect(storedClasses['TAB_A:0']).toBeUndefined();
-      expect(storedClasses['0']).toBeUndefined();
+      expect(storedClasses['0']).toBe('iop');
 
       // Auto-codec detects Wi-Fi via serial containing ':' even when connection_type is empty
       act(() => {
@@ -195,7 +196,7 @@ describe('M4 Frontend UX, Guards, Apply & Relaunch, Dynamic Shortcuts, Audio Opt
         latest.saveAccountAlias(0, '', 'TAB_A');
       });
       expect(latest.accountAliases['TAB_A:0']).toBeUndefined();
-      expect(latest.accountAliases['0']).toBeUndefined();
+      expect(latest.accountAliases['0']).toBe('LegacyIop');
 
       // Clearing alias input in AccountCard sends save_account_alias with empty string
       const { container: appContainer } = render(<App />);
@@ -322,7 +323,11 @@ describe('M4 Frontend UX, Guards, Apply & Relaunch, Dynamic Shortcuts, Audio Opt
       expect(applyRelaunchBtn).not.toBeNull();
       spy.posted.length = 0;
       fireEvent.click(applyRelaunchBtn);
-      expect(spy.posted).toContainEqual({ action: 'apply_and_relaunch' });
+      expect(spy.posted).toContainEqual({
+        action: 'apply_and_relaunch',
+        device_serial: 'TAB_A',
+        serial: 'TAB_A',
+      });
       expect(container.querySelector('#next-launch-notice-banner')).toBeNull();
 
       // R2.2: Dynamic #shortcuts-modal displays "F1 · Iop · MonAlias" and jumps to #slots-direct-section
@@ -475,7 +480,11 @@ describe('M4 Frontend UX, Guards, Apply & Relaunch, Dynamic Shortcuts, Audio Opt
       expect(bannerBtn).not.toBeNull();
       spy.posted.length = 0;
       fireEvent.click(bannerBtn);
-      expect(spy.posted).toContainEqual({ action: 'apply_and_relaunch' });
+      expect(spy.posted).toContainEqual({
+        action: 'apply_and_relaunch',
+        device_serial: 'TAB_M',
+        serial: 'TAB_M',
+      });
       expect(container.querySelector('#next-launch-notice-banner')).toBeNull();
 
       // Wi-Fi QR & Manual tabs honor active language (EN)

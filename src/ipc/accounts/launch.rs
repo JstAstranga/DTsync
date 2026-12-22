@@ -39,9 +39,8 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                     }
                     let slot = slot_opt
                         .unwrap_or_else(|| scrcpy_ref.get_account_slot_for_device(&serial, uid));
-                    let aliases = window::load_account_aliases();
                     let acc_name = name_opt
-                        .or_else(|| aliases.get(&uid).cloned())
+                        .or_else(|| window::aliases::resolve_scoped_account_alias(&serial, uid))
                         .unwrap_or_else(|| default_account_label(uid));
                     let _ = proxy_ref.send_event(UserEvent::Log(format!(
                         "[ACTION] Lancement {} ({}) sur {}...",
@@ -452,7 +451,7 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                     true,
                 )
                 .await;
-                for uid in [0u32, 2, 3, 4, 10, 13, 150, 999] {
+                for uid in [0u32, 10, 13, 95, 150, 999] {
                     let _ = proxy_ref.send_event(UserEvent::AccountState(uid, false));
                 }
                 let _ = proxy_ref.send_event(UserEvent::TabletScreenState(true));

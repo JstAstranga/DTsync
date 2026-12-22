@@ -560,9 +560,13 @@ async fn adb_screencap_png(adb: &AdbClient, serial: &str, display_id: Option<u32
     if serial.is_empty() {
         anyhow::bail!("Aucune fenêtre active ni appareil connecté pour la capture.");
     }
+    crate::storage::verify_adb_companions_once()?;
     let mut cmd = Command::new(adb.absolute_adb_path());
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.env("ADB_LIBUSB", "0");
+    }
     cmd.env("ADB_MDNS_AUTO_CONNECT", "0")
         .env("ADB_MDNS_OPENSCREEN", "0")
         .arg("-s")

@@ -4,10 +4,46 @@ use crate::adb::device::{DeviceInfo, DeviceVitals};
 
 use super::super::{broadcast_devices_and_accounts, IpcContext, IpcMessage, UserEvent};
 
+fn browse_mdns_pairing_native(
+    service_prefix: &str,
+    run_flag: &std::sync::atomic::AtomicBool,
+    seq_flag: &std::sync::atomic::AtomicU64,
+    my_seq: u64,
+    timeout: Duration,
+) -> Option<Option<(String, u16)>> {
+    use mdns_sd::{ServiceDaemon, ServiceEvent};
+
+    let mdns = ServiceDaemon::new().ok()?;
+    let Ok(rx) = mdns.browse("_adb-tls-pairing._tcp.local.") else {
+        let _ = mdns.shutdown();
+        return None;
+    };
+    let deadline = std::time::Instant::now() + timeout;
+    let mut found = None;
+    while std::time::Instant::now() < deadline
+        && run_flag.load(std::sync::atomic::Ordering::Relaxed)
+        && seq_flag.load(std::sync::atomic::Ordering::SeqCst) == my_seq
+    {
+        if let Ok(ServiceEvent::ServiceResolved(info)) = rx.recv_timeout(Duration::from_millis(250))
+            && info.get_fullname().contains(service_prefix)
+            && let Some(ip) = info.get_addresses_v4().into_iter().next()
+        {
+            found = Some((ip.to_string(), info.get_port()));
+            break;
+        }
+    }
+    let _ = mdns.shutdown();
+    Some(found)
+}
+
 async fn query_mdns_services_stdout(adb_path: &std::path::Path) -> Option<String> {
+    crate::storage::verify_adb_companions_once().ok()?;
     let mut cmd = tokio::process::Command::new(adb_path);
     #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
+    {
+        cmd.creation_flags(0x08000000);
+        cmd.env("ADB_LIBUSB", "0");
+    }
     cmd.stdin(std::process::Stdio::null());
     cmd.kill_on_drop(true);
     cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
@@ -41,7 +77,13 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                 let active_wifi_dev = devs
                     .iter()
                     .find(|d| d.serial == preferred_serial && super::is_wifi_serial(&d.serial))
-                    .or_else(|| devs.iter().find(|d| super::is_wifi_serial(&d.serial)))
+                    .or_else(|| {
+                        if super::is_wifi_serial(&preferred_serial) || preferred_serial.is_empty() {
+                            devs.iter().find(|d| super::is_wifi_serial(&d.serial))
+                        } else {
+                            None
+                        }
+                    })
                     .map(|d| d.serial.clone());
                 let active_usb_dev = devs
                     .iter()
@@ -402,31 +444,54 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
             let run_flag = ctx.qr_pairing_active.clone();
 
             ctx.rt_handle.spawn(async move {
-                let start = std::time::Instant::now();
-                let mut found = None;
-                while run_flag.load(std::sync::atomic::Ordering::Relaxed)
-                    && seq_flag.load(std::sync::atomic::Ordering::SeqCst) == my_seq
-                    && start.elapsed().as_secs() < 120
-                {
-                    tokio::time::sleep(Duration::from_millis(1000)).await;
-                    if !run_flag.load(std::sync::atomic::Ordering::Relaxed)
-                        || seq_flag.load(std::sync::atomic::Ordering::SeqCst) != my_seq
+                let native_service = service.clone();
+                let native_run = run_flag.clone();
+                let native_seq = seq_flag.clone();
+                let native_res = tokio::task::spawn_blocking(move || {
+                    browse_mdns_pairing_native(
+                        &native_service,
+                        &native_run,
+                        &native_seq,
+                        my_seq,
+                        Duration::from_secs(120),
+                    )
+                })
+                .await
+                .ok()
+                .flatten();
+
+                let mut found = if let Some(res) = native_res {
+                    res
+                } else {
+                    let start = std::time::Instant::now();
+                    let mut fallback_found = None;
+                    while run_flag.load(std::sync::atomic::Ordering::Relaxed)
+                        && seq_flag.load(std::sync::atomic::Ordering::SeqCst) == my_seq
+                        && start.elapsed().as_secs() < 120
                     {
-                        break;
-                    }
-                    if let Some(txt) = query_mdns_services_stdout(&adb_path).await {
-                        for (s_name, ip, port) in crate::adb::wifi::parse_mdns_pairing_services(&txt)
+                        tokio::time::sleep(Duration::from_millis(1000)).await;
+                        if !run_flag.load(std::sync::atomic::Ordering::Relaxed)
+                            || seq_flag.load(std::sync::atomic::Ordering::SeqCst) != my_seq
                         {
-                            if s_name.contains(&service) {
-                                found = Some((ip, port));
-                                break;
+                            break;
+                        }
+                        if let Some(txt) = query_mdns_services_stdout(&adb_path).await {
+                            for (s_name, ip, port) in
+                                crate::adb::wifi::parse_mdns_pairing_services(&txt)
+                            {
+                                if s_name.contains(&service) {
+                                    fallback_found = Some((ip, port));
+                                    break;
+                                }
                             }
                         }
+                        if fallback_found.is_some() {
+                            break;
+                        }
                     }
-                    if found.is_some() {
-                        break;
-                    }
-                }
+                    fallback_found
+                };
+                let _ = &mut found;
 
                 if let Some((target_ip, target_port)) = found
                     && run_flag.load(std::sync::atomic::Ordering::Relaxed)
@@ -522,6 +587,15 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                         let _ =
                             proxy_task.send_event(UserEvent::QrPairingStatus("error".to_string()));
                     }
+                } else if run_flag.load(std::sync::atomic::Ordering::Relaxed)
+                    && seq_flag.load(std::sync::atomic::Ordering::SeqCst) == my_seq
+                {
+                    run_flag.store(false, std::sync::atomic::Ordering::Relaxed);
+                    let _ = proxy_task.send_event(UserEvent::Log(
+                        "[WARN] Appairage QR expiré après 120 s sans appareil détecté.".into(),
+                    ));
+                    let _ =
+                        proxy_task.send_event(UserEvent::QrPairingStatus("timeout".to_string()));
                 }
             });
             true

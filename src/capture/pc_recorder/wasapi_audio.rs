@@ -80,10 +80,15 @@ pub fn normalize_pcm_to_48k_stereo(
     let in_frames = raw.len() / frame_bytes;
 
     let read_sample_i16 = |frame_idx: usize, c: usize| -> i16 {
-        let off = frame_idx * frame_bytes + c * (bits_per_sample as usize / 8);
+        let bps = bits_per_sample as usize / 8;
+        let off = frame_idx * frame_bytes + c * bps;
         if is_float && bits_per_sample == 32 && off + 4 <= raw.len() {
             let f = f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
             (f.clamp(-1.0, 1.0) * 32767.0).round() as i16
+        } else if !is_float && bits_per_sample == 32 && off + 4 <= raw.len() {
+            (i32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]) >> 16) as i16
+        } else if !is_float && bits_per_sample == 24 && off + 3 <= raw.len() {
+            i16::from_le_bytes([raw[off + 1], raw[off + 2]])
         } else if !is_float && bits_per_sample == 16 && off + 2 <= raw.len() {
             i16::from_le_bytes([raw[off], raw[off + 1]])
         } else {
@@ -511,6 +516,7 @@ mod win_wasapi {
                 let mut src_channels = AUDIO_CHANNELS;
                 let mut src_bits = 16u16;
                 let mut src_is_float = false;
+                let mut src_block_align = (AUDIO_CHANNELS as usize) * 2;
                 let mut initialized = false;
 
                 if let Some(ref client) = client_opt {
@@ -575,13 +581,31 @@ mod win_wasapi {
                                     std::ptr::null(),
                                 )
                             };
+                            let ext_is_float = if wfx.wFormatTag == WAVE_FORMAT_EXTENSIBLE && wfx.cbSize >= 22 {
+                                // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: {00000003-0000-0010-8000-00aa00389b71}
+                                const SUBTYPE_IEEE_FLOAT: [u8; 16] = [
+                                    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                    0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+                                ];
+                                let sub_ptr = unsafe { (mix_ptr as *const u8).add(24) };
+                                let sub = unsafe { std::slice::from_raw_parts(sub_ptr, 16) };
+                                sub == SUBTYPE_IEEE_FLOAT
+                            } else {
+                                wfx.wFormatTag == WAVE_FORMAT_EXTENSIBLE && wfx.wBitsPerSample == 32
+                            };
+                            let block_align = wfx.nBlockAlign;
                             unsafe { CoTaskMemFree(mix_ptr as *const c_void) };
                             if hr_fb >= 0 {
                                 src_rate = wfx.nSamplesPerSec;
                                 src_channels = wfx.nChannels;
                                 src_bits = wfx.wBitsPerSample;
-                                src_is_float = wfx.wFormatTag == WAVE_FORMAT_IEEE_FLOAT
-                                    || (wfx.wFormatTag == WAVE_FORMAT_EXTENSIBLE && src_bits == 32);
+                                src_is_float = wfx.wFormatTag == WAVE_FORMAT_IEEE_FLOAT || ext_is_float;
+                                let computed = (wfx.nChannels as usize) * (wfx.wBitsPerSample as usize / 8).max(1);
+                                src_block_align = if block_align as usize >= computed && block_align <= 64 {
+                                    block_align as usize
+                                } else {
+                                    computed
+                                };
                                 initialized = true;
                             }
                         }
@@ -616,7 +640,7 @@ mod win_wasapi {
                     );
                 }
 
-                let src_frame_bytes = (src_channels as usize) * (src_bits as usize / 8).max(1);
+                let src_frame_bytes = src_block_align.max((src_channels as usize) * (src_bits as usize / 8).max(1));
                 let mut next_silence_at = Instant::now() + AUDIO_SILENCE_STEP;
 
                 while !stop_flag.load(Ordering::Acquire) {

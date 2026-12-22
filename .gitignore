@@ -8,17 +8,12 @@
 /frontend/dist/
 /frontend/.vite/
 
-# Runtime Caches, Extracted APKs & WebView2 State
+# Runtime Caches, Defensive Package Ignores & WebView2 State
 /cache/
 *.apk
 *.apks
 *.aab
 *.xapk
-dofus_splits/
-work_*/
-signed_*/
-dist_*/
-clone_test/
 *.WebView2/
 *.log
 *.tmp

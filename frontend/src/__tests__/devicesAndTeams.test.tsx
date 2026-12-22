@@ -60,6 +60,9 @@ describe('Devices, Accounts, Mini-HUD & Team Hub', () => {
 
     const targetSelect = container.querySelector('#select-target-device') as HTMLSelectElement;
     const applyAllChk = container.querySelector('#chk-apply-all-devices') as HTMLInputElement;
+    expect(applyAllChk.checked).toBe(false);
+    expect(targetSelect.disabled).toBe(false);
+    fireEvent.click(applyAllChk);
     expect(applyAllChk.checked).toBe(true);
     expect(targetSelect.disabled).toBe(true);
     expect(targetSelect.value).toBe('');
@@ -220,7 +223,7 @@ describe('Devices, Accounts, Mini-HUD & Team Hub', () => {
     expect(win._isEditingDeviceName).toBe(false);
   });
 
-  it('toggles optional virtual IME local lock independently and shows update button for outdated clones', () => {
+  it('toggles optional virtual IME local lock independently and renders native profile tiles without cloner controls', () => {
     const { container } = render(<App />);
 
     const sysTab = container.querySelector('#tab-btn-maintenance') as HTMLButtonElement;
@@ -235,7 +238,7 @@ describe('Devices, Accounts, Mini-HUD & Team Hub', () => {
     act(() => {
       getWindowBridge().updateMultiDevices?.([
         makeDevice({
-          serial: 'TAB-UPD',
+          serial: 'TAB-NATIVE',
           connection_type: 'USB',
           temperature_c: 31,
           accounts: [
@@ -243,23 +246,41 @@ describe('Devices, Accounts, Mini-HUD & Team Hub', () => {
               slot: 1,
               user_id: 0,
               display_name: 'Principal',
+              kind_desc: 'Profil Principal',
               color_hex: '#06B6D4',
-              needs_update: false,
             }),
             makeAccount({
               slot: 2,
-              user_id: 2,
-              display_name: 'Clone 1',
-              kind_desc: 'Clone APK 1',
-              color_hex: '#A855F7',
-              needs_update: true,
+              user_id: 10,
+              display_name: 'Compte 2',
+              kind_desc: 'Island / Profil Pro',
+              color_hex: '#10B981',
+            }),
+            makeAccount({
+              slot: 3,
+              user_id: 999,
+              display_name: 'Compte 3',
+              kind_desc: 'Dual App',
+              color_hex: '#F59E0B',
+            }),
+            makeAccount({
+              slot: 4,
+              user_id: 150,
+              display_name: 'Compte 4',
+              kind_desc: 'Dossier Sécurisé',
+              color_hex: '#38BDF8',
             }),
           ],
         }),
       ]);
     });
-    expect(container.querySelector('#btn-update-clone-2')).not.toBeNull();
-    expect(container.querySelector('#btn-update-clone-0')).toBeNull();
+    expect(container.querySelector('.tile-principal')).not.toBeNull();
+    expect(container.querySelector('.tile-island')).not.toBeNull();
+    expect(container.querySelector('.tile-dual')).not.toBeNull();
+    expect(container.querySelector('.tile-secure')).not.toBeNull();
+    expect(container.querySelector('.tile-clone')).toBeNull();
+    expect(container.querySelector('.device-oauth-badge')).toBeNull();
+    expect(container.querySelector('[id^="btn-update-clone-"]')).toBeNull();
   });
 
   it('uses localized Soutenir label and crisp SVG reorder/collapse controls without raw glyphs', () => {
@@ -283,9 +304,9 @@ describe('Devices, Accounts, Mini-HUD & Team Hub', () => {
             }),
             makeAccount({
               slot: 2,
-              user_id: 2,
-              display_name: 'Clone 1',
-              kind_desc: 'Clone APK 1',
+              user_id: 10,
+              display_name: 'Compte 2',
+              kind_desc: 'Island / Profil Pro',
               color_hex: '#A855F7',
             }),
           ],

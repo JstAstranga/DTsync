@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 static CACHED_DEVICE_NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static CACHED_ALIASES: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+static CACHED_SCOPED_ALIASES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static CACHED_ORDER: Mutex<Option<Vec<u32>>> = Mutex::new(None);
 static CACHED_PRESETS: Mutex<Option<HashMap<String, serde_json::Value>>> = Mutex::new(None);
 static ALIAS_WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -114,6 +115,87 @@ pub fn save_all_account_aliases(aliases: &HashMap<u32, String>) -> anyhow::Resul
     Ok(())
 }
 
+pub fn scoped_alias_key(serial: &str, user_id: u32) -> String {
+    let s = serial.trim();
+    if s.is_empty() {
+        user_id.to_string()
+    } else {
+        format!("{}:{}", s, user_id)
+    }
+}
+
+pub fn get_scoped_aliases_path() -> PathBuf {
+    crate::storage::dtsync_config_path("account_aliases_scoped.json", true)
+}
+
+pub fn load_scoped_account_aliases() -> HashMap<String, String> {
+    {
+        let guard = CACHED_SCOPED_ALIASES.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref map) = *guard {
+            return map.clone();
+        }
+    }
+    let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut cache = CACHED_SCOPED_ALIASES.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ref map) = *cache {
+        return map.clone();
+    }
+    let path = get_scoped_aliases_path();
+    let map = if path.exists() {
+        crate::storage::read_json_or_archive(&path).unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    *cache = Some(map.clone());
+    map
+}
+
+pub fn save_scoped_account_alias(serial: &str, user_id: u32, alias: &str) -> anyhow::Result<()> {
+    let clean_ser = serial.trim();
+    if clean_ser.is_empty() {
+        return save_account_alias(user_id, alias);
+    }
+    let _guard = ALIAS_WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let path = get_scoped_aliases_path();
+    let mut map = {
+        let cached = CACHED_SCOPED_ALIASES.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref m) = *cached {
+            m.clone()
+        } else if path.exists() {
+            fs::read_to_string(&path)
+                .ok()
+                .and_then(|c| serde_json::from_str(&c).ok())
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        }
+    };
+    let key = scoped_alias_key(clean_ser, user_id);
+    let trimmed = alias.trim();
+    if trimmed.is_empty() {
+        map.remove(&key);
+    } else {
+        map.insert(key, trimmed.to_string());
+    }
+    let json = serde_json::to_string_pretty(&map)?;
+    crate::storage::atomic_write_str(&path, &json)?;
+    *CACHED_SCOPED_ALIASES.lock().unwrap_or_else(|p| p.into_inner()) = Some(map);
+    Ok(())
+}
+
+pub fn resolve_scoped_account_alias(serial: &str, user_id: u32) -> Option<String> {
+    let clean_ser = serial.trim();
+    if !clean_ser.is_empty() {
+        let scoped = load_scoped_account_aliases();
+        if let Some(val) = scoped.get(&scoped_alias_key(clean_ser, user_id))
+            && !val.trim().is_empty()
+        {
+            return Some(val.clone());
+        }
+    }
+    load_account_aliases().get(&user_id).cloned()
+}
+
 pub fn get_order_path() -> PathBuf {
     crate::storage::dtsync_config_path("account_order.json", true)
 }
@@ -136,14 +218,14 @@ pub fn load_account_order() -> Vec<u32> {
     {
         match serde_json::from_str::<Vec<u32>>(&content) {
             Ok(ord) if !ord.is_empty() => ord,
-            Ok(_) => vec![0, 10, 13],
+            Ok(_) => vec![0, 10, 13, 150],
             Err(_) => {
                 crate::storage::archive_corrupt_file(&path);
-                vec![0, 10, 13]
+                vec![0, 10, 13, 150]
             }
         }
     } else {
-        vec![0, 10, 13]
+        vec![0, 10, 13, 150]
     };
     *cache = Some(order.clone());
     order

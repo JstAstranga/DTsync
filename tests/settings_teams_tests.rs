@@ -225,6 +225,16 @@ fn test_teams_defaults_and_serialization() {
     assert!(!defaults.is_empty(), "Defaults must contain presets");
     assert!(defaults.iter().any(|t| t.id == "team_pvm"), "Must contain PvM team");
     assert!(defaults.iter().any(|t| t.id == "team_pvp"), "Must contain PvP team");
+    for team in &defaults {
+        for member in &team.members {
+            assert!(
+                matches!(member.user_id, 0 | 10 | 13 | 95 | 150 | 999),
+                "Default team '{}' member must use native Android UID, got {}",
+                team.id,
+                member.user_id
+            );
+        }
+    }
 
     let custom = TeamPreset {
         id: "team_test_custom".to_string(),
@@ -599,27 +609,24 @@ fn test_battery_unrestricted_whitelist_and_settings_invariants() {
         );
     }
 
-    // 2. Batch ADB command builder handles enable/disable and rejects shell-injection package names
-    let pkgs = vec![
-        "com.ankama.dofustouch".to_string(),
-        "com.ankama.dofustouc1".to_string(),
-        "com.bad;touch /tmp/pwn".to_string(),
-    ];
-    let (enable_cmd, en_cnt) = build_battery_optimization_batch_cmd(&pkgs, true);
-    assert_eq!(en_cnt, 2);
+    // 2. Batch ADB command builder handles enable/disable across all native profile UIDs
+    let uids = vec![0u32, 10, 13, 150, 10];
+    let (enable_cmd, en_cnt) = build_battery_optimization_batch_cmd(&uids, true);
+    assert_eq!(en_cnt, 4);
     assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouch "));
-    assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
-    assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
-    assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouc1 "));
-    assert!(!enable_cmd.contains("touch /tmp/pwn"));
+    assert!(enable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
+    assert!(enable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
+    assert!(enable_cmd.contains("cmd appops set --user 10 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
+    assert!(enable_cmd.contains("cmd appops set --user 13 com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
+    assert!(enable_cmd.contains("cmd appops set --user 150 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
 
-    let (disable_cmd, dis_cnt) = build_battery_optimization_batch_cmd(&pkgs, false);
-    assert_eq!(dis_cnt, 2);
+    let (disable_cmd, dis_cnt) = build_battery_optimization_batch_cmd(&uids, false);
+    assert_eq!(dis_cnt, 4);
     assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouch "));
-    assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
-    assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND default"));
-    assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouc1 "));
-    assert!(!disable_cmd.contains("touch /tmp/pwn"));
+    assert!(disable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
+    assert!(disable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_IN_BACKGROUND default"));
+    assert!(disable_cmd.contains("cmd appops set --user 10 com.ankama.dofustouch RUN_IN_BACKGROUND default"));
+    assert!(disable_cmd.contains("cmd appops set --user 150 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
 
     // 3. IPC action resolution + UI/backend wiring invariants
     assert!(resolve_battery_unrestricted_enabled("whitelist_battery_apps", None, false));
@@ -745,12 +752,15 @@ fn test_r24_updater_allowlist_sha256_zip_slip_and_swap_script() {
     assert!(out_ok.join("DTSync.exe").is_file());
     assert!(out_ok.join("tools").join("manifest.sha256").is_file());
 
-    // 5. Swap script handles WebView2 lock wait and zero em-dash
+    // 5. Swap script handles WebView2 lock wait, cleans legacy JRE/JARs, and has zero em-dash
     let script = build_update_swap_script(1234, &out_ok, &tmp.join("install"));
     assert!(script.contains("msedgewebview2"));
-    assert!(script.contains("*EdgeWebView*"));
-    assert!(script.contains("*WebView2*"));
+    assert!(script.contains("ParentProcessId = $parentPid"));
     assert!(script.contains("DTSync.exe"));
+    assert!(script.contains("'jre'"));
+    assert!(script.contains("'APKEditor.jar'"));
+    assert!(script.contains("'uber-apk-signer.jar'"));
+    assert!(script.contains("Remove-Item -Path $legacyPath -Recurse -Force"));
     assert!(!script.contains('\u{2014}'));
 
     let _ = std::fs::remove_dir_all(&tmp);

@@ -355,9 +355,9 @@ pub fn toggle_active_or_account_pip_with_slot(
     let target_hwnd = if let Some(uid) = user_id {
         let slot = slot_override.unwrap_or(match uid {
             0 | 1 => 1,
-            2 | 10 => 2,
-            3 | 13 | 999 => 3,
-            4 | 150 => 4,
+            10 => 2,
+            13 | 95 | 999 => 3,
+            150 => 4,
             other => other,
         });
         let tag = format!("(F{})", slot);
@@ -521,8 +521,8 @@ pub fn focus_account(user_id: u32) {
     let (slot, f_tag) = match user_id {
         0 | 1 => (1, "(F1)"),
         10 | 2 => (2, "(F2)"),
-        13 | 3 => (3, "(F3)"),
-        4 => (4, "(F4)"),
+        13 | 95 | 999 | 3 => (3, "(F3)"),
+        150 | 4 => (4, "(F4)"),
         5 => (5, "(F5)"),
         6 => (6, "(F6)"),
         7 => (7, "(F7)"),
@@ -537,9 +537,9 @@ pub fn focus_account(user_id: u32) {
     }
     let is_role = |t: &str| match slot {
         1 => t.contains("Principal") || t.contains("User 0") || t.contains("Ctrl+1") || t.contains("(F1)"),
-        2 => t.contains("Clone 1") || t.contains("dtsync1") || t.contains("User 2") || t.contains("Ctrl+2") || t.contains("(F2)"),
-        3 => t.contains("Clone 2") || t.contains("dtsync2") || t.contains("User 3") || t.contains("User 13") || t.contains("Ctrl+3") || t.contains("(F3)") || t.contains("Clone"),
-        4 => t.contains("Clone 3") || t.contains("dtsync3") || t.contains("User 4") || t.contains("Ctrl+4") || t.contains("(F4)"),
+        2 => t.contains("Island") || t.contains("Profil Pro") || t.contains("User 10") || t.contains("Ctrl+2") || t.contains("(F2)"),
+        3 => t.contains("Dual App") || t.contains("User 13") || t.contains("User 95") || t.contains("User 999") || t.contains("Ctrl+3") || t.contains("(F3)"),
+        4 => t.contains("Dossier Sécurisé") || t.contains("Secure Folder") || t.contains("User 150") || t.contains("Ctrl+4") || t.contains("(F4)"),
         _ => t.contains(&format!("User {}", slot)) || t.contains(&format!("(F{})", slot)),
     };
     if let Some((hwnd, _)) = windows.iter().find(|(_, t)| is_role(t)) {

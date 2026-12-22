@@ -279,7 +279,7 @@ impl AdbClient {
                         Err(e) => return Err(e.into()),
                     }
                 }
-                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
                     if stop.load(Ordering::Acquire) {
                         return Ok(false);
                     }

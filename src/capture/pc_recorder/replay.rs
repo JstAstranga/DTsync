@@ -153,17 +153,19 @@ struct ReplayRingState {
 impl ReplayRingState {
     fn new() -> Self {
         Self {
-            frames: VecDeque::with_capacity(REPLAY_MAX_FRAMES + 8),
+            frames: VecDeque::new(),
             total_bytes: 0,
-            audio_chunks: VecDeque::with_capacity(1536),
+            audio_chunks: VecDeque::new(),
             audio_bytes: 0,
         }
     }
 
     fn clear(&mut self) {
         self.frames.clear();
+        self.frames.shrink_to_fit();
         self.total_bytes = 0;
         self.audio_chunks.clear();
+        self.audio_chunks.shrink_to_fit();
         self.audio_bytes = 0;
     }
 

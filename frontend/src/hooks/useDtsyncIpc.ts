@@ -5,8 +5,8 @@ import { useI18n } from '../components/I18nProvider';
 import { useTheme } from '../components/ThemeProvider';
 import { keyEventToVk, type CameraZoomId } from './hotkeyUtils';
 import type {
+  AccountGuideTabId,
   ActiveModalId,
-  DeleteCloneTarget,
   DtsyncContextValue,
   DtsyncLogsContextValue,
   DtsyncTelemetryContextValue,
@@ -30,9 +30,9 @@ export { keyEventToVk, type CameraZoomId };
 export type {
   MirrorScreenPolicy,
   ActiveModalId,
+  AccountGuideTabId,
   GuideBrand,
   WifiTabMode,
-  DeleteCloneTarget,
   RemoveDeviceTarget,
   DtsyncContextValue,
   DtsyncLogsContextValue,
@@ -145,8 +145,6 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeModalRef: captureAndModals.activeModalRef,
     setActiveModal: captureAndModals.setActiveModal,
     closeModal: captureAndModals.closeModal,
-    cloneTipSlotRef: captureAndModals.cloneTipSlotRef,
-    setCloneTipSlot: captureAndModals.setCloneTipSlot,
     isAlmanaxDrawerOpenRef: teamsAndPlanner.isAlmanaxDrawerOpenRef,
     setAlmanaxDrawerOpen: teamsAndPlanner.setAlmanaxDrawerOpen,
   });
@@ -193,9 +191,7 @@ export const DtsyncProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAlmanaxDrawerOpen: teamsAndPlanner.setAlmanaxDrawerOpen,
     setActiveRightTabState: teamsAndPlanner.setActiveRightTabState,
     setIsLogsOpenState: toastAndLogs.setIsLogsOpenState,
-    setCloneTipSlot: captureAndModals.setCloneTipSlot,
-    setCloneProgress: captureAndModals.setCloneProgress,
-    cloneClearTimerRef: captureAndModals.cloneClearTimerRef,
+    openAccountGuideModal: captureAndModals.openAccountGuideModal,
     setCaptureStatus: captureAndModals.setCaptureStatus,
     setIsStartingRecording: captureAndModals.setIsStartingRecording,
     recordingStartTimerRef: captureAndModals.recordingStartTimerRef,

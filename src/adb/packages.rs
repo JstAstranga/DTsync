@@ -1,20 +1,88 @@
 use anyhow::Result;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use tokio::time::{sleep, Duration};
 use super::users::{parse_users, AndroidUserAccount, DetectedAccountStatus};
 use super::AdbClient;
 
-pub fn record_pending_play_protect(serial: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
-    super::recovery::record_play_protect(serial, prev_verify, prev_consent);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResumedEntry {
+    pub user_id: u32,
+    pub package: String,
+    pub component: String,
+    pub is_top: bool,
 }
 
-pub fn clear_pending_play_protect(serial: &str) {
-    super::recovery::clear_play_protect(serial);
+pub fn parse_resumed_entries(dumpsys_output: &str) -> Vec<ResumedEntry> {
+    let mut entries = Vec::new();
+
+    for raw_line in dumpsys_output.lines() {
+        let trimmed = raw_line.trim();
+        let is_top = trimmed.starts_with("topResumedActivity=");
+        let is_resumed = is_top
+            || trimmed.starts_with("mResumedActivity=")
+            || trimmed.starts_with("ResumedActivity:");
+        if !is_resumed {
+            continue;
+        }
+
+        let Some(rec_start) = trimmed.find("ActivityRecord{") else {
+            continue;
+        };
+        let inside = &trimmed[rec_start + "ActivityRecord{".len()..];
+        let parts: Vec<&str> = inside.split_whitespace().collect();
+        // Format: <hash> u<user_id> <pkg>/<component> [t<task>}]
+        let mut user_id: Option<u32> = None;
+        let mut pkg_comp: Option<&str> = None;
+
+        for token in parts {
+            if user_id.is_none()
+                && let Some(u_str) = token.strip_prefix('u')
+                && !u_str.is_empty()
+                && u_str.chars().all(|c| c.is_ascii_digit())
+            {
+                user_id = u_str.parse::<u32>().ok();
+                continue;
+            }
+            if pkg_comp.is_none() && token.contains('/') {
+                pkg_comp = Some(token.trim_end_matches('}'));
+            }
+        }
+
+        if let (Some(uid), Some(pc)) = (user_id, pkg_comp)
+            && let Some((pkg, comp)) = pc.split_once('/')
+            && !pkg.is_empty()
+        {
+            entries.push(ResumedEntry {
+                user_id: uid,
+                package: pkg.to_string(),
+                component: comp.to_string(),
+                is_top,
+            });
+        }
+    }
+
+    // Prioritize topResumedActivity entries before deduplicating by (user_id, package)
+    entries.sort_by_key(|e| !e.is_top);
+    let mut seen: HashSet<(u32, String)> = HashSet::new();
+    entries.retain(|e| seen.insert((e.user_id, e.package.clone())));
+    entries
 }
 
 impl AdbClient {
+    pub async fn get_resumed_entries(&self, serial: &str) -> Vec<ResumedEntry> {
+        let Ok(out) = self
+            .shell_async(
+                serial,
+                &["dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity=|mResumedActivity=|ResumedActivity:' || true"],
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+        parse_resumed_entries(&out)
+    }
+
     pub async fn get_users(&self, serial: &str) -> Vec<AndroidUserAccount> {
         if let Ok(out) = self.shell_async(serial, &["pm", "list", "users"]).await {
             let users = parse_users(&out);
@@ -26,128 +94,124 @@ impl AdbClient {
     }
 
     pub async fn get_installed_dofus_users(&self, serial: &str) -> Vec<u32> {
+        self.get_installed_dofus_users_with_pm(serial, None).await
+    }
+
+    pub(crate) async fn get_installed_dofus_users_with_pm(
+        &self,
+        serial: &str,
+        prefetched_pm_users: Option<&str>,
+    ) -> Vec<u32> {
         let mut installed = Vec::new();
-        if let Ok(out) = self.shell_async(serial, &["dumpsys", "package", "com.ankama.dofustouch"]).await {
+        if let Ok(out) = self
+            .shell_async(serial, &["dumpsys", "package", "com.ankama.dofustouch"])
+            .await
+        {
             for line in out.lines() {
                 let trimmed = line.trim();
                 if let Some(u_idx) = trimmed.find("User ") {
                     let rem = &trimmed[u_idx + 5..];
                     if let Some(colon) = rem.find(':')
                         && let Ok(uid) = rem[..colon].trim().parse::<u32>()
-                            && trimmed.contains("installed=true")
-                                && !installed.contains(&uid) {
-                                    installed.push(uid);
-                                }
+                        && trimmed.contains("installed=true")
+                        && !installed.contains(&uid)
+                    {
+                        installed.push(uid);
+                    }
                 }
             }
         }
         if installed.is_empty() {
             let mut candidate_uids = vec![0];
-            if let Ok(out) = self.shell_async(serial, &["pm", "list", "users"]).await {
-                for u in parse_users(&out) {
-                    if !candidate_uids.contains(&u.id) {
-                        candidate_uids.push(u.id);
-                    }
+            let pm_owned;
+            let pm_text = match prefetched_pm_users {
+                Some(txt) => txt,
+                None => {
+                    pm_owned = self
+                        .shell_async(serial, &["pm", "list", "users"])
+                        .await
+                        .unwrap_or_default();
+                    &pm_owned
+                }
+            };
+            for u in parse_users(pm_text) {
+                if !candidate_uids.contains(&u.id) {
+                    candidate_uids.push(u.id);
                 }
             }
             for uid in candidate_uids {
-                if self.is_package_installed(serial, uid, "com.ankama.dofustouch").await
-                    && !installed.contains(&uid) {
-                        installed.push(uid);
-                    }
+                if self
+                    .is_package_installed(serial, uid, "com.ankama.dofustouch")
+                    .await
+                    && !installed.contains(&uid)
+                {
+                    installed.push(uid);
+                }
             }
         }
         installed
     }
 
-    pub async fn detect_accounts_detailed(&self, serial: &str, manufacturer: &str) -> Vec<DetectedAccountStatus> {
-        let (pm_res, installed_uids, installed_packages, pkg_versions) = tokio::join!(
+    pub async fn detect_accounts_detailed(
+        &self,
+        serial: &str,
+        manufacturer: &str,
+    ) -> Vec<DetectedAccountStatus> {
+        let (pm_res, dumpsys_res) = tokio::join!(
             self.shell_async(serial, &["pm", "list", "users"]),
-            self.get_installed_dofus_users(serial),
-            self.get_installed_dtsync_packages(serial),
-            self.get_installed_package_version_codes(serial),
+            self.shell_async(serial, &["dumpsys", "package", "com.ankama.dofustouch"]),
         );
         let pm_out = pm_res.unwrap_or_default();
-        let mut accounts = super::users::classify_detected_accounts_with_clones(&pm_out, &installed_uids, &installed_packages, manufacturer);
-        if let Some(&official_ver) = pkg_versions.get("com.ankama.dofustouch") {
-            for acc in &mut accounts {
-                if acc.slot >= 2
-                    && acc.state == super::users::AccountDetectionState::Ready
-                    && let Some(uid) = acc.user_id
-                    && (2..=4).contains(&uid)
-                {
-                    let clone_idx = uid - 1;
-                    let primary_pkg = format!("com.ankama.dofustouc{}", clone_idx);
-                    let legacy_pkg = format!("com.ankama.dofustouch.dtsync{}", clone_idx);
-                    let clone_ver = pkg_versions.get(&primary_pkg).or_else(|| pkg_versions.get(&legacy_pkg));
-                    if let Some(&cv) = clone_ver
-                        && cv < official_ver
+        let mut installed_uids = Vec::new();
+        if let Ok(out) = dumpsys_res {
+            for line in out.lines() {
+                let trimmed = line.trim();
+                if let Some(u_idx) = trimmed.find("User ") {
+                    let rem = &trimmed[u_idx + 5..];
+                    if let Some(colon) = rem.find(':')
+                        && let Ok(uid) = rem[..colon].trim().parse::<u32>()
+                        && trimmed.contains("installed=true")
+                        && !installed_uids.contains(&uid)
                     {
-                        acc.needs_update = true;
+                        installed_uids.push(uid);
                     }
                 }
             }
         }
-        accounts
-    }
-
-    pub async fn get_installed_package_version_codes(&self, serial: &str) -> std::collections::HashMap<String, u64> {
-        type VersionCacheMap = std::collections::HashMap<
-            String,
-            (std::time::Instant, std::collections::HashMap<String, u64>),
-        >;
-        static VERSION_CODE_CACHE: std::sync::Mutex<Option<VersionCacheMap>> =
-            std::sync::Mutex::new(None);
-        {
-            let guard = VERSION_CODE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(ref map) = *guard
-                && let Some((ts, cached)) = map.get(serial)
-                && ts.elapsed() < Duration::from_secs(30)
-            {
-                return cached.clone();
+        if installed_uids.is_empty() {
+            let mut candidate_uids = vec![0];
+            for u in parse_users(&pm_out) {
+                if !candidate_uids.contains(&u.id) {
+                    candidate_uids.push(u.id);
+                }
+            }
+            for uid in candidate_uids {
+                if self
+                    .is_package_installed(serial, uid, "com.ankama.dofustouch")
+                    .await
+                    && !installed_uids.contains(&uid)
+                {
+                    installed_uids.push(uid);
+                }
             }
         }
-        let cmd = "for p in com.ankama.dofustouch com.ankama.dofustouc1 com.ankama.dofustouc2 com.ankama.dofustouc3 com.ankama.dofustouch.dtsync1 com.ankama.dofustouch.dtsync2 com.ankama.dofustouch.dtsync3; do \
-                   vc=$(dumpsys package \"$p\" 2>/dev/null | grep -m1 'versionCode='); \
-                   if [ -n \"$vc\" ]; then echo \"$p|$vc\"; fi; done";
-        let Ok(out) = self.shell_async(serial, &[cmd]).await else {
-            return std::collections::HashMap::new();
-        };
-        let parsed = parse_version_code_lines(&out);
-        let mut guard = VERSION_CODE_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-        guard
-            .get_or_insert_with(std::collections::HashMap::new)
-            .insert(serial.to_string(), (std::time::Instant::now(), parsed.clone()));
-        parsed
+        super::users::classify_detected_accounts(&pm_out, &installed_uids, manufacturer)
     }
 
-    pub async fn set_battery_optimization_whitelist(&self, serial: &str, enabled: bool) -> Result<usize> {
-        let mut pkgs = self.get_installed_dtsync_packages(serial).await;
-        if !pkgs.iter().any(|p| p == "com.ankama.dofustouch") {
-            pkgs.insert(0, "com.ankama.dofustouch".to_string());
+    pub async fn set_battery_optimization_whitelist(
+        &self,
+        serial: &str,
+        enabled: bool,
+    ) -> Result<usize> {
+        let mut uids = self.get_installed_dofus_users(serial).await;
+        if !uids.contains(&0) {
+            uids.insert(0, 0);
         }
-        let (batch, count) = build_battery_optimization_batch_cmd(&pkgs, enabled);
+        let (batch, count) = build_battery_optimization_batch_cmd(&uids, enabled);
         if !batch.is_empty() {
             self.shell_async(serial, &[&batch]).await?;
         }
         Ok(count)
-    }
-
-    pub async fn get_installed_dtsync_packages(&self, serial: &str) -> Vec<String> {
-        let mut pkgs = Vec::new();
-        if let Ok(out) = self
-            .shell_async(serial, &["pm", "list", "packages", "--user", "0", "com.ankama.dofustouc"])
-            .await
-        {
-            for line in out.lines() {
-                let trimmed = line.trim();
-                if let Some(pkg) = trimmed.strip_prefix("package:")
-                    && (pkg.starts_with("com.ankama.dofustouch") || pkg.starts_with("com.ankama.dofustouc")) {
-                        pkgs.push(pkg.to_string());
-                }
-            }
-        }
-        pkgs
     }
 
     pub async fn is_package_installed(&self, serial: &str, user_id: u32, package: &str) -> bool {
@@ -155,7 +219,10 @@ impl AdbClient {
             return false;
         }
         let user_str = user_id.to_string();
-        if let Ok(out) = self.shell_async(serial, &["pm", "list", "packages", "--user", &user_str, package]).await {
+        if let Ok(out) = self
+            .shell_async(serial, &["pm", "list", "packages", "--user", &user_str, package])
+            .await
+        {
             parse_package_installed_output(&out, package)
         } else {
             false
@@ -189,182 +256,97 @@ impl AdbClient {
         Ok(out)
     }
 
-    pub async fn install_existing_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+    pub async fn install_existing_package(
+        &self,
+        serial: &str,
+        user_id: u32,
+        package: &str,
+    ) -> Result<String> {
         self.install_existing_package_with_tcp_addr(super::ADB_TCP_ADDR, serial, user_id, package)
             .await
     }
 
     pub async fn install_existing_dofus(&self, serial: &str, user_id: u32) -> Result<String> {
-        self.install_existing_package(serial, user_id, "com.ankama.dofustouch").await
+        self.install_existing_package(serial, user_id, "com.ankama.dofustouch")
+            .await
     }
 
-    pub async fn install_apk_file(&self, serial: &str, apk_path: &Path) -> Result<String> {
-        let prev_verify = self
-            .shell_async(serial, &["settings", "get", "global", "verifier_verify_adb_installs"])
-            .await
-            .ok()
-            .map(|s| s.trim().to_string());
-        let prev_consent = self
-            .shell_async(serial, &["settings", "get", "global", "package_verifier_user_consent"])
-            .await
-            .ok()
-            .map(|s| s.trim().to_string());
-
-        record_pending_play_protect(serial, prev_verify.as_deref(), prev_consent.as_deref());
-        let _ = self.shell_async(serial, &["settings", "put", "global", "verifier_verify_adb_installs", "0"]).await;
-        let _ = self.shell_async(serial, &["settings", "put", "global", "package_verifier_user_consent", "-1"]).await;
-
-        struct PlayProtectRestoreGuard {
-            adb_path: std::path::PathBuf,
-            serial: String,
-            prev_verify: Option<String>,
-            prev_consent: Option<String>,
-            armed: bool,
-        }
-        impl Drop for PlayProtectRestoreGuard {
-            fn drop(&mut self) {
-                if !self.armed {
-                    return;
-                }
-                let adb = self.adb_path.clone();
-                let ser = self.serial.clone();
-                let pv = self.prev_verify.clone();
-                let pc = self.prev_consent.clone();
-                let restore = move || {
-                    if super::verify_adb_before_spawn().is_err() {
-                        return;
-                    }
-                    let run_setting = |key: &str, val: Option<&str>| -> bool {
-                        let mut c = std::process::Command::new(&adb);
-                        super::configure_adb_sync_cmd(&mut c, false);
-                        if !ser.is_empty() {
-                            c.args(["-s", &ser]);
-                        }
-                        c.arg("shell");
-                        c.args(play_protect_restore_args(key, val));
-                        crate::storage::run_sync_command_with_timeout(
-                            &mut c,
-                            std::time::Duration::from_secs(8),
-                            false,
-                        )
-                        .is_ok_and(|o| o.status.success())
-                    };
-                    let ok1 = run_setting("verifier_verify_adb_installs", pv.as_deref());
-                    let ok2 = run_setting("package_verifier_user_consent", pc.as_deref());
-                    if ok1 && ok2 {
-                        clear_pending_play_protect(&ser);
-                    }
-                };
-                if tokio::runtime::Handle::try_current().is_ok() {
-                    tokio::task::spawn_blocking(restore);
-                } else {
-                    std::thread::spawn(restore);
-                }
-            }
-        }
-
-        let mut pp_guard = PlayProtectRestoreGuard {
-            adb_path: self.adb_path.clone(),
-            serial: serial.to_string(),
-            prev_verify: prev_verify.clone(),
-            prev_consent: prev_consent.clone(),
-            armed: true,
-        };
-
-        let path_str = apk_path.to_string_lossy().to_string();
-        let install_res = self
-            .run_async_with_timeout(&["-s", serial, "install", "--user", "0", "-r", "-d", "-g", "-t", &path_str], Duration::from_secs(120))
-            .await;
-
-        pp_guard.armed = false;
-
-        // Always restore Android Play Protect ADB verifier settings regardless of install outcome
-        if self
-            .restore_play_protect_settings(serial, prev_verify.as_deref(), prev_consent.as_deref())
-            .await
-        {
-            clear_pending_play_protect(serial);
-        }
-
-        install_res
-    }
-
-    async fn restore_play_protect_settings(
+    pub async fn uninstall_package(
         &self,
         serial: &str,
-        prev_verify: Option<&str>,
-        prev_consent: Option<&str>,
-    ) -> bool {
-        let mut all_ok = true;
-        for (key, prev) in [
-            ("verifier_verify_adb_installs", prev_verify),
-            ("package_verifier_user_consent", prev_consent),
-        ] {
-            let args = play_protect_restore_args(key, prev);
-            if self.shell_checked_async(serial, &args).await.is_err() {
-                all_ok = false;
-            }
-        }
-        all_ok
-    }
-
-    pub async fn recover_pending_play_protect(&self, serial: &str) -> bool {
-        let Some(st) = super::recovery::get_play_protect(serial) else {
-            return false;
-        };
-        let ok = self
-            .restore_play_protect_settings(
-                serial,
-                st.prev_verify.as_deref(),
-                st.prev_consent.as_deref(),
-            )
-            .await;
-        if ok {
-            clear_pending_play_protect(serial);
-        }
-        ok
-    }
-
-    pub async fn uninstall_package(&self, serial: &str, user_id: u32, package: &str) -> Result<String> {
+        user_id: u32,
+        package: &str,
+    ) -> Result<String> {
         super::validate_package_name(package)?;
+        if user_id == 0 && package.eq_ignore_ascii_case("com.ankama.dofustouch") {
+            anyhow::bail!(
+                "Refus de désinstaller le jeu officiel com.ankama.dofustouch sur le profil principal (User 0)."
+            );
+        }
         let user_str = user_id.to_string();
-        let out = self.shell_async(serial, &["pm", "uninstall", "--user", &user_str, package]).await?;
-        if out.contains("Failure") || out.contains("Error") {
-            // Only retry bare uninstall on User 0 for non-official clone packages;
-            // never risk wiping official User 0 DOFUS Touch when uninstalling a secondary slot/profile.
-            if should_allow_bare_uninstall_fallback(user_id, package) {
-                let full_out = self.shell_async(serial, &["pm", "uninstall", package]).await.unwrap_or_default();
-                if full_out.contains("Success") {
-                    return Ok(full_out);
-                }
-            }
-            anyhow::bail!("Échec de la désinstallation de {} (user {}) : {}", package, user_id, out.trim());
+        let out = self
+            .shell_async(serial, &["pm", "uninstall", "--user", &user_str, package])
+            .await?;
+        if super::shell_output_has_error(&out) {
+            anyhow::bail!(
+                "Échec de la désinstallation de {} (user {}) : {}",
+                package,
+                user_id,
+                out.trim()
+            );
         }
         Ok(out)
     }
 
     pub async fn set_auto_rotation(&self, serial: &str, enabled: bool) -> Result<()> {
         let val = if enabled { "1" } else { "0" };
-        self.shell_checked_async(serial, &["settings", "put", "system", "accelerometer_rotation", val]).await?;
+        self.shell_checked_async(
+            serial,
+            &["settings", "put", "system", "accelerometer_rotation", val],
+        )
+        .await?;
         Ok(())
     }
 
     pub async fn rotate_screen(&self, serial: &str, rotation: u32) -> Result<()> {
         let rot_str = rotation.to_string();
-        let _ = self.shell_checked_async(serial, &["settings", "put", "system", "accelerometer_rotation", "0"]).await;
-        self.shell_checked_async(serial, &["settings", "put", "system", "user_rotation", &rot_str]).await?;
+        let _ = self
+            .shell_checked_async(
+                serial,
+                &["settings", "put", "system", "accelerometer_rotation", "0"],
+            )
+            .await;
+        self.shell_checked_async(
+            serial,
+            &["settings", "put", "system", "user_rotation", &rot_str],
+        )
+        .await?;
         Ok(())
     }
 
     pub async fn get_screen_rotation(&self, serial: &str) -> (bool, u32) {
-        let auto_rot = self.shell_async(serial, &["settings", "get", "system", "accelerometer_rotation"])
-            .await.unwrap_or_default().trim() == "1";
-        let user_rot: u32 = self.shell_async(serial, &["settings", "get", "system", "user_rotation"])
-            .await.unwrap_or_default().trim().parse().unwrap_or(0);
+        let auto_rot = self
+            .shell_async(serial, &["settings", "get", "system", "accelerometer_rotation"])
+            .await
+            .unwrap_or_default()
+            .trim()
+            == "1";
+        let user_rot: u32 = self
+            .shell_async(serial, &["settings", "get", "system", "user_rotation"])
+            .await
+            .unwrap_or_default()
+            .trim()
+            .parse()
+            .unwrap_or(0);
         (auto_rot, user_rot)
     }
 
-    pub async fn resolve_launch_activity_for_package(&self, serial: &str, user_id: u32, package: &str) -> String {
+    pub async fn resolve_launch_activity_for_package(
+        &self,
+        serial: &str,
+        user_id: u32,
+        package: &str,
+    ) -> String {
         if super::validate_package_name(package).is_err() {
             return String::new();
         }
@@ -383,15 +365,23 @@ impl AdbClient {
         }
 
         let user_str = user_id.to_string();
-        if let Ok(out) = self.shell_async(
-            serial,
-            &[
-                "cmd", "package", "resolve-activity", "--brief",
-                "--user", &user_str,
-                "-c", "android.intent.category.LAUNCHER",
-                package,
-            ],
-        ).await {
+        if let Ok(out) = self
+            .shell_async(
+                serial,
+                &[
+                    "cmd",
+                    "package",
+                    "resolve-activity",
+                    "--brief",
+                    "--user",
+                    &user_str,
+                    "-c",
+                    "android.intent.category.LAUNCHER",
+                    package,
+                ],
+            )
+            .await
+        {
             for line in out.lines() {
                 let line = line.trim();
                 if line.contains('/')
@@ -410,20 +400,25 @@ impl AdbClient {
                 }
             }
         }
-        if package.starts_with("com.ankama.dofustouch") {
-            format!("{}/com.ankama.dofustouch.MainActivity", package)
-        } else if package.starts_with("com.ankama.dofustouc") {
-            format!("{}/{}.MainActivity", package, package)
+        if package == "com.ankama.dofustouch" {
+            "com.ankama.dofustouch/com.ankama.dofustouch.MainActivity".to_string()
         } else {
             format!("{}/.MainActivity", package)
         }
     }
 
     pub async fn resolve_launch_activity(&self, serial: &str, user_id: u32) -> String {
-        self.resolve_launch_activity_for_package(serial, user_id, "com.ankama.dofustouch").await
+        self.resolve_launch_activity_for_package(serial, user_id, "com.ankama.dofustouch")
+            .await
     }
 
-    pub async fn launch_package(&self, serial: &str, user_id: u32, display_id: Option<u32>, package: &str) -> Result<()> {
+    pub async fn launch_package(
+        &self,
+        serial: &str,
+        user_id: u32,
+        display_id: Option<u32>,
+        package: &str,
+    ) -> Result<()> {
         super::validate_package_name(package)?;
         let user_str = user_id.to_string();
 
@@ -435,20 +430,23 @@ impl AdbClient {
 
         // 1. Ensure target user profile is active in background if not User 0
         if user_id != 0 {
-            let _ = self.shell_async(serial, &["am", "start-user", &user_str]).await;
-        } else if package != "com.ankama.dofustouch" {
-            // Ensure no stale "Always" default handler traps OAuth login on main app
-            self.clear_dofus_preferred_activities(serial).await;
+            let _ = self
+                .shell_async(serial, &["am", "start-user", &user_str])
+                .await;
         }
 
         // 2. Force stop prior lingering instance so Android restarts it on target display
-        let _ = self.shell_async(serial, &["am", "force-stop", "--user", &user_str, package]).await;
+        let _ = self
+            .shell_async(serial, &["am", "force-stop", "--user", &user_str, package])
+            .await;
 
         // 3. Stabilization delay
         sleep(Duration::from_millis(250)).await;
 
         // 4. Resolve exact activity component dynamically
-        let resolved_act = self.resolve_launch_activity_for_package(serial, user_id, package).await;
+        let resolved_act = self
+            .resolve_launch_activity_for_package(serial, user_id, package)
+            .await;
         let act = if !resolved_act.is_empty() {
             resolved_act.as_str()
         } else {
@@ -458,17 +456,24 @@ impl AdbClient {
         // 5. Launch on target virtual display in Fullscreen (WindowingMode 1)
         if let Some(disp) = display_id {
             let disp_str = disp.to_string();
-            let res = self.shell_async(
-                serial,
-                &[
-                    "am", "start",
-                    "--user", &user_str,
-                    "--display", &disp_str,
-                    "--windowingMode", "1",
-                    "--activity-exclude-from-recents",
-                    "-n", act,
-                ],
-            ).await;
+            let res = self
+                .shell_async(
+                    serial,
+                    &[
+                        "am",
+                        "start",
+                        "--user",
+                        &user_str,
+                        "--display",
+                        &disp_str,
+                        "--windowingMode",
+                        "1",
+                        "--activity-exclude-from-recents",
+                        "-n",
+                        act,
+                    ],
+                )
+                .await;
 
             let need_fallback = match &res {
                 Ok(out) => out.contains("Error:") || out.contains("Exception"),
@@ -476,49 +481,64 @@ impl AdbClient {
             };
 
             if need_fallback {
-                // Fallback: launch using standard launcher intent with package filter
-                let fallback_out = self.shell_async(
-                    serial,
-                    &[
-                        "am", "start",
-                        "--user", &user_str,
-                        "--display", &disp_str,
-                        "--windowingMode", "1",
-                        "--activity-exclude-from-recents",
-                        "-a", "android.intent.action.MAIN",
-                        "-c", "android.intent.category.LAUNCHER",
-                        "-p", package,
-                    ],
-                ).await?;
+                let fallback_out = self
+                    .shell_async(
+                        serial,
+                        &[
+                            "am",
+                            "start",
+                            "--user",
+                            &user_str,
+                            "--display",
+                            &disp_str,
+                            "--windowingMode",
+                            "1",
+                            "--activity-exclude-from-recents",
+                            "-a",
+                            "android.intent.action.MAIN",
+                            "-c",
+                            "android.intent.category.LAUNCHER",
+                            "-p",
+                            package,
+                        ],
+                    )
+                    .await?;
 
                 if fallback_out.contains("Error:") || fallback_out.contains("Exception") {
-                    anyhow::bail!("am start failed for User {} on display {}: {}", user_id, disp, fallback_out.trim());
+                    anyhow::bail!(
+                        "am start failed for User {} on display {}: {}",
+                        user_id,
+                        disp,
+                        fallback_out.trim()
+                    );
                 }
             }
         } else {
-            let res = self.shell_async(
-                serial,
-                &[
-                    "am", "start",
-                    "--user", &user_str,
-                    "-n", act,
-                ],
-            ).await;
+            let res = self
+                .shell_async(serial, &["am", "start", "--user", &user_str, "-n", act])
+                .await;
             let need_fallback = match &res {
                 Ok(out) => out.contains("Error:") || out.contains("Exception"),
                 Err(_) => true,
             };
             if need_fallback {
-                let fallback_out = self.shell_async(
-                    serial,
-                    &[
-                        "am", "start",
-                        "--user", &user_str,
-                        "-a", "android.intent.action.MAIN",
-                        "-c", "android.intent.category.LAUNCHER",
-                        "-p", package,
-                    ],
-                ).await?;
+                let fallback_out = self
+                    .shell_async(
+                        serial,
+                        &[
+                            "am",
+                            "start",
+                            "--user",
+                            &user_str,
+                            "-a",
+                            "android.intent.action.MAIN",
+                            "-c",
+                            "android.intent.category.LAUNCHER",
+                            "-p",
+                            package,
+                        ],
+                    )
+                    .await?;
                 if fallback_out.contains("Error:") || fallback_out.contains("Exception") {
                     anyhow::bail!("am start failed for User {}: {}", user_id, fallback_out.trim());
                 }
@@ -531,19 +551,22 @@ impl AdbClient {
     pub async fn stop_package(&self, serial: &str, user_id: u32, package: &str) -> Result<()> {
         super::validate_package_name(package)?;
         let user_str = user_id.to_string();
-        self.shell_checked_async(serial, &["am", "force-stop", "--user", &user_str, package]).await?;
+        self.shell_checked_async(serial, &["am", "force-stop", "--user", &user_str, package])
+            .await?;
         Ok(())
     }
 
     /// Force-stops multiple `(user_id, package)` targets in a single batched `adb shell` call
     /// so closing 3-4 accounts or disconnecting over Wi-Fi finishes in one round-trip.
     pub async fn stop_packages_batch(&self, serial: &str, targets: &[(u32, String)]) -> Result<usize> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let mut cmds = Vec::new();
         for (uid, pkg) in targets {
             let clean = pkg.trim();
             if clean.is_empty()
-                || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+                || !clean
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
             {
                 continue;
             }
@@ -567,40 +590,6 @@ impl AdbClient {
     }
 }
 
-/// Returns true only when falling back from `pm uninstall --user` to bare `pm uninstall`
-/// cannot accidentally remove the official Play Store app on User 0.
-fn play_protect_restore_args<'a>(key: &'a str, val: Option<&'a str>) -> Vec<&'a str> {
-    match val {
-        Some("null") | None | Some("") => vec!["settings", "delete", "global", key],
-        Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '-') => {
-            vec!["settings", "put", "global", key, v]
-        }
-        _ => vec!["settings", "put", "global", key, "1"],
-    }
-}
-
-pub fn parse_version_code_lines(raw: &str) -> std::collections::HashMap<String, u64> {
-    let mut map = std::collections::HashMap::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        let Some((pkg, rest)) = trimmed.split_once('|') else {
-            continue;
-        };
-        if let Some(pos) = rest.find("versionCode=") {
-            let sub = &rest[pos + 12..];
-            let digits: String = sub.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(vc) = digits.parse::<u64>() {
-                map.insert(pkg.trim().to_string(), vc);
-            }
-        }
-    }
-    map
-}
-
-pub fn should_allow_bare_uninstall_fallback(user_id: u32, package: &str) -> bool {
-    user_id == 0 && !package.eq_ignore_ascii_case("com.ankama.dofustouch")
-}
-
 pub fn parse_created_user_id(output: &str) -> Option<u32> {
     for line in output.lines() {
         let trimmed = line.trim();
@@ -617,24 +606,34 @@ pub fn parse_created_user_id(output: &str) -> Option<u32> {
     None
 }
 
-pub fn build_battery_optimization_batch_cmd(pkgs: &[String], enabled: bool) -> (String, usize) {
-    let (sign, mode) = if enabled { ('+', "allow") } else { ('-', "default") };
-    let mut cmds = Vec::with_capacity(pkgs.len());
-    for pkg in pkgs {
-        if !pkg.is_empty() && pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
-            cmds.push(format!(
-                "dumpsys deviceidle whitelist {sign}{pkg} >/dev/null 2>&1; \
-                 cmd appops set {pkg} RUN_ANY_IN_BACKGROUND {mode} >/dev/null 2>&1; \
-                 cmd appops set {pkg} RUN_IN_BACKGROUND {mode} >/dev/null 2>&1"
-            ));
+/// Builds a batched Android Doze whitelist + per-profile `appops` command for `com.ankama.dofustouch`
+/// across all native Android profile UIDs (User 0, Island/Work, Dual App, Secure Folder).
+pub fn build_battery_optimization_batch_cmd(user_ids: &[u32], enabled: bool) -> (String, usize) {
+    let mut unique_uids = Vec::with_capacity(user_ids.len());
+    for &uid in user_ids {
+        if !unique_uids.contains(&uid) {
+            unique_uids.push(uid);
         }
     }
-    let count = cmds.len();
-    if cmds.is_empty() {
-        (String::new(), 0)
-    } else {
-        (format!("{}; true", cmds.join("; ")), count)
+    if unique_uids.is_empty() {
+        return (String::new(), 0);
     }
+
+    let (sign, mode) = if enabled {
+        ('+', "allow")
+    } else {
+        ('-', "default")
+    };
+    let pkg = "com.ankama.dofustouch";
+    let mut cmds = Vec::with_capacity(unique_uids.len() + 1);
+    cmds.push(format!("dumpsys deviceidle whitelist {sign}{pkg} >/dev/null 2>&1"));
+    for uid in &unique_uids {
+        cmds.push(format!(
+            "cmd appops set --user {uid} {pkg} RUN_ANY_IN_BACKGROUND {mode} >/dev/null 2>&1; \
+             cmd appops set --user {uid} {pkg} RUN_IN_BACKGROUND {mode} >/dev/null 2>&1"
+        ));
+    }
+    (format!("{}; true", cmds.join("; ")), unique_uids.len())
 }
 
 pub fn parse_package_installed_output(output: &str, package: &str) -> bool {
@@ -650,39 +649,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_build_battery_optimization_batch_cmd_enable_and_disable() {
-        let pkgs = vec![
-            "com.ankama.dofustouch".to_string(),
-            "com.ankama.dofustouc1".to_string(),
-            "bad;rm -rf /".to_string(),
-            "".to_string(),
-            "com.ankama.dofustouch.dtsync_2".to_string(),
-        ];
+    fn test_parse_resumed_entries_samsung_multi_display() {
+        let dump = r#"
+      topResumedActivity=ActivityRecord{232429246 u10 com.ankama.dofustouch/.MainActivity t587}
+      topResumedActivity=ActivityRecord{151893051 u0 com.sec.android.app.launcher/.activities.LauncherActivity t519}
+  ResumedActivity: ActivityRecord{232429246 u10 com.ankama.dofustouch/.MainActivity t587}
+        "#;
+        let parsed = parse_resumed_entries(dump);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].user_id, 10);
+        assert_eq!(parsed[0].package, "com.ankama.dofustouch");
+        assert!(parsed[0].is_top);
+        assert_eq!(parsed[1].user_id, 0);
+        assert_eq!(parsed[1].package, "com.sec.android.app.launcher");
+    }
 
-        let (enable_cmd, enable_count) = build_battery_optimization_batch_cmd(&pkgs, true);
-        assert_eq!(enable_count, 3);
+    #[test]
+    fn test_build_battery_optimization_batch_cmd_enable_and_disable() {
+        let uids = vec![0, 10, 13, 150, 10];
+
+        let (enable_cmd, enable_count) = build_battery_optimization_batch_cmd(&uids, true);
+        assert_eq!(enable_count, 4);
         assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouch "));
-        assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
-        assert!(enable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
-        assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouc1 "));
-        assert!(enable_cmd.contains("dumpsys deviceidle whitelist +com.ankama.dofustouch.dtsync_2 "));
-        assert!(!enable_cmd.contains("rm -rf"));
+        assert!(enable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
+        assert!(enable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
+        assert!(enable_cmd.contains("cmd appops set --user 10 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
+        assert!(enable_cmd.contains("cmd appops set --user 13 com.ankama.dofustouch RUN_IN_BACKGROUND allow"));
+        assert!(enable_cmd.contains("cmd appops set --user 150 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND allow"));
         assert!(enable_cmd.ends_with("; true"));
 
-        let (disable_cmd, disable_count) = build_battery_optimization_batch_cmd(&pkgs, false);
-        assert_eq!(disable_count, 3);
+        let (disable_cmd, disable_count) = build_battery_optimization_batch_cmd(&uids, false);
+        assert_eq!(disable_count, 4);
         assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouch "));
-        assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
-        assert!(disable_cmd.contains("cmd appops set com.ankama.dofustouch RUN_IN_BACKGROUND default"));
-        assert!(disable_cmd.contains("dumpsys deviceidle whitelist -com.ankama.dofustouc1 "));
-        assert!(!disable_cmd.contains("rm -rf"));
+        assert!(disable_cmd.contains("cmd appops set --user 0 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
+        assert!(disable_cmd.contains("cmd appops set --user 10 com.ankama.dofustouch RUN_IN_BACKGROUND default"));
+        assert!(disable_cmd.contains("cmd appops set --user 150 com.ankama.dofustouch RUN_ANY_IN_BACKGROUND default"));
         assert!(disable_cmd.ends_with("; true"));
     }
 
     #[test]
-    fn test_build_battery_optimization_batch_cmd_empty_or_invalid() {
-        let pkgs = vec!["".to_string(), "com.evil$(id)".to_string()];
-        let (cmd, count) = build_battery_optimization_batch_cmd(&pkgs, true);
+    fn test_build_battery_optimization_batch_cmd_empty() {
+        let (cmd, count) = build_battery_optimization_batch_cmd(&[], true);
         assert_eq!(count, 0);
         assert!(cmd.is_empty());
     }

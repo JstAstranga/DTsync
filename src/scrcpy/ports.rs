@@ -44,11 +44,8 @@ impl ScrcpyManager {
     pub fn allocate_port_for_device(&self, serial: &str, user_id: u32) -> u16 {
         let base_port = match user_id {
             0 | 1 => 27183,
-            2 => 27184,
-            3 => 27185,
-            4 => 27186,
             10 => 27184,
-            13 | 999 => 27185,
+            13 | 95 | 999 => 27185,
             150 => 27186,
             other => 27187 + (other % 5) as u16,
         };

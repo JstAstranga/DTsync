@@ -304,7 +304,7 @@ export const SystemScreenPowerSection: React.FC<SystemScreenPowerSectionProps> =
           helpId="whitelist-battery"
           helpText={t(
             'whitelist_battery_tip',
-            'Empêche Android de mettre DOFUS Touch et ses clones en veille quand vous jouez sur PC',
+            'Empêche Android de mettre DOFUS Touch en veille sur vos profils natifs quand vous jouez sur PC',
           )}
           openHelpId={openHelpId}
           onToggleHelp={onToggleHelp}

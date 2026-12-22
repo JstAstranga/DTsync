@@ -18,7 +18,6 @@ export const DevicesSidebar: React.FC<{ hidden?: boolean }> = ({ hidden = false 
     accountsDetected,
     accountOrder,
     savedDevices,
-    cloneProgress,
     openModal,
     openWifiConnectModal,
     deleteSavedDevice,
@@ -77,7 +76,7 @@ export const DevicesSidebar: React.FC<{ hidden?: boolean }> = ({ hidden = false 
 
   const totalSlotsCount = useMemo(() => {
     const allAccounts = effectiveDevices.flatMap((d) => d.accounts || []);
-    return allAccounts.length || 4;
+    return allAccounts.length;
   }, [effectiveDevices]);
 
   const globalReadySlotMap = useMemo(
@@ -206,31 +205,13 @@ export const DevicesSidebar: React.FC<{ hidden?: boolean }> = ({ hidden = false 
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3">
-        {cloneProgress && (
-          <div className="shrink-0 rounded-lg bg-[var(--bg-card)] border border-[var(--accent-border)] p-2.5 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between text-[12px]">
-              <span className="font-semibold text-[var(--accent)]">{cloneProgress.label}</span>
-              <span className="tabular-nums text-[var(--text-secondary)]">
-                {cloneProgress.percent}%
-              </span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
-              <div
-                className="h-full w-full origin-left bg-[var(--accent)] transition-transform duration-300"
-                style={{
-                  transform: `scaleX(${Math.max(0, Math.min(100, cloneProgress.percent)) / 100})`,
-                }}
-              />
-            </div>
-          </div>
-        )}
-
         {effectiveDevices.length === 0 ? (
           <ZeroDeviceWizard
             deviceInfo={deviceInfo}
             disconnectedSavedDevices={disconnectedSavedDevices}
             onOpenWifiConnectModal={openWifiConnectModal}
             onOpenUsbGuide={() => openModal('usb-guide')}
+            onOpenAccountGuide={() => openModal('account-guide')}
             onConnectSavedDevice={connectSavedDevice}
             onDeleteSavedDevice={deleteSavedDevice}
           />

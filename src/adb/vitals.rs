@@ -33,6 +33,7 @@ pub struct TabletRamFlushReport {
 }
 
 static VITALS_STATIC_CACHE: Mutex<Option<HashMap<String, CachedStaticVitals>>> = Mutex::new(None);
+static INVALIDATED_VITALS_SERIALS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static LEARNED_MAX_PROTECT_VALUE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
 static LEARNED_PREV_PROTECT_MODE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
@@ -40,8 +41,24 @@ pub fn vitals_cache_epoch() -> u64 {
     VITALS_CACHE_EPOCH.load(Ordering::Acquire)
 }
 
+pub fn drain_invalidated_vitals_serials() -> Vec<String> {
+    INVALIDATED_VITALS_SERIALS
+        .lock()
+        .ok()
+        .and_then(|mut g| g.as_mut().map(std::mem::take))
+        .unwrap_or_default()
+}
+
 pub fn invalidate_vitals_cache(serial: &str) {
     VITALS_CACHE_EPOCH.fetch_add(1, Ordering::AcqRel);
+    if !serial.is_empty()
+        && let Ok(mut g) = INVALIDATED_VITALS_SERIALS.lock()
+    {
+        let list = g.get_or_insert_with(Vec::new);
+        if !list.iter().any(|s| s == serial) {
+            list.push(serial.to_string());
+        }
+    }
     if let Ok(mut g) = VITALS_STATIC_CACHE.lock()
         && let Some(ref mut map) = *g
     {
@@ -497,7 +514,7 @@ impl AdbClient {
     ) -> Result<TabletRamFlushReport> {
         let probe_cmd = "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null; \
                          echo '===PS==='; \
-                         ps -A -o UID,NAME 2>/dev/null | grep com.ankama.dofustouc; true";
+                         ps -A -o UID,NAME 2>/dev/null | grep com.ankama.dofustouch; true";
         let before_out = self.shell_async(serial, &[probe_cmd]).await?;
         let parts: Vec<&str> = before_out.split("===PS===").collect();
         let (free_before_mb, total_mb) = parse_meminfo_mb(parts.first().copied().unwrap_or_default());

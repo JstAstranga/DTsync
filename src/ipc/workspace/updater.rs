@@ -52,7 +52,7 @@ pub fn is_allowed_redirect_final_url(raw: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         host.as_str(),
-        "github.com" | "objects.githubusercontent.com" | "release-assets.githubusercontent.com"
+        "github.com" | "api.github.com" | "objects.githubusercontent.com" | "release-assets.githubusercontent.com"
     )
 }
 
@@ -140,6 +140,15 @@ pub fn extract_zip_safe(zip_path: &Path, dest_dir: &Path) -> Result<usize> {
             }
         }
 
+        if entry.is_symlink() {
+            anyhow::bail!("Lien symbolique interdit dans le ZIP : '{}'", entry.name());
+        }
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode()
+            && (mode & 0o170000) == 0o120000
+        {
+            anyhow::bail!("Lien symbolique interdit dans le ZIP : '{}'", entry.name());
+        }
         let target_path = dest_dir.join(rel_path);
         if entry.is_dir() {
             std::fs::create_dir_all(&target_path)?;
@@ -148,16 +157,18 @@ pub fn extract_zip_safe(zip_path: &Path, dest_dir: &Path) -> Result<usize> {
         if let Some(parent) = target_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        total_written = total_written.saturating_add(entry.size());
-        if total_written > MAX_UNPACKED_BYTES {
-            anyhow::bail!("Taille décompressée maximale dépassée (> 512 Mo).");
-        }
         let mut out_file = std::fs::File::create(&target_path)?;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = entry.read(&mut buf)?;
             if n == 0 {
                 break;
+            }
+            total_written = total_written.saturating_add(n as u64);
+            if total_written > MAX_UNPACKED_BYTES {
+                drop(out_file);
+                let _ = std::fs::remove_file(&target_path);
+                anyhow::bail!("Taille décompressée maximale dépassée (> 512 Mo).");
             }
             use std::io::Write;
             out_file.write_all(&buf[..n])?;
@@ -239,7 +250,7 @@ async fn curl_fetch_text_allowlisted(url: &str, accept_json: bool) -> Result<Str
         anyhow::bail!("Réponse curl incomplète lors du contrôle d'URL.");
     };
     let final_clean = final_url.trim();
-    if url != GITHUB_API_LATEST_URL && !is_allowed_redirect_final_url(final_clean) {
+    if !is_allowed_redirect_final_url(final_clean) {
         anyhow::bail!("Redirection vers un hôte non autorisé refusée : {}", final_clean);
     }
     Ok(body.to_string())
@@ -317,7 +328,7 @@ $dstDir = '{dst_escaped}'
 $deadline = (Get-Date).AddSeconds(15)
 while ((Get-Date) -lt $deadline) {{
     $p = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
-    $wv = Get-Process -Name 'msedgewebview2' -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '*EdgeWebView*' -or $_.Path -like '*WebView2*' }}
+    $wv = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe' AND ParentProcessId = $parentPid" -ErrorAction SilentlyContinue
     if (-not $p -and -not $wv) {{ break }}
     Start-Sleep -Milliseconds 300
 }}
@@ -341,6 +352,12 @@ $srcTools = Join-Path $srcDir 'tools'
 $dstTools = Join-Path $dstDir 'tools'
 if (Test-Path $srcTools) {{
     New-Item -ItemType Directory -Path $dstTools -Force | Out-Null
+    foreach ($legacy in @('jre', 'APKEditor.jar', 'uber-apk-signer.jar')) {{
+        $legacyPath = Join-Path $dstTools $legacy
+        if (Test-Path $legacyPath) {{
+            Remove-Item -Path $legacyPath -Recurse -Force -ErrorAction SilentlyContinue
+        }}
+    }}
     Copy-Item -Path (Join-Path $srcTools '*') -Destination $dstTools -Recurse -Force
 }}
 Start-Process -FilePath $dstExe -WorkingDirectory $dstDir
@@ -753,5 +770,23 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
             true
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_update_swap_script_cleans_legacy_jre_and_jars() {
+        let script = build_update_swap_script(
+            4242,
+            Path::new(r"C:\Temp\extract"),
+            Path::new(r"C:\Program Files\DTSync"),
+        );
+        assert!(script.contains("'jre'"));
+        assert!(script.contains("'APKEditor.jar'"));
+        assert!(script.contains("'uber-apk-signer.jar'"));
+        assert!(script.contains("Remove-Item -Path $legacyPath -Recurse -Force"));
     }
 }

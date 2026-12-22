@@ -96,7 +96,6 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
             let cur_epoch = accounts_cache_epoch.load(Ordering::Relaxed);
             if cur_epoch != last_seen_epoch {
                 caches.accounts.clear();
-                caches.u0_packages.clear();
                 last_seen_epoch = cur_epoch;
             }
 
@@ -234,10 +233,19 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                 // Parallel Multi-Device Polling across connected devices while preserving device order.
                 // Paused devices are skipped completely (zero ADB/dumpsys traffic); idle devices throttle
                 // vitals to every ~10s and accounts to 60s so Android can sleep cleanly without battery drain.
-                let custom_names = window::load_device_names();
+                let custom_names = tokio::task::spawn_blocking(window::load_device_names)
+                    .await
+                    .unwrap_or_default();
                 let cur_vitals_epoch = dtsync::adb::vitals::vitals_cache_epoch();
                 if cur_vitals_epoch != last_vitals_epoch {
-                    caches.vitals.clear();
+                    let dirty = dtsync::adb::vitals::drain_invalidated_vitals_serials();
+                    if dirty.is_empty() {
+                        caches.vitals.clear();
+                    } else {
+                        for ser in dirty {
+                            caches.vitals.remove(&ser);
+                        }
+                    }
                     last_vitals_epoch = cur_vitals_epoch;
                 }
                 let mut join_set = tokio::task::JoinSet::new();
@@ -275,16 +283,64 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                 join_set.spawn(async move {
                     let was_accs_cached = cached_accs.is_some();
                     let was_vitals_cached = cached_vit.is_some();
-                    let info = match cached_info {
-                        Some(i) => i,
-                        None => adb_c.get_device_info(&dev_clone.serial).await,
-                    };
-                    let mfg_hint = if info.manufacturer.is_empty() { "samsung" } else { &info.manufacturer };
-                    let (accounts, vitals) = tokio::join!(
-                        async { match cached_accs { Some(a) => a, None => adb_c.detect_accounts_detailed(&dev_clone.serial, mfg_hint).await } },
-                        async { match cached_vit { Some(v) => v, None => adb_c.get_vitals(&dev_clone.serial).await } },
-                    );
-                    (idx, dev_clone, info, accounts, vitals, !was_accs_cached, !was_vitals_cached)
+                    let fallback_info_t = cached_info.clone().unwrap_or_else(|| DeviceInfo {
+                        serial: dev_clone.serial.clone(),
+                        model: if dev_clone.model.is_empty() {
+                            dev_clone.serial.clone()
+                        } else {
+                            dev_clone.model.clone()
+                        },
+                        ..DeviceInfo::default()
+                    });
+                    let fallback_accs_t = cached_accs.clone().unwrap_or_default();
+                    let fallback_vit_t = cached_vit
+                        .clone()
+                        .unwrap_or_else(DeviceVitals::disconnected);
+                    let res = tokio::time::timeout(Duration::from_secs(12), async {
+                        let info = match cached_info {
+                            Some(i) => i,
+                            None => adb_c.get_device_info(&dev_clone.serial).await,
+                        };
+                        let mfg_hint = if info.manufacturer.is_empty() {
+                            "samsung"
+                        } else {
+                            &info.manufacturer
+                        };
+                        let (accounts, vitals) = tokio::join!(
+                            async {
+                                match cached_accs {
+                                    Some(a) => a,
+                                    None => {
+                                        adb_c
+                                            .detect_accounts_detailed(&dev_clone.serial, mfg_hint)
+                                            .await
+                                    }
+                                }
+                            },
+                            async {
+                                match cached_vit {
+                                    Some(v) => v,
+                                    None => adb_c.get_vitals(&dev_clone.serial).await,
+                                }
+                            },
+                        );
+                        (info, accounts, vitals, !was_accs_cached, !was_vitals_cached)
+                    })
+                    .await;
+                    match res {
+                        Ok((info, accounts, vitals, ra, rv)) => {
+                            (idx, dev_clone, info, accounts, vitals, ra, rv)
+                        }
+                        Err(_) => (
+                            idx,
+                            dev_clone,
+                            fallback_info_t,
+                            fallback_accs_t,
+                            fallback_vit_t,
+                            false,
+                            false,
+                        ),
+                    }
                 });
                 }
 
@@ -384,7 +440,6 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                         battery_percent: vitals.battery_percent,
                         temperature_c: vitals.temperature_c,
                         latency_ms: vitals.latency_ms,
-                        oauth_active: scrcpy.is_auto_oauth_routing_enabled(),
                         accounts,
                     });
                 }
@@ -434,16 +489,6 @@ pub fn spawn_background_poll_loop(ctx: IpcContext) {
                 if !current_serial.is_empty() && !scrcpy.is_device_mirror_active(&current_serial) {
                     *scrcpy.adb_screen_is_off.lock().unwrap_or_else(|p| p.into_inner()) = is_screen_off;
                 }
-
-                recovery::run_oauth_routing_tick(
-                    &adb,
-                    &scrcpy,
-                    &proxy,
-                    &multi_device_items,
-                    &mut caches.u0_packages,
-                    poll_tick,
-                )
-                .await;
 
                 let mirror_now = scrcpy.is_mirror_active();
                 if last_vitals.as_ref() != Some(&vitals) {

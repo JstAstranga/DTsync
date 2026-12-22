@@ -2,7 +2,7 @@ import React from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync, useDtsyncWifiDraft, type WifiTabMode } from '../../hooks/useDtsyncIpc';
 import { IconQrCode, IconUsb, IconWifi, IconX } from '../Icons';
-import { UsbBrandTutorialBlock, UsbDebugTestBanner } from './UsbOAuthShared';
+import { UsbBrandTutorialBlock, UsbDebugTestBanner } from './UsbGuideShared';
 import type { UsbDebugStatus } from '../../types/dtsync';
 import { WifiQrTab } from './wifi/WifiQrTab';
 import { WifiUsbTab } from './wifi/WifiUsbTab';

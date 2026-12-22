@@ -267,6 +267,21 @@ export const IconChevronUp: React.FC<IconProps> = ({ size = 12, className }) => 
   </svg>
 );
 
+export const IconLock: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseProps(size, className)}>
+    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+);
+
+export const IconLayers: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseProps(size, className)}>
+    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+    <polyline points="2 17 12 22 22 17" />
+    <polyline points="2 12 12 17 22 12" />
+  </svg>
+);
+
 export const IconDiscord: React.FC<IconProps> = ({ size = 14, className }) => (
   <svg
     width={size}

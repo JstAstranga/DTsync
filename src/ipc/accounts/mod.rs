@@ -2,8 +2,8 @@ use crate::window;
 
 use super::{resolve_serial_async, IpcContext, IpcMessage, UserEvent};
 
-pub mod clones;
 pub mod launch;
+pub mod profiles;
 pub mod teams;
 
 pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> bool {
@@ -11,8 +11,9 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
         "launch" | "launch_all" | "launch_account" | "restart_account" | "restart_all"
         | "apply_and_relaunch" | "stop_account" | "stop_all" => launch::handle(ctx, action_norm, msg),
 
-        "install_account" | "auto_install_dofus" | "create_clone" | "auto_clone_account"
-        | "clone_account" | "delete_clone" | "uninstall_clone" => clones::handle(ctx, action_norm, msg),
+        "install_account" | "auto_install_dofus" | "uninstall_account" | "remove_profile_app" => {
+            profiles::handle(ctx, action_norm, msg)
+        }
 
         "launch_team" | "stop_team" | "restart_team" => teams::handle(ctx, action_norm, msg),
 
@@ -49,7 +50,17 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
         }
         "save_account_alias" | "set_account_alias" => {
             if let (Some(uid), Some(al)) = (msg.user_id, msg.name.as_ref().or(msg.alias.as_ref())) {
-                let _ = window::save_account_alias(uid, al);
+                let explicit_ser = msg
+                    .device_serial
+                    .as_deref()
+                    .or(msg.serial.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(ser) = explicit_ser {
+                    let _ = window::aliases::save_scoped_account_alias(ser, uid, al);
+                } else {
+                    let _ = window::save_account_alias(uid, al);
+                }
                 let aliases = window::load_account_aliases();
                 let order = window::load_account_order();
                 let pids = ctx.scrcpy.active_user_pids();
@@ -149,27 +160,6 @@ pub fn handle_account_action(ctx: &IpcContext, action_norm: &str, msg: &IpcMessa
         "list_active_game_windows" | "get_active_windows" => {
             let json = window::focus::list_active_game_windows_json();
             let _ = ctx.proxy.send_event(UserEvent::ActiveWindows(json));
-            true
-        }
-        "restore_oauth_packages" | "clear_oauth_defaults" => {
-            let explicit_ser = msg.device_serial.clone().or_else(|| msg.serial.clone());
-            let adb_ref = ctx.adb.clone();
-            let proxy_ref = ctx.proxy.clone();
-            let serial_inner = ctx.active_serial.clone();
-            ctx.rt_handle.spawn(async move {
-                let serial = resolve_serial_async(&adb_ref, &serial_inner, explicit_ser).await;
-                if serial.is_empty() {
-                    return;
-                }
-                let restored = adb_ref.ensure_all_dofus_packages_enabled(&serial).await;
-                adb_ref.clear_dofus_preferred_activities(&serial).await;
-                let info = if restored.is_empty() {
-                    "[SUCCESS] Préférences de liens Android réinitialisées.".to_string()
-                } else {
-                    format!("[SUCCESS] Applications réactivées : {}", restored.join(", "))
-                };
-                let _ = proxy_ref.send_event(UserEvent::Log(info));
-            });
             true
         }
         "open_playstore" => {
@@ -306,7 +296,7 @@ pub(super) async fn restore_dnd_and_power_off_for_all(
         }
         let _ = scrcpy.power_off_tablet(&dev.serial);
         if emit_account_state_reset {
-            for uid in [0u32, 2, 3, 4, 10, 13, 150, 999] {
+            for uid in [0u32, 10, 13, 95, 150, 999] {
                 if cleared.insert((dev.serial.clone(), uid)) {
                     let _ = proxy.send_event(UserEvent::DeviceAccountState(
                         dev.serial.clone(),
@@ -333,8 +323,8 @@ pub(super) async fn restore_dnd_and_power_off_for_all(
     }
 }
 
-/// Returns true only for true secondary Android profiles (Work/Island/Clone >= 10),
-/// never for User 0 APK clone slot numbers (2..=4).
+/// Returns true only for native secondary Android profiles (Work/Island/Dual App/Secure Folder >= 10),
+/// never for the primary User 0 profile.
 pub fn should_uninstall_profile_main_package(user_id: u32) -> bool {
     user_id >= 10
 }

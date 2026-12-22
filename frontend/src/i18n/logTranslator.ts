@@ -1,5 +1,5 @@
 import type { LangCode } from '../types/dtsync';
-import { CLONER_RULES } from './logRules/clonerRules';
+import { CAPTURE_AND_PROFILE_RULES } from './logRules/captureAndProfileRules';
 import { DEVICE_RULES } from './logRules/deviceRules';
 import { LAUNCH_RULES } from './logRules/launchRules';
 
@@ -13,7 +13,7 @@ export interface LogRule {
 }
 
 const LOG_PREFIX_RE =
-  /^(?:\[(?:SUCCESS|INFO|WARN|ERROR|ACTION|DISCONNECT|TEAM|SCRCPY|AFFICHAGE|OAUTH|QR-CODE|AUTO-CONNECT|INITIATIVE|CODEC-AUTO|CLONAGE|DTSync|mirror-err|scrcpy-err|mirror|scrcpy)\]\s*)+(?:ERROR:\s*)?/i;
+  /^(?:\[(?:SUCCESS|INFO|WARN|ERROR|ACTION|DISCONNECT|TEAM|SCRCPY|AFFICHAGE|QR-CODE|AUTO-CONNECT|INITIATIVE|CODEC-AUTO|DTSync|mirror-err|scrcpy-err|mirror|scrcpy)\]\s*)+(?:ERROR:\s*)?/i;
 
 export function formatLogForBeginner(text: string): string {
   return text.replace(LOG_PREFIX_RE, '').trim();
@@ -24,7 +24,7 @@ const TEMPLATE_ARG_RE = /\$(\d+)/g;
 const LOG_RULES: readonly LogRule[] = [
   ...LAUNCH_RULES,
   ...DEVICE_RULES,
-  ...CLONER_RULES,
+  ...CAPTURE_AND_PROFILE_RULES,
 ];
 
 const LOG_TRANSLATION_CACHE = new Map<string, string>();

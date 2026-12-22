@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../I18nProvider';
-import { useDtsync } from '../../hooks/useDtsyncIpc';
+import { useDtsync, type AccountGuideTabId } from '../../hooks/useDtsyncIpc';
 import { IconChevronDown, IconChevronUp, IconPencil } from '../Icons';
 import {
   resolveAccountAlias,
@@ -11,18 +11,61 @@ import { isAccountSlotRunning } from '../../utils/devices';
 import { AccountClassPicker } from './AccountClassPicker';
 import { AccountCardActions } from './AccountCardActions';
 
-function getProfileClass(slot: number, kindDesc: string): string {
-  const lower = kindDesc.toLowerCase();
-  if (slot === 1 || lower.includes('principal') || lower.includes('main')) return 'tile-principal';
+function getProfileClass(acc: DetectedAccountStatus): string {
+  const lower = (acc.kind_desc || '').toLowerCase();
+  const action = (acc.action_type || '').toLowerCase();
+
+  if (acc.slot === 1 || acc.user_id === 0 || lower.includes('principal') || lower.includes('main')) {
+    return 'tile-principal';
+  }
   if (
+    action === 'guide_secure' ||
+    acc.user_id === 150 ||
+    lower.includes('sécuris') ||
+    lower.includes('securis') ||
+    lower.includes('secure') ||
+    lower.includes('knox')
+  ) {
+    return 'tile-secure';
+  }
+  if (
+    action === 'guide_dual' ||
+    acc.user_id === 999 ||
+    acc.user_id === 128 ||
+    acc.user_id === 13 ||
+    lower.includes('dual') ||
+    lower.includes('clone') ||
+    lower.includes('twin') ||
+    lower.includes('intégré') ||
+    lower.includes('integre')
+  ) {
+    return 'tile-dual';
+  }
+  if (
+    action === 'guide_island' ||
     lower.includes('island') ||
     lower.includes('pro') ||
     lower.includes('work') ||
+    lower.includes('shelter') ||
     lower.includes('secondaire')
   ) {
     return 'tile-island';
   }
-  return 'tile-clone';
+  if (acc.slot === 2) return 'tile-island';
+  if (acc.slot === 4) return 'tile-secure';
+  return 'tile-dual';
+}
+
+function resolveGuideTabForAccount(acc: DetectedAccountStatus): AccountGuideTabId {
+  const action = (acc.action_type || '').toLowerCase();
+  if (action === 'guide_island') return 'island';
+  if (action === 'guide_dual') return 'dual';
+  if (action === 'guide_secure') return 'secure';
+  const cls = getProfileClass(acc);
+  if (cls === 'tile-island') return 'island';
+  if (cls === 'tile-dual') return 'dual';
+  if (cls === 'tile-secure') return 'secure';
+  return 'why';
 }
 
 export interface AccountCardProps {
@@ -65,16 +108,13 @@ export const AccountCard: React.FC<AccountCardProps> = ({
     accountAliases,
     accountClasses,
     slotHotkeys,
-    cloneProgress,
-    openModal,
-    openDeleteCloneModal,
+    openAccountGuideModal,
     launchAccount,
     restartAccount,
     stopAccount,
     focusAccount,
     saveAccountAlias,
     setAccountClass,
-    createClone,
     installDofus,
     openPlayStore,
     takeScreenshot,
@@ -90,9 +130,10 @@ export const AccountCard: React.FC<AccountCardProps> = ({
   const hotkey = slotHotkeys[globalSlotNum] || `F${globalSlotNum}`;
 
   const isReady = acc.state === 'Ready' || acc.action_type === 'launch';
-  const isCloneMissing = acc.state === 'MissingClone' || acc.action_type === 'clone';
   const isNeedInstall = acc.state === 'NeedInstall' || acc.action_type === 'install';
-  const isClonedProfile = acc.slot >= 2 && uid !== 0;
+  const isProfileMissing =
+    acc.state === 'ProfileMissing' || (acc.action_type || '').startsWith('guide_');
+  const guideTab = resolveGuideTabForAccount(acc);
   const idSuffix = devIdx === 0 ? `${uid}` : `${uid}-${devIdx}`;
 
   const [localBusy, setLocalBusy] = useState(false);
@@ -108,14 +149,14 @@ export const AccountCard: React.FC<AccountCardProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isCloneMissing && !isNeedInstall && !acc.needs_update) {
+    if (!isNeedInstall) {
       if (busyTimerRef.current !== null) {
         window.clearTimeout(busyTimerRef.current);
         busyTimerRef.current = null;
       }
       setLocalBusy(false);
     }
-  }, [isCloneMissing, isNeedInstall, acc.needs_update]);
+  }, [isNeedInstall]);
 
   const markBusy = () => {
     if (busyTimerRef.current !== null) window.clearTimeout(busyTimerRef.current);
@@ -126,22 +167,16 @@ export const AccountCard: React.FC<AccountCardProps> = ({
     }, 1800);
   };
 
-  const isAccountBusy = Boolean(
-    localBusy ||
-      (cloneProgress &&
-        cloneProgress.serial === deviceSerial &&
-        cloneProgress.slot === acc.slot &&
-        cloneProgress.percent < 100),
-  );
-
-  const profileClass = getProfileClass(acc.slot, acc.kind_desc || '');
+  const profileClass = getProfileClass(acc);
   const shortStatus =
     acc.status_badge ||
     (isReady
       ? t('acc_ready', 'Prêt')
-      : acc.state === 'NeedInstall'
-        ? t('acc_need_activate', 'À configurer')
-        : t('acc_uninstalled', 'Non installé'));
+      : isNeedInstall
+        ? t('acc_need_activate', 'À activer')
+        : isProfileMissing
+          ? t('acc_profile_missing', 'À créer')
+          : t('acc_uninstalled', 'Non installé'));
 
   const beginAliasEdit = () => {
     skipBlurCommitRef.current = false;
@@ -185,60 +220,72 @@ export const AccountCard: React.FC<AccountCardProps> = ({
           : 'border-[var(--border-subtle)]'
       } p-2 flex flex-col gap-1.5 transition-colors`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-1.5 min-w-0 flex-1">
           <span
-            className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0"
+            className="mt-0.5 px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0"
             title={`${t('shortcut_badge_title', 'Raccourci')} ${hotkey}`}
           >
             {hotkey}
           </span>
 
           {isReady && (
-            <AccountClassPicker
-              uid={uid}
-              deviceSerial={deviceSerial}
-              classMeta={classMeta}
-              setAccountClass={setAccountClass}
-            />
+            <div className="mt-0.5 shrink-0">
+              <AccountClassPicker
+                uid={uid}
+                deviceSerial={deviceSerial}
+                classMeta={classMeta}
+                setAccountClass={setAccountClass}
+              />
+            </div>
           )}
 
-          <div className="acc-title-wrapper min-w-0 flex items-center gap-1 flex-1">
-            {isEditingAlias ? (
-              <input
-                id={`acc-title-${idSuffix}`}
-                type="text"
-                value={editingAliasText}
-                autoFocus
-                onChange={(e) => setEditingAliasText(e.target.value)}
-                onBlur={commitAliasEdit}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    commitAliasEdit();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cancelAliasEdit();
-                  }
-                }}
-                className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)]"
-              />
-            ) : (
-              <button
-                id={`acc-title-${idSuffix}`}
-                type="button"
-                onClick={beginAliasEdit}
-                aria-label={`${t('btn_edit_team', 'Modifier')} ${aliasName}`}
-                className="acc-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
+          <div className="min-w-0 flex-1 flex flex-col">
+            <div className="acc-title-wrapper min-w-0 flex items-center gap-1">
+              {isEditingAlias ? (
+                <input
+                  id={`acc-title-${idSuffix}`}
+                  type="text"
+                  value={editingAliasText}
+                  autoFocus
+                  onChange={(e) => setEditingAliasText(e.target.value)}
+                  onBlur={commitAliasEdit}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitAliasEdit();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      cancelAliasEdit();
+                    }
+                  }}
+                  className="acc-title w-full bg-[var(--bg-panel)] border border-[var(--accent-border)] rounded px-1.5 py-0.5 text-[12px] font-semibold text-[var(--text-primary)]"
+                />
+              ) : (
+                <button
+                  id={`acc-title-${idSuffix}`}
+                  type="button"
+                  onClick={beginAliasEdit}
+                  aria-label={`${t('btn_edit_team', 'Modifier')} ${aliasName}`}
+                  className="acc-title flex items-center gap-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer group"
+                >
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                    {aliasName}
+                  </span>
+                  <span className="acc-edit-icon text-[var(--text-muted)] opacity-50 group-hover:opacity-100 shrink-0">
+                    <IconPencil size={11} />
+                  </span>
+                </button>
+              )}
+            </div>
+            {acc.kind_desc && (
+              <span
+                className="text-[10.5px] text-[var(--text-muted)] leading-tight truncate mt-0.5"
+                title={acc.kind_desc}
               >
-                <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                  {aliasName}
-                </span>
-                <span className="acc-edit-icon text-[var(--text-muted)] opacity-50 group-hover:opacity-100">
-                  <IconPencil size={11} />
-                </span>
-              </button>
+                {acc.kind_desc}
+              </span>
             )}
           </div>
         </div>
@@ -300,10 +347,10 @@ export const AccountCard: React.FC<AccountCardProps> = ({
         globalSlotNum={globalSlotNum}
         isReady={isReady}
         isRunning={isRunning}
-        isCloneMissing={isCloneMissing}
         isNeedInstall={isNeedInstall}
-        isClonedProfile={isClonedProfile}
-        isAccountBusy={isAccountBusy}
+        isProfileMissing={isProfileMissing}
+        guideTab={guideTab}
+        isAccountBusy={localBusy}
         markBusy={markBusy}
         focusAccount={focusAccount}
         launchAccount={launchAccount}
@@ -311,9 +358,7 @@ export const AccountCard: React.FC<AccountCardProps> = ({
         restartAccount={restartAccount}
         stopAccount={stopAccount}
         installDofus={installDofus}
-        openDeleteCloneModal={openDeleteCloneModal}
-        createClone={createClone}
-        openModal={openModal}
+        openAccountGuideModal={openAccountGuideModal}
         openPlayStore={openPlayStore}
       />
     </div>

@@ -129,7 +129,7 @@ export const WifiManualLanTab: React.FC<WifiManualLanTabProps> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
           <label htmlFor="wifi-pair-ip" className="block text-[11px] text-[var(--text-muted)] mb-1">
             {t('wifi_manual_ip_label', 'Adresse IP')}
@@ -150,6 +150,7 @@ export const WifiManualLanTab: React.FC<WifiManualLanTabProps> = ({
           <input
             id="wifi-pair-port"
             type="text"
+            inputMode="numeric"
             value={wifiPairPort}
             onChange={(e) => setWifiPairPort(e.target.value)}
             placeholder="37451"
@@ -163,6 +164,9 @@ export const WifiManualLanTab: React.FC<WifiManualLanTabProps> = ({
           <input
             id="wifi-pair-code"
             type="text"
+            inputMode="numeric"
+            maxLength={6}
+            autoComplete="one-time-code"
             value={wifiPairCode}
             onChange={(e) => setWifiPairCode(e.target.value)}
             placeholder="482910"
@@ -171,7 +175,7 @@ export const WifiManualLanTab: React.FC<WifiManualLanTabProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 pt-0.5">
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <div className="flex items-center gap-1.5">
           <label htmlFor="wifi-adb-port" className="text-[11px] text-[var(--text-muted)]">
             {t('wifi_manual_adb_port_label', 'Port ADB :')}
@@ -179,6 +183,7 @@ export const WifiManualLanTab: React.FC<WifiManualLanTabProps> = ({
           <input
             id="wifi-adb-port"
             type="text"
+            inputMode="numeric"
             value={wifiPort}
             onChange={(e) => setWifiPort(e.target.value)}
             className="w-20 h-8 px-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[12px]"

@@ -469,12 +469,6 @@ pub(super) fn apply_live_setting(ctx: &IpcContext, key: &str, value: &str) {
         "dtsync_display_mode" => ctx.scrcpy.set_display_preset(parse_display_mode(value)),
         "dtsync_camera_zoom" => ctx.scrcpy.set_camera_zoom(parse_camera_zoom(value)),
         "dtsync_physical_keyboard" => ctx.scrcpy.set_physical_keyboard(value != "false"),
-        "dtsync_auto_oauth_routing" => {
-            *ctx.scrcpy
-                .auto_oauth_routing
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = value != "false";
-        }
         "dtsync_fps_throttling" | "dtsync_background_throttling" => {
             window::focus::set_background_throttling(value != "false")
         }

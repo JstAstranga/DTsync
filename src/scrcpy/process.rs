@@ -284,7 +284,6 @@ impl ScrcpyManager {
             }
 
             // Ensure non-zero Android user profile is awake and initialized prior to scrcpy attach
-            self.sync_clone_package_for_slot(serial, user_id).await;
             let (target_uid, target_pkg) = self.resolve_account_target(serial, user_id);
             self.record_session_target(serial, target_uid, &target_pkg);
             if target_uid != 0 {

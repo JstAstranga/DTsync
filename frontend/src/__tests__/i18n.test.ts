@@ -79,16 +79,42 @@ describe('I18N FR/EN/ES completeness and parity', () => {
       'update_error_msg',
       'update_active_sessions_warn',
       'update_modal_title',
-      'delete_clone_confirm_msg',
       'remove_device_confirm_lead',
       'remove_device_confirm_detail',
       'wifi_usb_title',
       'wifi_usb_enable_btn',
       'wifi_lan_scan_btn',
+      'guide_modal_title',
+      'guide_tab_why',
+      'guide_tab_island',
+      'guide_tab_dual',
+      'guide_tab_secure',
+      'guide_tab_multi',
+      'btn_activate_official_apk',
+      'btn_configure_guide',
     ]) {
       expect(I18N.fr[key]?.trim().length).toBeGreaterThan(0);
       expect(I18N.en[key]?.trim().length).toBeGreaterThan(0);
       expect(I18N.es[key]?.trim().length).toBeGreaterThan(0);
+    }
+
+    // Ensure removed cloner/OAuth keys stay purged across all locales
+    for (const removedKey of [
+      'btn_act_clone1_1click',
+      'acc_preparing',
+      'delete_clone_title',
+      'delete_clone_confirm_msg',
+      'btn_update_clone',
+      'btn_update_clone_title',
+      'oauth_auto_badge',
+      'oauth_auto_title',
+      'btn_reset_adb_prefs',
+      'toast_adb_prefs_reset',
+      'toast_android_prefs_reset',
+    ]) {
+      expect(I18N.fr[removedKey]).toBeUndefined();
+      expect(I18N.en[removedKey]).toBeUndefined();
+      expect(I18N.es[removedKey]).toBeUndefined();
     }
 
     expect(I18N.en.next_launch_banner_msg).not.toBe(I18N.fr.next_launch_banner_msg);
@@ -131,9 +157,9 @@ describe('logTranslator zero-overhead FR/EN/ES translation', () => {
         es: 'Eco en segundo plano: Activado.',
       },
       {
-        raw: '[CLONAGE] 🔐 Étape 3/4 : Alignement ZipAlign 4K & Signature RSA-2048 (Compte 2)...',
-        en: '🔐 Step 3/4: 4K ZipAlign & RSA-2048 signing (Account 2)...',
-        es: '🔐 Paso 3/4: Alineación ZipAlign 4K y firma RSA-2048 (Cuenta 2)...',
+        raw: "[INFO] Activation de l'APK officiel sur le profil 10...",
+        en: 'Activating official APK on profile 10...',
+        es: 'Activando el APK oficial en el perfil 10...',
       },
     ];
 
@@ -143,7 +169,7 @@ describe('logTranslator zero-overhead FR/EN/ES translation', () => {
     }
   });
 
-  it('translates device, cloner and launch rules across EN/ES and leaves unmatched text readable without U+2014', () => {
+  it('translates device, capture/profile and launch rules across EN/ES and leaves unmatched text readable without U+2014', () => {
     const extraCases = [
       {
         raw: '[DISCONNECT] Tous les appareils ont été déconnectés.',
@@ -161,9 +187,9 @@ describe('logTranslator zero-overhead FR/EN/ES translation', () => {
         es: 'Captura de pantalla guardada: C:\\Captures\\shot.png',
       },
       {
-        raw: '[CLONAGE] Préparation du Compte 2 en cours...',
-        en: 'Preparing Account 2...',
-        es: 'Preparando Cuenta 2...',
+        raw: '[SUCCESS] DOFUS Touch officiel activé sur le profil 10.',
+        en: 'Official DOFUS Touch enabled on profile 10.',
+        es: 'DOFUS Touch oficial activado en el perfil 10.',
       },
       {
         raw: '[ACTION] Relance de Compte 1...',

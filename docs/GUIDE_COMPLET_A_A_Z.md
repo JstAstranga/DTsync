@@ -15,7 +15,7 @@ Ce manuel détaille **chaque écran, chaque onglet, chaque bouton et chaque rég
 3. [Bandeau de télémétrie matérielle en direct](#3-bandeau-de-télémétrie-matérielle-en-direct)
 4. [Configuration initiale USB (Guide USB & Test Live)](#4-configuration-initiale-usb-guide-usb--test-live)
 5. [Connexion sans fil Wi-Fi (QR Code, Câble USB, Code 6 chiffres & Scanner LAN)](#5-connexion-sans-fil-wi-fi)
-6. [Architecture Multi-Comptes (jusqu'à 4 comptes par appareil) & Connexion OAuth](#6-architecture-multi-comptes--connexion-oauth)
+6. [Multi-Comptes 100 % Officiels (Profils Natifs Android & Multi-Appareils)](#6-multi-comptes-100--officiels-profils-natifs-android--multi-appareils)
 7. [Colonne de gauche : gestion complète des appareils et comptes](#7-colonne-de-gauche--gestion-des-appareils-et-comptes)
 8. [Colonne centrale : Équipes (Teams), agencement et barre Média](#8-colonne-centrale--équipes-teams-lancement-et-barre-média)
 9. [Colonne de droite : ciblage d'appareil et profils personnalisés](#9-colonne-de-droite--ciblage-et-profils-personnalisés)
@@ -129,35 +129,72 @@ Liste vos appareils déjà appairés en Wi-Fi (dédoublonnés automatiquement m�
 
 ---
 
-## 6. Architecture Multi-Comptes & Connexion OAuth
+## 6. Multi-Comptes 100 % Officiels (Profils Natifs Android & Multi-Appareils)
 
-Cliquez sur **`Guide`** (colonne de gauche) ou **`Guide comptes`** (au centre) :
+Cliquez sur **`Guide`** (colonne de gauche) ou **`Guide comptes`** (au centre) pour ouvrir le **guide interactif en 5 onglets** directement dans DTSync :
 
-![Architecture Multi-Comptes et Connexion OAuth](images/04-multi-comptes-oauth.png)
+![Guide Multi-Comptes 100 % Officiel](images/04-multi-comptes-oauth.png)
 
-### Clonage natif en 1 clic dans DTSync (sans Island ni Shelter obligatoires)
+### Principe 100 % officiel : zéro modification d'APK
 
-Contrairement aux anciennes méthodes manuelles qui imposaient de configurer **Island**, **Shelter** ou des profils complexes sur votre tablette, **DTSync intègre un clonage natif en 1 clic** directement depuis l'interface (`Préparer (1 clic)` sur `Compte 2`, `Compte 3` ou `Compte 4`) :
+DTSync lance **exclusivement l'application officielle Google Play Store (`com.ankama.dofustouch`)**, intacte et sans aucune modification binaire ni re-signature. Chaque compte tourne dans son propre **profil Android rattaché** (visible simultanément avec le profil principal sur un affichage virtuel `scrcpy` dédié). Votre `Compte 1` principal (`User 0`) est strictement protégé en lecture seule.
 
-* **Compte 1 (Application officielle)** : version officielle du Play Store installée sur votre profil principal (`User 0`).
-* **Compte 2 / 3 / 4 (`Préparer (1 clic)`)** : il vous suffit de cliquer sur **`Préparer (1 clic)`** pour créer un emplacement isolé indépendant sur la même tablette, capable de tourner côte à côte sur un affichage virtuel `scrcpy` dédié.
-* *Compatibilité bonus* : si vous utilisez déjà un Profil Pro, **Island**, **Shelter** ou **Double Application**, DTSync les détecte toujours automatiquement ; mais pour une installation neuve, **vous n'avez rien d'autre à installer ni configurer sur Android**.
+Un appareil Android permet en général **2 à 3 comptes officiels** en parallèle selon sa marque (Profil Principal + Island / Profil Pro + Clone intégré / Dual App ou Dossier Sécurisé). Pour **4 comptes et plus**, il suffit de brancher un **2e téléphone ou tablette Android** (USB ou Wi-Fi).
 
-#### Que fait exactement DTSync en arrière-plan pendant `Préparer (1 clic)` ?
-1. **Étape 1/4 : Extraction locale depuis votre appareil**
-   DTSync lit uniquement le package officiel `com.ankama.dofustouch` (et ses splits Google Play) déjà installé sur votre tablette via ADB, sans rien télécharger depuis Internet ni inclure de fichier du jeu dans DTSync.
-2. **Étape 2/4 : Isolation d'identité & étiquetage visuel**
-   Il assigne un identifiant d'application distinct localement (`AndroidManifest.xml`, `res/xml/config.xml`) et met à jour le nom/l'icône dans `resources.arsc` (**`DOFUS Touch #1`**, **`#2`**, **`#3`** avec couleur dédiée) pour vous permettre d'ouvrir jusqu'à 4 fenêtres simultanées et de les reconnaître facilement à la connexion. Le moteur du jeu reste intact.
-3. **Étape 3/4 : Alignement mémoire 4K (ZipAlign) & Signature locale**
-   L'APK isolé est réaligné et signé localement (`apksigner`) afin qu'Android accepte son installation en toute sécurité.
-4. **Étape 4/4 : Déploiement ADB automatique**
-   DTSync installe automatiquement l'emplacement sur votre appareil et met à jour la barre de progression en temps réel. Une fois terminé, le compte passe à l'état **`Prêt`** et peut être supprimé à tout moment via l'icône corbeille sans jamais affecter votre `Compte 1` principal.
+> **Important (Second Espace) :** N'utilisez pas le *Second Espace* complet (utilisateur Android indépendant) : il remplace l'écran entier au lieu de s'ouvrir côte à côte avec votre compte principal.
 
-### Règle critique lors de la 1re connexion d'un compte additionnel (OAuth)
-Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authentification officielle Ankama, Android affiche le sélecteur **« Ouvrir avec »** :
-1. Touchez d'abord l'application colorée correspondante (**`DOFUS Touch #1`**, **`#2`** ou **`#3`**).
-2. Appuyez ensuite **toujours sur « Une seule fois » (*Just once*)** et **jamais sur « Toujours » (*Always*)**.
-3. En cas de clic accidentel sur *Toujours*, cliquez sur **`Réinitialiser via ADB`** dans cette modale (ou sur Android : *Paramètres > Applications > ⋮ > Réinitialiser les préférences d'applications*).
+---
+
+### Étape 1 : Compte 1 sur le Profil Principal (`User 0`)
+
+1. Installez **DOFUS Touch** depuis le **Google Play Store** sur votre appareil Android.
+2. Connectez l'appareil en USB ou Wi-Fi à DTSync : votre `Compte 1` apparaît automatiquement comme **`Prêt`**.
+
+---
+
+### Étape 2 : Compte 2 avec Island / Profil Pro (recommandé sur toutes les marques)
+
+**Island** (ou **Shelter**) active le **Profil Professionnel** natif d'Android : c'est la méthode la plus universelle et la plus fiable pour ajouter un 2e compte officiel Play Store.
+
+1. Installez **Island** gratuitement depuis le **Google Play Store** sur votre appareil Android.
+2. Ouvrez Island et acceptez la création du **Profil Professionnel (Work Profile)** Android natif.
+3. Dans Island (onglet **Mainland**), sélectionnez **Google Play Store** (ou directement **DOFUS Touch** s'il est déjà installé) puis appuyez sur l'icône **Cloner dans Island**.
+4. Ouvrez le **Play Store du Profil Pro** (icône avec une petite mallette) si nécessaire pour finaliser ou mettre à jour l'application officielle DOFUS Touch.
+5. Revenez sur DTSync et cliquez sur **`Actualiser`** : le Profil Pro (souvent `User 10` ou `User 11`) est détecté automatiquement et prêt à être lancé côte à côte avec le Compte 1.
+
+---
+
+### Étape 3 : Compte 3 avec le Clone intégré / Dual App constructeur
+
+De nombreux constructeurs Android intègrent nativement un **profil clone rattaché** qui peut cohabiter avec le Profil Principal et Island / Profil Pro (soit **3 comptes 100 % officiels** sur un même appareil) :
+
+* **Xiaomi / Redmi / POCO (MIUI / HyperOS)** : *Paramètres > Applications > Applications clonées (Dual Apps)* > activez **DOFUS Touch**. *(Pensez aussi à activer « Débogage USB (Paramètres de sécurité) » dans les options développeur.)*
+* **OnePlus / OPPO / Realme (OxygenOS / ColorOS)** : *Paramètres > Applications > Cloneur d'applications (App Cloner)* > activez **DOFUS Touch**.
+* **Honor / Huawei (MagicOS)** : *Paramètres > Applications > App Twin (Application jumelle)* > activez **DOFUS Touch** *(si proposé par votre version système)*.
+* **Samsung (One UI)** : si votre modèle propose un profil clone rattaché ou le *Dossier Sécurisé* (voir ci-dessous), DTSync détecte automatiquement chaque profil officiel installé.
+
+Après activation, cliquez simplement sur **`Actualiser`** dans DTSync : le nouveau profil apparaît aussitôt dans la liste des comptes.
+
+---
+
+### Option Samsung : Dossier Sécurisé (`User 150`)
+
+Sur les téléphones et tablettes **Samsung Galaxy** équipés de **Knox**, le **Dossier Sécurisé** crée un profil isolé natif (`User 150`) capable d'héberger une installation officielle Play Store de DOFUS Touch :
+
+1. Ouvrez **Paramètres > Sécurité et confidentialité > Autres paramètres de sécurité > Dossier Sécurisé** et terminez sa configuration.
+2. Dans le Dossier Sécurisé, ouvrez le **Play Store** interne et installez **DOFUS Touch** officiellement.
+3. **Déverrouillage après redémarrage obligatoire :** à chaque redémarrage de votre appareil Samsung, vous devez **ouvrir et déverrouiller le Dossier Sécurisé une première fois** sur la tablette/téléphone afin qu'Android déchiffre le profil `User 150` et le rende accessible via ADB.
+4. **Note importante sur Knox (`FLAG_SECURE`) :** selon la version de One UI et la politique de sécurité Knox de votre appareil, Android peut protéger l'affichage vidéo du Dossier Sécurisé par `FLAG_SECURE` (provoquant un écran noir dans `scrcpy`). Si votre appareil Samsung bloque la capture vidéo du Dossier Sécurisé, privilégiez **Island / Profil Pro** pour votre 2e compte.
+
+---
+
+### Étape 4 : Jouer à 4 comptes et plus (2e appareil Android)
+
+Comme Android limite les profils rattachés à **un profil de chaque type par appareil** (typiquement 2 à 3 comptes officiels sur un même téléphone ou tablette), la solution la plus propre et la plus fluide pour jouer à **4, 6 ou 8 comptes officiels** consiste à brancher un **2e appareil Android** (ancien téléphone ou seconde tablette) :
+
+1. Activez le **Débogage USB** sur le 2e appareil et connectez-le en **USB** ou en **Wi-Fi** dans DTSync.
+2. Tous les comptes officiels des deux appareils s'affichent dans le même tableau de bord, partagent vos **Équipes (Teams)**, votre disposition **Grille / Focus**, vos raccourcis **`F1`-`F8`** et vos boutons latéraux de souris.
+3. Bonus matériel : répartir 4 comptes sur 2 appareils réduit nettement la chauffe batterie et stabilise les **60 FPS** en donjon.
 
 ---
 
@@ -181,17 +218,15 @@ Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authenti
   * **`Auto`** : active/désactive l'auto-connexion Wi-Fi spécifiquement pour cet appareil.
   * **`Déco` / `Réactiver`** : met l'appareil en pause ou coupe son Wi-Fi temporairement sans l'effacer.
 
-### Cartes comptes (`Compte 1` à `Compte 4`)
-* **Badge raccourci (`F1` à `F4`)** : montre la touche de focus assignée à l'emplacement.
+### Cartes comptes (profils Android officiels détectés)
+* **Badge raccourci (`F1` à `F8`)** : montre la touche de focus assignée à l'emplacement.
 * **Nom cliquable + crayon** : renommez chaque compte avec le pseudo de votre personnage (mémorisé automatiquement).
 * **Glisser-déposer & flèches `↑` / `↓`** : réordonnez vos comptes par glisser-déposer ou directement au clavier/clic via les flèches `↑` / `↓` selon votre **ordre d'initiative** en combat !
 * **Pastille & Sélecteur 15 classes** : cliquez sur le badge de classe à côté du nom d'un compte pour ouvrir le sélecteur rapide des **15 classes DOFUS Touch** (affiché ensuite dans la barre latérale, l'équipe active et les Tâches du jour).
 * **Boutons selon l'état** :
   * *Si `Prêt`* : **`▶ Lancer`**.
   * *Si `En jeu`* : **`Afficher`** (ramène la fenêtre au premier plan), **icône appareil photo** (capture PNG de ce slot), **icône rechargement** (relance proprement le compte), **icône stop** (ferme ce compte).
-  * *Si `À cloner`* : **`Préparer (1 clic)`** + **`Guide`**.
-  * *Si `À installer` / `Non installé`* : **`Installer DOFUS Touch`** ou **`Play Store`**.
-  * **Icône corbeille sur Compte 2 / 3 / 4** *(lorsqu'arrêté)* : désinstalle proprement ce compte secondaire/cloné sans toucher à votre `Compte 1` principal.
+  * *Si `À installer` / `Non installé`* : **`Play Store`** (ouvre la fiche officielle Google Play Store dans le profil) ou **`Guide`** pour configurer un profil Android officiel additionnel.
 
 ### Bas de colonne
 * **`Appareils Wi-Fi mémorisés`** : affiche les tablettes enregistrées avec leur nom, leur `IP:Port`, un bouton **`Connecter`** et un bouton **corbeille** pour les oublier.
@@ -206,7 +241,7 @@ Lorsqu'un compte additionnel ouvre le navigateur Android pour valider l'authenti
 * **`+ Nouvelle Team`** : ouvre le créateur d'équipe personnalisée (nom, icône, sélection individuelle des comptes sur un ou plusieurs appareils USB/Wi-Fi).
 * **Mémo rapide de Team** : note libre enregistrée automatiquement pour chaque équipe (Zaap, donjon, rappel d'équipement).
 * **`Modifier` / `Supprimer`** *(sur une Team personnalisée)* : ajuste ou supprime le preset de groupe sans toucher aux applications sur Android.
-* **`Guide comptes`** : raccourci vers l'assistant Multi-Comptes / OAuth.
+* **`Guide comptes`** : raccourci vers le guide interactif Multi-Comptes (5 onglets) pour configurer vos profils Android officiels.
 
 ### Barre de filtre & agencement rapide
 * **`Tous les appareils (N)`** ou **boutons par appareil** : filtre les cartes affichées au centre sans déconnecter le reste.
@@ -248,10 +283,10 @@ Visible par défaut à droite sur [01-dashboard-principal.png](images/01-dashboa
 * **`AV1`** : compression maximale sur les appareils Android et GPU PC compatibles (repli automatique sur H.264 si l'encodeur matériel manque).
 
 ### Profils de Fluidité
-* **`Mode Éco`** : `30 FPS` (`3` à `6 Mbps`) — chauffe minimale, autonomie maximale.
-* **`Équilibré`** : `45 FPS` (`4` à `8 Mbps`) — très fluide pour du PvM détendu.
-* **`Performance`** : `60 FPS` (`6` à `12 Mbps`) — fluidité parfaite sans latence.
-* **`120 FPS`** : `120 FPS` (`8` à `16 Mbps`) — exploitant les écrans PC 120Hz/144Hz et tablettes hautes performances.
+* **`Mode Éco`** : `30 FPS` (`3` à `6 Mbps`), chauffe minimale, autonomie maximale.
+* **`Équilibré`** : `45 FPS` (`4` à `8 Mbps`), très fluide pour du PvM détendu.
+* **`Performance`** : `60 FPS` (`6` à `12 Mbps`), fluidité parfaite sans latence.
+* **`120 FPS`** : `120 FPS` (`8` à `16 Mbps`), exploitant les écrans PC 120Hz/144Hz et tablettes hautes performances.
 
 ---
 
@@ -351,7 +386,7 @@ Visible tout en bas sur [08-onglet-taches-et-journal.png](images/08-onglet-tache
 * **Tiroir dépliable & redimensionnable** : cliquez sur la barre pour ouvrir/fermer le journal complet et tirez la poignée supérieure pour ajuster sa hauteur.
 * **Filtres** : **`Tous`**, **`Système`**, **`Jeu`** *(dont les tags `INITIATIVE`)*, **`Alertes`**.
 * **Recherche `Filtrer...`** : filtre instantané par mot-clé.
-* **`Technique`** : affiche ou masque les événements internes détaillés (`[OAUTH]`, traces ADB).
+* **`Technique`** : affiche ou masque les événements internes détaillés (traces ADB et système).
 * **`Copier` / `.log`** : copie les logs dans le presse-papiers ou exporte un fichier `.log`.
 * **`Vider`** : efface l'affichage courant.
 
@@ -369,6 +404,6 @@ Visible tout en bas sur [08-onglet-taches-et-journal.png](images/08-onglet-tache
 
 ### Questions fréquentes
 * **Le PC ne détecte pas la tablette en USB :** ouvrez **`Guide USB`**. Si le statut indique *Autoriser*, déverrouillez votre tablette et acceptez l'empreinte RSA. Si le statut indique *Non détecté*, testez un autre câble USB certifié transfert de données.
-* **L'écran Miroir ou un compte secondaire reste noir :** vérifiez que le jeu ou l'application n'est pas placé dans le *Dossier Sécurisé* Samsung Knox (qui bloque la capture vidéo `FLAG_SECURE`). Utilisez plutôt le profil professionnel (*Island / Shelter*) ou les emplacements isolés DTSync.
+* **L'écran Miroir ou un compte secondaire reste noir :** sur Samsung, vérifiez si le jeu est dans le *Dossier Sécurisé* (Knox peut appliquer `FLAG_SECURE` et bloquer la capture vidéo, ou demander un déverrouillage après redémarrage). Privilégiez le profil professionnel (**Island / Profil Pro**) ou le **Clone intégré / Dual App** constructeur.
 * **`FPS --` reste affiché :** normal tant qu'aucune fenêtre de jeu ou Miroir ne diffuse d'image vidéo active.
 * **Des touches (`Ctrl`, `Alt`, `Shift`) semblent rester coincées après un Alt+Tab :** un simple appui sur la touche concernée ou un clic dans la fenêtre cible resynchronise immédiatement l'état clavier (DTSync n'injecte jamais de frappe clavier synthétique lors des basculements).

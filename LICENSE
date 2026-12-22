@@ -33,14 +33,6 @@ THIRD-PARTY TOOLS & INTELLECTUAL PROPERTY NOTICE
    - SDL3 is licensed under the zlib License (https://www.libsdl.org/license.php).
    - FFmpeg libraries (`avcodec`, `avformat`, `avutil`, `swresample`, bundled with scrcpy)
      and libusb-1.0 are licensed under the LGPL-2.1+ (see `tools/LICENSE.txt` / ffmpeg.org / libusb.info).
-   - APKEditor (`APKEditor.jar`, REAndroid/APKEditor) and uber-apk-signer
-     (`uber-apk-signer.jar`, patrickfav/uber-apk-signer) are licensed under the
-     Apache License 2.0.
-     Sources: https://github.com/REAndroid/APKEditor and https://github.com/patrickfav/uber-apk-signer
-   - Bundled portable Java runtime (`tools/jre/`, generated via `jlink` from
-     Eclipse Temurin / OpenJDK) is licensed under the GNU General Public License,
-     version 2, with the Classpath Exception (full legal notices inside
-     `tools/jre/legal/`). Source: https://adoptium.net/
 
 2. Ankama & DOFUS Touch Notice:
    - DTSync is an independent, community open-source hardware display and window

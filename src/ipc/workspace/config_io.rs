@@ -2,6 +2,12 @@ use crate::window;
 
 use super::super::{IpcContext, IpcMessage, UserEvent};
 
+fn truncate_chars(s: &mut String, max_chars: usize) {
+    if let Some((idx, _)) = s.char_indices().nth(max_chars) {
+        s.truncate(idx);
+    }
+}
+
 pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> bool {
     match action_norm {
         "get_custom_presets" => {
@@ -115,12 +121,13 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
             ctx.rt_handle.spawn(async move {
                 let bundle = serde_json::json!({
                     "app": "DTSync",
-                    "version": 1,
+                    "version": 2,
                     "settings": window::load_app_settings(),
                     "teams": window::team::load_teams(),
                     "presets": window::load_custom_presets(),
                     "aliases": window::load_account_aliases(),
                     "order": window::load_account_order(),
+                    "device_names": window::load_device_names(),
                 });
                 let default_name = format!(
                     "DTSync_Config_{}.json",
@@ -192,6 +199,21 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                     return;
                 };
 
+                let backup = serde_json::json!({
+                    "app": "DTSync",
+                    "version": 2,
+                    "settings": window::load_app_settings(),
+                    "teams": window::team::load_teams(),
+                    "presets": window::load_custom_presets(),
+                    "aliases": window::load_account_aliases(),
+                    "order": window::load_account_order(),
+                    "device_names": window::load_device_names(),
+                });
+                if let Ok(backup_json) = serde_json::to_string_pretty(&backup) {
+                    let backup_path = crate::storage::dtsync_config_path("avant-import.json", false);
+                    let _ = crate::storage::atomic_write_str(&backup_path, &backup_json);
+                }
+
                 if let Some(settings) = val.get("settings").and_then(|v| {
                     serde_json::from_value::<std::collections::HashMap<String, String>>(v.clone())
                         .ok()
@@ -212,7 +234,7 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                 }) {
                     let mut merged = window::team::load_teams();
                     for mut t in teams.into_iter().take(64) {
-                        t.name.truncate(80);
+                        truncate_chars(&mut t.name, 80);
                         t.members.truncate(16);
                         t.members.retain(|m| {
                             m.device_serial.is_empty()
@@ -248,13 +270,31 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                         .into_iter()
                         .take(64)
                         .map(|(k, mut v)| {
-                            v.truncate(64);
+                            truncate_chars(&mut v, 64);
                             (k, v)
                         })
                         .collect();
                     let _ = window::save_all_account_aliases(&bounded_aliases);
                     let all_aliases = window::load_account_aliases();
                     let _ = ctx_c.proxy.send_event(UserEvent::AccountAliases(all_aliases));
+                }
+                if let Some(names) = val.get("device_names").and_then(|v| {
+                    serde_json::from_value::<std::collections::HashMap<String, String>>(v.clone())
+                        .ok()
+                }) {
+                    let bounded_names: std::collections::HashMap<String, String> = names
+                        .into_iter()
+                        .take(64)
+                        .filter(|(k, _)| !k.trim().is_empty() && k.len() <= 128)
+                        .map(|(k, mut v)| {
+                            truncate_chars(&mut v, 64);
+                            (k, v)
+                        })
+                        .collect();
+                    if let Ok(json) = serde_json::to_string_pretty(&bounded_names) {
+                        let path = crate::storage::dtsync_config_path("device_names.json", false);
+                        let _ = crate::storage::atomic_write_str(&path, &json);
+                    }
                 }
                 if let Some(order) = val
                     .get("order")

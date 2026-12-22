@@ -17,12 +17,13 @@ export const AccountClassPicker: React.FC<AccountClassPickerProps> = ({
 }) => {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-class-picker]')) return;
+      const target = e.target as Node | null;
+      if (containerRef.current && target && containerRef.current.contains(target)) return;
       setIsOpen(false);
     };
     const onDocKey = (e: KeyboardEvent) => {
@@ -37,7 +38,7 @@ export const AccountClassPicker: React.FC<AccountClassPickerProps> = ({
   }, [isOpen]);
 
   return (
-    <div className="relative shrink-0" data-class-picker>
+    <div ref={containerRef} className="relative shrink-0" data-class-picker>
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}

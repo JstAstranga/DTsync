@@ -94,7 +94,7 @@
   --text-primary: #F1F5F9;
   --text-secondary: #BCC6D2;
   --text-muted: #8E9BA8;
-  --status-ok: #2EA043;
+  --status-ok: #4AC964;
 }
 
 [data-theme="tactical"] {
@@ -265,6 +265,7 @@
   --text-secondary: #D8DEE9;
   --text-muted: #BACADE;
   --status-ok: #A6D997;
+  --status-warn: #FBBF24;
   --status-err: #FCA5A5;
 }
 
@@ -308,6 +309,7 @@
   --text-secondary: #D6CEEA;
   --text-muted: #A4B0D6;
   --status-ok: #50FA7B;
+  --status-warn: #FCD34D;
   --status-err: #FF9494;
 }
 

@@ -51,7 +51,6 @@ export const FooterJournal: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return logs.filter((entry) => {
       if (filter !== 'all' && !entry.categories.includes(filter)) return false;
-      if (!technicalMode && entry.text.startsWith('[OAUTH]')) return false;
       if (q) {
         const translated = translateLogMessage(entry.text, lang, technicalMode).toLowerCase();
         if (
@@ -82,7 +81,16 @@ export const FooterJournal: React.FC = () => {
     el.scrollTop = el.scrollHeight;
   }, [visibleLogs, isLogsOpen]);
 
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
   const startResizeDrag = (clientY: number) => {
+    dragCleanupRef.current?.();
     draggingRef.current = true;
     startYRef.current = clientY;
     startHeightRef.current = logsHeight;
@@ -91,13 +99,15 @@ export const FooterJournal: React.FC = () => {
       const delta = startYRef.current - e.clientY;
       setLogsHeight(startHeightRef.current + delta);
     };
-    const onMouseUp = () => {
+    const cleanup = () => {
       draggingRef.current = false;
       window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mouseup', cleanup);
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('mouseup', cleanup);
   };
 
   const handleCopyLogs = async () => {

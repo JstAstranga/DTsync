@@ -3,6 +3,7 @@ import { useI18n } from '../I18nProvider';
 import { useDtsync, useDtsyncTelemetry } from '../../hooks/useDtsyncIpc';
 import {
   IconActivity,
+  IconBook,
   IconChevronDown,
   IconGrid,
   IconMonitor,
@@ -219,14 +220,6 @@ const DeviceCardHeader: React.FC<{
                   ? 'USB 3.0'
                   : 'USB 2.0'}
           </span>
-          {dev.oauth_active !== false && !dev.is_paused && (
-            <span
-              className="device-oauth-badge px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-muted)] shrink-0"
-              title={t('oauth_auto_title', 'Isolation Google/Ankama OAuth active pour les clones')}
-            >
-              {t('oauth_auto_badge', 'OAuth Auto')}
-            </span>
-          )}
         </div>
 
         <DeviceVitalsRow
@@ -282,6 +275,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
     toggleDeviceAutoConnect,
     resumeDevice,
     disconnectDevice,
+    openAccountGuideModal,
   } = useDtsync();
 
   const displayName = dev.custom_name || dev.model || dev.serial;
@@ -298,6 +292,9 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   const siblingReadyUids = sortedAccounts
     .filter((a) => a.state === 'Ready' || a.action_type === 'launch')
     .map((a) => a.user_id ?? (a.slot - 1) * 10);
+  const detectedNativeProfilesCount = sortedAccounts.filter(
+    (a) => a.state === 'Ready' || a.state === 'NeedInstall',
+  ).length;
 
   return (
     <section
@@ -421,6 +418,16 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
               />
             );
           })}
+          {detectedNativeProfilesCount < 3 && (
+            <button
+              type="button"
+              onClick={() => openAccountGuideModal('why')}
+              className="mt-0.5 py-1.5 px-2.5 rounded-lg text-[11.5px] font-medium bg-transparent hover:bg-[var(--bg-inset)] border border-dashed border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <IconBook size={12} />
+              <span>{t('btn_device_guide_official', '+ Guide multi-comptes officiel')}</span>
+            </button>
+          )}
         </div>
       )}
     </section>

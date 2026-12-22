@@ -263,18 +263,22 @@ impl AdbClient {
             }
         }
 
-        let post_statuses = self
-            .list_devices_and_statuses_tcp_or_fallback_async()
-            .await
-            .map(|(_, s)| s)
-            .unwrap_or_default();
-        let usb_targets: Vec<String> = post_statuses
-            .into_iter()
-            .filter(|(s, st)| st == "device" && Self::is_usb_serial(s))
-            .map(|(s, _)| s)
-            .collect();
-        if usb_targets.len() == 1 {
-            let _ = self.switch_device_to_usb_mode(&usb_targets[0]).await;
+        // Only force USB mode when no specific Wi-Fi endpoint was targeted, so disconnecting
+        // one Wi-Fi tablet never resets `adbd` on an unrelated USB-connected tablet.
+        if ep_trimmed.is_none() {
+            let post_statuses = self
+                .list_devices_and_statuses_tcp_or_fallback_async()
+                .await
+                .map(|(_, s)| s)
+                .unwrap_or_default();
+            let usb_targets: Vec<String> = post_statuses
+                .into_iter()
+                .filter(|(s, st)| st == "device" && Self::is_usb_serial(s))
+                .map(|(s, _)| s)
+                .collect();
+            if usb_targets.len() == 1 {
+                let _ = self.switch_device_to_usb_mode(&usb_targets[0]).await;
+            }
         }
 
         Ok(if combined.is_empty() {

@@ -2,6 +2,35 @@
 
 All notable changes to **DTSync** are documented in this file.
 
+## [Unreleased]
+
+### Fixed & Hardened
+- **Config Import UTF-8 Safety & Device Names Backup**: Replaced byte-index `String::truncate()` with character-safe `truncate_chars()` in `config_io.rs` (prevents instant-abort panics on accented team names or aliases), added `avant-import.json` backup before import, and included `device_names` in export/import bundles (`version: 2`).
+- **Updater Security**: Counted actual decompressed bytes instead of untrusted ZIP header sizes in `extract_zip_safe`, rejected symlink entries, verified redirect allowlist on `api.github.com`, and scoped WebView2 exit wait strictly to child processes of `$parentPid`.
+- **Storage Durability**: Added `File::create_new(true)` + `sync_all()` in `atomic_write_bytes` and removed the non-atomic `std::fs::write` fallback.
+- **ADB & Multi-Device Safety**: Routed remaining direct `adb.exe` spawns (`scrcpy/screen.rs`, `capture/mod.rs`, `ipc/devices/wifi_pairing.rs`) through companion SHA-256 verification and `ADB_LIBUSB=0`; added shell argument quoting and non-doubling timeout handling in `shell_with_tcp_addr_or_fallback`; stopped `disable_wifi_mode` from resetting unrelated USB tablets; targeted exact Wi-Fi serial in `toggle_wifi_mode`; emitted QR pairing timeout status after 120 s; checked all `all_statuses` entries for `unauthorized`; and switched `vitals` cache invalidation to per-serial.
+- **Audio, Recovery & Polling**: Added `WAVE_FORMAT_EXTENSIBLE` `SubFormat` + 24-bit/32-bit int PCM + `nBlockAlign` handling in `wasapi_audio.rs`; added `doze_added` ownership field and full duplicate-record clearing + error logging in `crash_recovery_journal.json`; added mirror unlock watcher generation guard; made `placement` debouncer restartable; split exit stop vs hardware-restore timeouts; added 12 s per-device poll timeout; purged >14-day Almanax cache at startup; avoided duplicate `pm list users` in `detect_accounts_detailed`; and switched Replay ring buffer to lazy allocation.
+- **Frontend Safety, UX & Accessibility**: Defaulted `applyAllDevices` to `false` to prevent accidental multi-device broadcasts; fixed fake "Device ready" message in USB guide modal when disconnected; stopped clearing unscoped alias/class fallbacks across devices; converted `setAccountClass` & `setTeamNote` to functional updaters; scoped `AccountClassPicker` outside-click close to its own container; stopped auto-refilling cleared Wi-Fi IP input; fixed `WifiManualLanTab` 390 px layout + numeric input hints; cleaned up `FooterJournal` resize listeners on unmount; fixed WCAG AA contrast on `slate`, `nord-frost`, and `dracula` status colors; and corrected `en.ts` Secure Folder descriptions.
+
+### Added
+- **Global Instant Replay Hotkey (`Ctrl+Shift+R`)**: Save the 30-second Instant Replay clip directly while playing.
+- **Localized Almanax Fetch Helper**: Added `fetch_day_html_async_lang(date, lang)` supporting `fr`/`en`/`es`.
+
+### Removed
+- **Complete APK Cloner, JRE & JAR Removal**: Removed the entire local APK cloner subsystem (`src/cloner/`), OAuth clone routing, `tools/APKEditor.jar`, `tools/uber-apk-signer.jar`, and the bundled portable `tools/jre/` mini-JRE. `package_dtsync.ps1` now explicitly purges stale `jre/`, `APKEditor.jar`, `uber-apk-signer.jar`, and pre-refactor `v1.0.2`-`v1.2.0` ZIPs before generating `tools/manifest.sha256` and fails the ZIP safety audit if any `.jar`, `jre/`, or `clone_keystore` entry is present.
+
+### Changed
+- **100% Official Native Multi-Profile Workflow**: DTSync now runs strictly the unmodified official Google Play Store `com.ankama.dofustouch` APK across native attached Android profiles (Main `User 0`, Island / Work Profile, OEM Dual App / App Cloner, Samsung Secure Folder `User 150`, and additional Android devices for 4+ accounts), with strict User 0 read-only protection.
+- **Built-In 5-Tab Setup Guide & Docs**: Replaced cloning flows with an in-app 5-tab official multi-profile setup guide and updated `README.md`, `README.en.md`, `docs/GUIDE_COMPLET_A_A_Z.md`, `docs/CGU_ANKAMA_ET_CONFORMITE.md`, `SECURITY.md`, `LICENSE`, `tools/README.md`, and Spec-Kit Constitution (`v2.0.0`) / Spec `004-native-multiprofile-no-cloner`.
+
+## [1.5.0] - 2026-12-12
+
+### Added & Changed
+- Native ADB TCP framing (`127.0.0.1:5037`) with `track-devices-l` push updates and Windows `ADB_LIBUSB=0` compatibility.
+- PC video capture 60 FPS via MediaFoundation + WASAPI AAC game audio + 30 s Instant Replay ring buffer.
+- Multi-monitor maximized main window placement persistence, fast clean exit, and explicit header update button.
+- Modular Rust IPC/scrcpy/window architecture and React hook extraction.
+
 ## [1.3.0] - 2026-12-04
 
 ### Fixed

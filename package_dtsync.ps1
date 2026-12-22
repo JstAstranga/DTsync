@@ -59,8 +59,6 @@ $requiredTools = @(
     "avutil-61.dll",
     "swresample-7.dll",
     "libusb-1.0.dll",
-    "APKEditor.jar",
-    "uber-apk-signer.jar",
     "LICENSE.txt"
 )
 
@@ -69,28 +67,6 @@ foreach ($toolFile in $requiredTools) {
     if (-not (Test-Path $p)) {
         throw "Missing required runtime tool in tools/: $toolFile"
     }
-}
-
-$jreSrc = Join-Path $toolsSrc "jre"
-$jreJavaExe = Join-Path $jreSrc "bin\java.exe"
-$jreKeytoolExe = Join-Path $jreSrc "bin\keytool.exe"
-if (-not (Test-Path $jreJavaExe)) {
-    $jlinkCmd = Get-Command "jlink.exe" -ErrorAction SilentlyContinue
-    if (-not $jlinkCmd) {
-        throw "Missing bundled mini-JRE at $jreJavaExe and jlink.exe was not found on PATH."
-    }
-    Write-Host "Generating lightweight portable JRE at $jreSrc via jlink..."
-    if (Test-Path $jreSrc) { Remove-Item $jreSrc -Recurse -Force }
-    & $jlinkCmd.Source `
-        --add-modules "java.base,java.desktop,java.logging,java.xml,jdk.crypto.ec" `
-        --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
-        --output $jreSrc
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $jreJavaExe)) {
-        throw "Failed to generate portable JRE via jlink"
-    }
-}
-if (-not (Test-Path $jreKeytoolExe)) {
-    throw "Missing required portable keytool at $jreKeytoolExe"
 }
 
 function Write-ToolsManifest {
@@ -119,6 +95,10 @@ $stalePaths = @(
     (Join-Path $dist "DTSync-V1.0 Portable.zip"),
     (Join-Path $dist "DTSync-Portable-v1.0.zip"),
     (Join-Path $dist "DTSync-Portable-v1.0.1.zip"),
+    (Join-Path $dist "DTSync-Portable-v1.0.2.zip"),
+    (Join-Path $dist "DTSync-Portable-v1.0.3.zip"),
+    (Join-Path $dist "DTSync-Portable-v1.1.0.zip"),
+    (Join-Path $dist "DTSync-Portable-v1.2.0.zip"),
     (Join-Path $dist "DTSync-Portable-v0.1.0.zip"),
     (Join-Path $dist "DTSync-Portable-v1.3.0.zip"),
     (Join-Path $dist "DTSync-Portable-v1.4.0.zip")
@@ -141,24 +121,35 @@ Compatibilite : PC Windows 10 / 11 (64-bit) + Android uniquement
    - Sur votre appareil Android : activez le "Debogage USB" dans
      Parametres > A propos > appuyez 7 fois sur Numero de version >
      Options pour les developpeurs > Debogage USB.
-   - Pour le clonage en 1 clic ("Preparer (1 clic)") sur Compte 2/3/4 :
-     le mini-moteur Java portable est deja inclus dans tools\jre (rien a installer).
+   - Installez l'application officielle DOFUS Touch depuis le Google
+     Play Store sur votre appareil (aucune modification d'APK, aucun
+     moteur Java requis).
 
-2. DEMARRAGE RAPIDE :
+2. MULTI-COMPTES 100% OFFICIELS (PROFILS NATIFS ANDROID) :
+   - Compte 1 : Profil Principal (User 0, Play Store officiel).
+   - Compte 2 : Island / Profil Pro (profil professionnel Android).
+   - Compte 3 : Clone integre / Dual App constructeur (Xiaomi, OnePlus,
+     OPPO, Honor, Samsung) ou Dossier Securise Samsung (User 150).
+   - 4+ comptes : branchez un 2e appareil Android (USB ou Wi-Fi) et
+     gerez toute votre flotte depuis le meme tableau de bord.
+   - Cliquez sur "Guide comptes" dans DTSync pour le tutoriel pas a pas.
+
+3. DEMARRAGE RAPIDE :
    - Gardez le dossier "tools" a cote de "DTSync.exe".
    - Lancez "DTSync.exe".
    - Branchez votre appareil en USB (acceptez l'autorisation a l'ecran)
      ou connectez-le sans fil via "Connecter via Wi-Fi" (QR Code / USB).
-   - Cliquez sur "Preparer (1 clic)" pour isoler vos comptes additionnels,
-     puis sur "Lancer Tous les Comptes".
+   - DTSync detecte automatiquement vos profils Android officiels :
+     cliquez sur "Lancer Tous les Comptes".
 
-3. RACCOURCIS CLAVIER & SOURIS :
+4. RACCOURCIS CLAVIER & SOURIS :
    - Touche carre (²) / boutons lateraux souris : compte suivant / precedent
    - F1 - F8 : focus direct sur chaque compte pret (personnalisable)
    - Alt + O : eteindre / rallumer l'ecran physique de la tablette
 
-4. CHARTE FAIR-PLAY :
-   - 100% materiel Android reel, zero emulateur, zero bot, zero macro.
+5. CHARTE FAIR-PLAY :
+   - 100% materiel Android reel, 100% APK officiel Play Store intact.
+   - Zero emulateur, zero bot, zero macro, zero clonage d'APK.
    - 1 clic / 1 touche = 1 action humaine sur une seule fenetre active.
 =====================================================================
 "@
@@ -179,7 +170,6 @@ if (Test-Path $iconSrc) {
 foreach ($toolFile in $requiredTools) {
     Copy-Item (Join-Path $toolsSrc $toolFile) (Join-Path $stagingTools $toolFile) -Force
 }
-Copy-Item $jreSrc (Join-Path $stagingTools "jre") -Recurse -Force
 $toolsReadme = Join-Path $toolsSrc "README.md"
 if (Test-Path $toolsReadme) {
     Copy-Item $toolsReadme (Join-Path $stagingTools "README.md") -Force
@@ -238,21 +228,11 @@ foreach ($toolFile in $requiredTools) {
         Copy-Item $srcTool $dstTool -Force
     }
 }
-$portableJre = Join-Path $portableTools "jre"
-$portableJreExe = Join-Path $portableJre "bin\java.exe"
-$needsJreSync = (-not (Test-Path $portableJreExe))
-if (-not $needsJreSync) {
-    $srcRel = Join-Path $jreSrc "release"
-    $dstRel = Join-Path $portableJre "release"
-    if ((Test-Path $srcRel) -and (Test-Path $dstRel)) {
-        $needsJreSync = ((Get-FileHash $srcRel -Algorithm SHA256).Hash -ne (Get-FileHash $dstRel -Algorithm SHA256).Hash)
-    } else {
-        $needsJreSync = $true
+foreach ($obsoleteTool in @("jre", "APKEditor.jar", "uber-apk-signer.jar")) {
+    $obsoletePath = Join-Path $portableTools $obsoleteTool
+    if (Test-Path $obsoletePath) {
+        Remove-Item $obsoletePath -Recurse -Force -ErrorAction SilentlyContinue
     }
-}
-if ($needsJreSync) {
-    if (Test-Path $portableJre) { Remove-Item $portableJre -Recurse -Force -ErrorAction SilentlyContinue }
-    Copy-Item $jreSrc $portableJre -Recurse -Force
 }
 if (Test-Path $toolsReadme) {
     Copy-Item $toolsReadme (Join-Path $portableTools "README.md") -Force
@@ -267,13 +247,13 @@ Write-Host "Compressing clean ZIP archive ($zipPath)..."
 Compress-Archive -Path "$staging\*" -DestinationPath $zipPath -CompressionLevel Optimal
 Remove-Item $staging -Recurse -Force
 
-# Self-verify ZIP contains zero APKs, zero runtime cache, and zero WebView2 data
+# Self-verify ZIP contains zero APKs, zero JAR/JRE/keystore files, zero runtime cache, and zero WebView2 data
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipReader = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
     $entries = $zipReader.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }
     $forbiddenEntries = $entries | Where-Object {
-        $_ -ne 'tools/manifest.sha256' -and $_ -match '(?i)(\.apk$|\.apks$|\.aab$|\.xapk$|\.WebView2/|cache/|/logs/|\.log$)'
+        $_ -ne 'tools/manifest.sha256' -and $_ -match '(?i)(\.apk$|\.apks$|\.aab$|\.xapk$|\.jar$|(^|/)jre/|clone_keystore|\.WebView2/|cache/|/logs/|\.log$)'
     }
     if ($forbiddenEntries) {
         throw "Packaging safety check FAILED: forbidden files found in ZIP: $($forbiddenEntries -join ', ')"
@@ -281,7 +261,7 @@ try {
     if (-not ($entries -contains 'tools/manifest.sha256')) {
         throw "Packaging safety check FAILED: tools/manifest.sha256 missing from ZIP"
     }
-    Write-Host "Safety audit PASSED: $($entries.Count) entries, tools/manifest.sha256 verified, 0 APK/cache/WebView2 files."
+    Write-Host "Safety audit PASSED: $($entries.Count) entries, tools/manifest.sha256 verified, 0 APK/JAR/JRE/cache/WebView2 files."
 } finally {
     $zipReader.Dispose()
 }

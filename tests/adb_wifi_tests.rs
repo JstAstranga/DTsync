@@ -496,11 +496,18 @@ Users:
     assert_eq!(detected[1].user_id, Some(10));
     assert_eq!(detected[1].state, AccountDetectionState::Ready);
 
-    // Slot 3: Clone -> MUST be User 13 (Real clone profile), NOT User 11 (Dead second space)
+    // Slot 3: Clone -> MUST be User 13 (Real dual app profile), NOT User 11 (Dead second space)
     assert_eq!(detected[2].slot, 3);
     assert_eq!(detected[2].user_id, Some(13));
     assert_eq!(detected[2].state, AccountDetectionState::Ready);
     assert_eq!(detected[2].action_type, "launch");
+
+    // Slot 4: Samsung Secure Folder -> User 150
+    assert_eq!(detected[3].slot, 4);
+    assert_eq!(detected[3].user_id, Some(150));
+    assert_eq!(detected[3].state, AccountDetectionState::Ready);
+    assert_eq!(detected[3].action_type, "launch");
+    assert_eq!(detected[3].profile_name, "Dossier Sécurisé");
 }
 
 #[tokio::test]
@@ -531,16 +538,20 @@ Users:
     let installed = vec![0];
     let detected = classify_detected_accounts(pm_out, &installed, "Xiaomi");
 
-    assert_eq!(detected.len(), 4);
+    // Xiaomi has no Secure Folder -> 3 native slots emitted
+    assert_eq!(detected.len(), 3);
     // Slot 1: User 0 -> Ready
     assert_eq!(detected[0].slot, 1);
     assert_eq!(detected[0].state, AccountDetectionState::Ready);
+    assert_eq!(detected[0].profile_name, "Principal");
 
-    // Slot 2: Clone 1 absent -> NeedInstall (1-click clone)
+    // Slot 2: Island / Work Profile absent -> ProfileMissing (guide_island)
     assert_eq!(detected[1].slot, 2);
-    assert_eq!(detected[1].state, AccountDetectionState::NeedInstall);
-    assert_eq!(detected[1].action_type, "clone");
-    assert!(detected[1].can_auto_install);
+    assert_eq!(detected[1].state, AccountDetectionState::ProfileMissing);
+    assert_eq!(detected[1].user_id, None);
+    assert_eq!(detected[1].action_type, "guide_island");
+    assert_eq!(detected[1].status_badge, "Non configuré");
+    assert!(!detected[1].can_auto_install);
 
     // Slot 3: Xiaomi User 999 present, game not installed -> NeedInstall (1-click auto install)
     assert_eq!(detected[2].slot, 3);
@@ -548,10 +559,11 @@ Users:
     assert_eq!(detected[2].user_id, Some(999));
     assert!(detected[2].can_auto_install);
     assert_eq!(detected[2].action_type, "install");
+    assert_eq!(detected[2].status_badge, "À activer");
 }
 
 #[test]
-fn test_classify_detected_accounts_samsung_phone_no_clone() {
+fn test_classify_detected_accounts_samsung_only_user0_emits_4_slots_with_guides() {
     use dtsync::adb::users::{classify_detected_accounts, AccountDetectionState};
 
     let pm_out = r#"
@@ -564,15 +576,27 @@ Users:
     assert_eq!(detected.len(), 4);
     // Slot 1: Ready
     assert_eq!(detected[0].state, AccountDetectionState::Ready);
-    // Slot 2: Clone 1 ready to be cloned via 1-click PC
-    assert_eq!(detected[1].state, AccountDetectionState::NeedInstall);
-    assert_eq!(detected[1].action_type, "clone");
-    assert!(detected[1].can_auto_install);
-    // Slot 3: Clone 2 ready to be cloned via 1-click PC
-    assert_eq!(detected[2].state, AccountDetectionState::NeedInstall);
-    assert_eq!(detected[2].status_badge, "À cloner");
-    assert_eq!(detected[2].action_type, "clone");
-    assert!(detected[2].can_auto_install);
+    assert_eq!(detected[0].action_type, "launch");
+    // Slot 2: Island / Profil Pro missing -> ProfileMissing + guide_island
+    assert_eq!(detected[1].state, AccountDetectionState::ProfileMissing);
+    assert_eq!(detected[1].user_id, None);
+    assert_eq!(detected[1].status_badge, "Non configuré");
+    assert_eq!(detected[1].action_type, "guide_island");
+    assert!(!detected[1].can_auto_install);
+    // Slot 3: Dual App missing -> ProfileMissing + guide_dual
+    assert_eq!(detected[2].state, AccountDetectionState::ProfileMissing);
+    assert_eq!(detected[2].user_id, None);
+    assert_eq!(detected[2].status_badge, "Non configuré");
+    assert_eq!(detected[2].action_type, "guide_dual");
+    assert!(!detected[2].can_auto_install);
+    // Slot 4: Samsung Secure Folder missing -> ProfileMissing + guide_secure
+    assert_eq!(detected[3].slot, 4);
+    assert_eq!(detected[3].state, AccountDetectionState::ProfileMissing);
+    assert_eq!(detected[3].user_id, None);
+    assert_eq!(detected[3].profile_name, "Dossier Sécurisé");
+    assert_eq!(detected[3].status_badge, "Non configuré");
+    assert_eq!(detected[3].action_type, "guide_secure");
+    assert!(!detected[3].can_auto_install);
 }
 
 #[test]
@@ -587,13 +611,19 @@ Users:
     let installed = vec![0];
     let detected = classify_detected_accounts(pm_out, &installed, "Google");
 
-    assert_eq!(detected.len(), 4);
+    // Non-Samsung without Secure Folder emits 3 slots
+    assert_eq!(detected.len(), 3);
     // Slot 2: Island present, Dofus not installed -> NeedInstall (1-click auto install)
     assert_eq!(detected[1].slot, 2);
     assert_eq!(detected[1].state, AccountDetectionState::NeedInstall);
     assert_eq!(detected[1].user_id, Some(10));
     assert!(detected[1].can_auto_install);
     assert_eq!(detected[1].action_type, "install");
+    assert_eq!(detected[1].status_badge, "À activer");
+    // Slot 3: Dual App absent -> ProfileMissing
+    assert_eq!(detected[2].slot, 3);
+    assert_eq!(detected[2].state, AccountDetectionState::ProfileMissing);
+    assert_eq!(detected[2].action_type, "guide_dual");
 }
 
 #[test]
@@ -1090,38 +1120,45 @@ Users:
 }
 
 #[test]
-fn test_cloned_packages_detection_slot2_and_slot3() {
-    use dtsync::adb::users::{classify_detected_accounts_with_clones, AccountDetectionState};
+fn test_secure_folder_locked_vs_running_and_dual_messenger_uid95() {
+    use dtsync::adb::users::{classify_detected_accounts, AccountDetectionState};
 
-    let pm_out = r#"
+    // 1. Samsung Secure Folder present but locked (not running), Dual Messenger User 95 installed
+    let pm_locked = r#"
 Users:
-    UserInfo{0:Owner:13} running
+    UserInfo{0:Owner:4c13} running
+    UserInfo{95:Dual Messenger:1010} running
+    UserInfo{150:Dossier sécurisé:61010}
 "#;
-    let installed_uids = vec![0];
-    let installed_packages = vec![
-        "com.ankama.dofustouch".to_string(),
-        "com.ankama.dofustouch.dtsync1".to_string(),
-    ];
-
-    let detected = classify_detected_accounts_with_clones(pm_out, &installed_uids, &installed_packages, "Samsung");
-
+    let detected = classify_detected_accounts(pm_locked, &[0, 95, 150], "Samsung");
     assert_eq!(detected.len(), 4);
-    // Slot 1: Principal -> Ready
-    assert_eq!(detected[0].slot, 1);
     assert_eq!(detected[0].state, AccountDetectionState::Ready);
+    assert_eq!(detected[1].state, AccountDetectionState::ProfileMissing);
+    assert_eq!(detected[1].action_type, "guide_island");
+    assert_eq!(detected[2].state, AccountDetectionState::Ready);
+    assert_eq!(detected[2].user_id, Some(95));
+    assert_eq!(detected[2].action_type, "launch");
+    assert_eq!(detected[3].slot, 4);
+    assert_eq!(detected[3].state, AccountDetectionState::Ready);
+    assert_eq!(detected[3].user_id, Some(150));
+    assert!(
+        detected[3].kind_desc.contains("Déverrouiller"),
+        "Locked Secure Folder must hint user to unlock on device: {}",
+        detected[3].kind_desc
+    );
 
-    // Slot 2: com.ankama.dofustouch.dtsync1 -> Ready
-    assert_eq!(detected[1].slot, 2);
-    assert_eq!(detected[1].state, AccountDetectionState::Ready);
-    assert_eq!(detected[1].action_type, "launch");
-    assert_eq!(detected[1].display_name, "Compte 2");
+    // 2. Secure Folder detected but game not installed -> NeedInstall
+    let detected_need = classify_detected_accounts(pm_locked, &[0], "Samsung");
+    assert_eq!(detected_need[3].state, AccountDetectionState::NeedInstall);
+    assert_eq!(detected_need[3].user_id, Some(150));
+    assert_eq!(detected_need[3].action_type, "install");
+    assert!(detected_need[3].can_auto_install);
 
-    // Slot 3: Clone 2 absent -> NeedInstall ("À cloner")
-    assert_eq!(detected[2].slot, 3);
-    assert_eq!(detected[2].state, AccountDetectionState::NeedInstall);
-    assert!(detected[2].can_auto_install);
-    assert_eq!(detected[2].action_type, "clone");
-    assert_eq!(detected[2].status_badge, "À cloner");
+    // 3. Official game not installed on User 0 -> NotInstalled + playstore
+    let detected_none = classify_detected_accounts(pm_locked, &[], "Samsung");
+    assert_eq!(detected_none[0].state, AccountDetectionState::NotInstalled);
+    assert_eq!(detected_none[0].action_type, "playstore");
+    assert_eq!(detected_none[0].status_badge, "Non installé");
 }
 
 #[test]
@@ -1207,21 +1244,27 @@ fn test_saved_devices_deduplicate_transient_wifi_port_hw_serial() {
     assert_eq!(deduped[0].hw_serial, "", "Transient ip:port must not remain stored as hw_serial");
 }
 
-#[test]
-fn test_delete_clone_safety_never_wipes_official_user0_app() {
-    use dtsync::adb::packages::should_allow_bare_uninstall_fallback;
+#[tokio::test]
+async fn test_uninstall_profile_safety_never_wipes_official_user0_app() {
+    use dtsync::adb::AdbClient;
     use dtsync::ipc::accounts::should_uninstall_profile_main_package;
-
-    assert!(!should_allow_bare_uninstall_fallback(0, "com.ankama.dofustouch"));
-    assert!(!should_allow_bare_uninstall_fallback(2, "com.ankama.dofustouch"));
-    assert!(!should_allow_bare_uninstall_fallback(10, "com.ankama.dofustouch"));
-    assert!(should_allow_bare_uninstall_fallback(0, "com.ankama.dofustouc1"));
 
     assert!(!should_uninstall_profile_main_package(0));
     assert!(!should_uninstall_profile_main_package(2));
-    assert!(!should_uninstall_profile_main_package(4));
+    assert!(!should_uninstall_profile_main_package(9));
     assert!(should_uninstall_profile_main_package(10));
     assert!(should_uninstall_profile_main_package(13));
+    assert!(should_uninstall_profile_main_package(150));
+    assert!(should_uninstall_profile_main_package(999));
+
+    let adb = AdbClient {
+        adb_path: std::path::PathBuf::from("nonexistent_adb_safety_test.exe"),
+    };
+    let err = adb
+        .uninstall_package("SER_TEST", 0, "com.ankama.dofustouch")
+        .await
+        .expect_err("uninstall_package must refuse User 0 official com.ankama.dofustouch");
+    assert!(err.to_string().contains("User 0"));
 }
 
 #[test]
@@ -1280,24 +1323,25 @@ fn test_parse_devices_list_retains_secondary_tls_mdns_and_dedups_matching_tcp() 
 }
 
 #[test]
-fn test_xiaomi_second_space_users_excluded_even_without_full_flag() {
-    use dtsync::adb::users::classify_detected_accounts_with_clones;
+fn test_xiaomi_second_space_and_guest_users_excluded_even_without_full_flag() {
+    use dtsync::adb::users::classify_detected_accounts;
 
     let pm_out = "\
         Users:\n\
         \tUserInfo{0:Propriétaire:4c13} running\n\
         \tUserInfo{11:Second space:10}\n\
-        \tUserInfo{12:Second space clone:10}\n\
+        \tUserInfo{12:Espace secondaire:10}\n\
+        \tUserInfo{14:Guest:10}\n\
+        \tUserInfo{15:Invité:10}\n\
+        \tUserInfo{16:Full Extra:410}\n\
         \tUserInfo{999:DualApp:1010} running\n";
-    let detected = classify_detected_accounts_with_clones(
-        pm_out,
-        &[0],
-        &["com.ankama.dofustouch".to_string()],
-        "Xiaomi",
-    );
+    let detected = classify_detected_accounts(pm_out, &[0], "Xiaomi");
     for acc in &detected {
         assert_ne!(acc.user_id, Some(11), "Second Space 11 must never be offered");
         assert_ne!(acc.user_id, Some(12), "Second Space 12 must never be offered");
+        assert_ne!(acc.user_id, Some(14), "Guest 14 must never be offered");
+        assert_ne!(acc.user_id, Some(15), "Invité 15 must never be offered");
+        assert_ne!(acc.user_id, Some(16), "FLAG_FULL user 16 must never be offered");
     }
     assert!(detected.iter().any(|a| a.user_id == Some(999)));
 }
@@ -1542,18 +1586,18 @@ fn test_v131_ram_hygiene_and_bypass_charging_parsers() {
     assert_eq!(free_mb, 4096);
     assert_eq!(total_mb, 11544);
 
-    // 3. Running Dofus Touch process parser extracts (user_id, package_name) across profiles & clones
+    // 3. Running Dofus Touch process parser extracts (user_id, package_name) across native profiles
     let ps = "\
         u0_a312      12345 1000 123456 65432 0 0 S com.ankama.dofustouch\n\
-        u0_a315      12346 1000 123456 65432 0 0 S com.ankama.dofustouc1\n\
         u10_a312     12347 1000 123456 65432 0 0 S com.ankama.dofustouch:push\n\
+        u13_a312     12346 1000 123456 65432 0 0 S com.ankama.dofustouch\n\
         u150_a312    12348 1000 123456 65432 0 0 S com.ankama.dofustouch\n\
         u999_a312    12349 1000 123456 65432 0 0 S com.ankama.dofustouch\n\
         u0_a100      12350 1000 123456 65432 0 0 S com.android.systemui\n";
     let running = parse_running_dofus_processes(ps);
     assert!(running.contains(&(0, "com.ankama.dofustouch".to_string())));
-    assert!(running.contains(&(0, "com.ankama.dofustouc1".to_string())));
     assert!(running.contains(&(10, "com.ankama.dofustouch".to_string())));
+    assert!(running.contains(&(13, "com.ankama.dofustouch".to_string())));
     assert!(running.contains(&(150, "com.ankama.dofustouch".to_string())));
     assert!(running.contains(&(999, "com.ankama.dofustouch".to_string())));
     assert!(
@@ -2029,5 +2073,73 @@ async fn test_track_devices_l_cancels_promptly_while_idle_on_rx_drop_or_stop() {
         .unwrap();
     assert!(res2.is_ok());
 
+    srv.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_uninstall_package_guards_user0_official_and_invalid_packages() {
+    use dtsync::adb::AdbClient;
+
+    let adb = AdbClient {
+        adb_path: std::path::PathBuf::from("nonexistent_adb_should_not_spawn.exe"),
+    };
+
+    assert!(adb
+        .uninstall_package("TAB_GUARD", 0, "com.ankama.dofustouch")
+        .await
+        .is_err());
+    assert!(adb
+        .uninstall_package("TAB_GUARD", 0, "COM.ANKAMA.DOFUSTOUCH")
+        .await
+        .is_err());
+    assert!(adb
+        .uninstall_package("TAB_GUARD", 10, "")
+        .await
+        .is_err());
+    assert!(adb
+        .uninstall_package("TAB_GUARD", 10, "com.evil;id")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn test_tcp_shell_preserves_batched_vitals_script_unquoted() {
+    use dtsync::adb::AdbClient;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+
+    let script = "BAT=$(cat /sys/class/power_supply/battery/capacity); echo \"SYSFS_BAT:$BAT\"";
+    let expected_wire = format!("shell:{}", script);
+    let expected_wire_c = expected_wire.clone();
+
+    let srv = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut len_buf = [0u8; 4];
+        sock.read_exact(&mut len_buf).await.unwrap();
+        let l1 = usize::from_str_radix(std::str::from_utf8(&len_buf).unwrap(), 16).unwrap();
+        let mut p1 = vec![0u8; l1];
+        sock.read_exact(&mut p1).await.unwrap();
+        assert_eq!(std::str::from_utf8(&p1).unwrap(), "host:transport:TAB_VIT");
+        sock.write_all(b"OKAY").await.unwrap();
+
+        sock.read_exact(&mut len_buf).await.unwrap();
+        let l2 = usize::from_str_radix(std::str::from_utf8(&len_buf).unwrap(), 16).unwrap();
+        let mut p2 = vec![0u8; l2];
+        sock.read_exact(&mut p2).await.unwrap();
+        assert_eq!(std::str::from_utf8(&p2).unwrap(), expected_wire_c);
+        sock.write_all(b"OKAYSYSFS_BAT:85\n").await.unwrap();
+    });
+
+    let adb = AdbClient {
+        adb_path: std::path::PathBuf::from("nonexistent_adb_should_not_spawn.exe"),
+    };
+    let out = adb
+        .shell_with_tcp_addr_or_fallback(&addr.to_string(), "TAB_VIT", &[script])
+        .await
+        .expect("batched shell script must execute unquoted over TCP");
+    assert_eq!(out.trim(), "SYSFS_BAT:85");
     srv.await.unwrap();
 }

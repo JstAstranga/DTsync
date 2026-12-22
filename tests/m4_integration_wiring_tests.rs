@@ -110,11 +110,14 @@ fn m4_main_rs_eval_js_hardening_startup_buffer_and_single_instance_guard() {
 fn m4_ipc_ui_ready_tools_resolution_and_capture_error_propagation() {
     let ipc_mod = include_str!("../src/ipc/mod.rs");
     let ipc_capture = include_str!("../src/ipc/capture.rs");
+    let scrcpy_mod = include_str!("../src/scrcpy/mod.rs");
+    let adb_discovery = include_str!("../src/adb/discovery.rs");
     let hook_ts = include_str!("../frontend/src/hooks/useDtsyncIpc.ts");
 
     assert!(ipc_mod.contains("UiReady,"));
     assert!(ipc_mod.contains("action_norm == \"ui_ready\""));
-    assert!(ipc_mod.contains("crate::storage::resolve_exe_tools_dir()"));
+    assert!(scrcpy_mod.contains("crate::storage::resolve_exe_tools_dir()"));
+    assert!(adb_discovery.contains("crate::storage::resolve_exe_tools_dir()"));
     assert!(
         !ipc_mod.contains("std::path::PathBuf::from(\"tools\")"),
         "ipc/mod.rs must never fall back to ambient cwd/tools"
@@ -300,8 +303,11 @@ fn m4_frontend_video_only_notices_and_zero_em_dash_invariant() {
         ("src/ipc/mod.rs", include_str!("../src/ipc/mod.rs")),
         ("src/ipc/accounts/mod.rs", include_str!("../src/ipc/accounts/mod.rs")),
         ("src/ipc/accounts/launch.rs", include_str!("../src/ipc/accounts/launch.rs")),
-        ("src/ipc/accounts/clones.rs", include_str!("../src/ipc/accounts/clones.rs")),
+        ("src/ipc/accounts/profiles.rs", include_str!("../src/ipc/accounts/profiles.rs")),
         ("src/ipc/accounts/teams.rs", include_str!("../src/ipc/accounts/teams.rs")),
+        ("src/adb/users.rs", include_str!("../src/adb/users.rs")),
+        ("src/adb/packages.rs", include_str!("../src/adb/packages.rs")),
+        ("src/adb/recovery.rs", include_str!("../src/adb/recovery.rs")),
         ("src/ipc/devices/mod.rs", include_str!("../src/ipc/devices/mod.rs")),
         ("src/ipc/devices/power_display.rs", include_str!("../src/ipc/devices/power_display.rs")),
         ("src/ipc/devices/lifecycle.rs", include_str!("../src/ipc/devices/lifecycle.rs")),
@@ -410,13 +416,12 @@ fn m4_phase_b_ipc_actions_and_all_userevent_bridges_wired() {
     assert!(fe_info_modals.contains("btn-download-update"));
     assert!(fe_info_modals.contains("btn-install-update"));
 
-    // 4. set_account_class contract (clears both scoped serial:uid and legacy uid)
+    // 4. set_account_class contract (clears only scoped serial:uid so other devices keep legacy fallback)
     assert!(accounts_mod.contains("\"set_account_class\""));
     assert!(accounts_mod.contains("class_map.remove(&key)"));
-    assert!(accounts_mod.contains("class_map.remove(&uid.to_string())"));
     assert!(fe_teams_planner.contains("postIpcAction('set_account_class'"));
     assert!(fe_teams_planner.contains("delete next[scopedKey]"));
-    assert!(fe_teams_planner.contains("delete next[String(uid)]"));
+    assert!(!fe_teams_planner.contains("delete next[String(uid)]"));
 
     // 5. All UserEvent window.* bridge callbacks in event_loop.rs exist in frontend bridge hooks
     let combined_fe_bridge = format!("{}\n{}", fe_bridge_handlers, fe_use_bridge);
@@ -448,4 +453,30 @@ fn m4_phase_b_ipc_actions_and_all_userevent_bridges_wired() {
         assert!(ipc_mod.contains(variant), "src/ipc/mod.rs missing {}", ev);
         assert!(event_loop_rs.contains(ev), "src/event_loop.rs missing {}", ev);
     }
+}
+
+#[test]
+fn m4_adb_uses_windows_native_winusb_and_manual_refresh_usb_recovery_is_guarded() {
+    let adb_mod = include_str!("../src/adb/mod.rs");
+    let lifecycle_src = include_str!("../src/ipc/devices/lifecycle.rs");
+
+    assert_eq!(
+        adb_mod.matches("cmd.env(\"ADB_LIBUSB\", \"0\")").count(),
+        2,
+        "Both configure_adb_tokio_cmd and configure_adb_sync_cmd must set ADB_LIBUSB=0 on Windows"
+    );
+
+    let guard_pos = lifecycle_src
+        .find("!scrcpy_ref.has_any_active_instance()")
+        .expect("manual refresh USB restart must check no active scrcpy instance");
+    let mirror_pos = lifecycle_src
+        .find("!scrcpy_ref.is_mirror_active()")
+        .expect("manual refresh USB restart must check no active mirror");
+    let restart_pos = lifecycle_src
+        .find("adb_ref.restart_adb_server_async().await")
+        .expect("manual refresh_devices must support guarded restart_adb_server_async fallback");
+    assert!(
+        guard_pos < restart_pos && mirror_pos < restart_pos,
+        "restart_adb_server_async in manual refresh must be gated on zero active instances or mirror"
+    );
 }

@@ -23,21 +23,11 @@ fn m5_probe1_journal_out_of_order_dual_key_merge_and_corrupt_variants() {
     // Out-of-order registration:
     // 1. hw_id linked to Wi-Fi first
     recovery::register_device_identity(hw, wifi);
-    // 2. USB endpoint records stay_on + play_protect BEFORE USB is linked to hw_id
+    // 2. USB endpoint records stay_on BEFORE USB is linked to hw_id
     recovery::record_stay_on(usb, "7");
-    recovery::record_play_protect(usb, Some("1"), Some("0"));
-    // 3. Wi-Fi endpoint records auto_dnd + bypass + oauth + learned_mode
+    // 3. Wi-Fi endpoint records auto_dnd + bypass + learned_mode
     recovery::record_auto_dnd(wifi, "3", "0");
     recovery::record_bypass_charging(wifi, "0");
-    recovery::record_oauth_packages(
-        wifi,
-        &[
-            "com.ankama.dofustouch".to_string(),
-            "com.ankama.dofustouc1".to_string(),
-            "com.evil;id".to_string(),
-            "com..bad".to_string(),
-        ],
-    );
     recovery::set_learned_prev_protect_mode(usb, "3");
 
     // 4. Now link USB to hw_id -> must merge BOTH records without losing any field
@@ -52,27 +42,16 @@ fn m5_probe1_journal_out_of_order_dual_key_merge_and_corrupt_variants() {
     assert_eq!(rec.stay_on_prev.as_deref(), Some("7"));
     assert_eq!(rec.auto_dnd_prev, Some(("3".to_string(), "0".to_string())));
     assert_eq!(rec.bypass_charging_prev.as_deref(), Some("0"));
-    assert_eq!(
-        rec.oauth_packages,
-        vec![
-            "com.ankama.dofustouch".to_string(),
-            "com.ankama.dofustouc1".to_string(),
-        ]
-    );
     assert_eq!(rec.learned_prev_protect_mode.as_deref(), Some("3"));
 
     // Clear all fields via mixed aliases
     recovery::clear_stay_on(wifi);
     recovery::clear_auto_dnd(usb);
     recovery::clear_bypass_charging(hw);
-    recovery::clear_play_protect(usb);
-    recovery::clear_oauth_packages(wifi);
     recovery::clear_learned_prev_protect_mode(hw);
     assert_eq!(recovery::get_stay_on(hw), None);
     assert_eq!(recovery::get_auto_dnd(hw), None);
     assert_eq!(recovery::get_bypass_charging(hw), None);
-    assert_eq!(recovery::get_play_protect(hw), None);
-    assert!(recovery::get_oauth_packages(hw).is_empty());
     assert_eq!(recovery::get_learned_prev_protect_mode(hw), None);
 
     // Corrupted JSON variants: truncated, wrong type, empty string
@@ -102,8 +81,6 @@ fn m5_probe1_partial_adb_failure_retains_all_pending_recovery_flags() {
     recovery::record_stay_on(ser, "3");
     recovery::record_auto_dnd(ser, "2", "0");
     recovery::record_bypass_charging(ser, "0");
-    recovery::record_play_protect(ser, Some("1"), Some("0"));
-    recovery::record_oauth_packages(ser, &["com.ankama.dofustouch".to_string()]);
 
     let failing_adb = AdbClient {
         adb_path: PathBuf::from("nonexistent_adb_challenger_m5.exe"),
@@ -117,19 +94,12 @@ fn m5_probe1_partial_adb_failure_retains_all_pending_recovery_flags() {
         assert!(!dtsync::scrcpy::screen::recover_pending_session_cleanup(&failing_adb, ser).await);
         assert!(!failing_adb.restore_tablet_dnd_if_saved(ser).await);
         assert!(!failing_adb.restore_bypass_charging_if_saved(ser).await);
-        assert!(!failing_adb.recover_pending_play_protect(ser).await);
-        assert!(failing_adb.recover_pending_oauth(ser).await.is_empty());
     });
 
     // Every single flag MUST remain intact on disk after ADB failure
     assert_eq!(recovery::get_stay_on(hw).as_deref(), Some("3"));
     assert_eq!(recovery::get_auto_dnd(hw), Some(("2".to_string(), "0".to_string())));
     assert_eq!(recovery::get_bypass_charging(hw).as_deref(), Some("0"));
-    assert!(recovery::get_play_protect(hw).is_some());
-    assert_eq!(
-        recovery::get_oauth_packages(hw),
-        vec!["com.ankama.dofustouch".to_string()]
-    );
 
     let _ = std::fs::remove_file(&jpath);
 }

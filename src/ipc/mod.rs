@@ -28,8 +28,6 @@ pub struct MultiDeviceItem {
     pub battery_percent: Option<u8>,
     pub temperature_c: Option<f32>,
     pub latency_ms: Option<u32>,
-    #[serde(default)]
-    pub oauth_active: bool,
     pub accounts: Vec<crate::adb::users::DetectedAccountStatus>,
 }
 
@@ -65,14 +63,6 @@ pub enum UserEvent {
         svg: String,
     },
     QrPairingStatus(String),
-    CloneProgress {
-        slot: u8,
-        serial: String,
-        percent: u8,
-        label: String,
-        completed: bool,
-        failed: bool,
-    },
     CaptureStatus(String),
     DiagnosticResult(String),
     UsbDebugStatus(String),
@@ -179,54 +169,11 @@ pub(crate) fn is_valid_android_package(pkg: &str) -> bool {
 
 pub(crate) fn default_account_label(uid: u32) -> String {
     match uid {
-        0 | 1 => "Compte 1".to_string(),
-        2 | 10 => "Compte 2".to_string(),
-        3 | 13 | 999 => "Compte 3".to_string(),
-        4 | 150 => "Compte 4".to_string(),
+        0 => "Compte 1".to_string(),
+        10 => "Compte 2".to_string(),
+        13 | 95 | 999 => "Compte 3".to_string(),
+        150 => "Compte 4".to_string(),
         other => format!("Compte {}", other),
-    }
-}
-
-pub(crate) fn resolve_cache_dir() -> std::path::PathBuf {
-    crate::storage::dtsync_config_path("cache", false)
-}
-
-pub(crate) fn resolve_tools_dir() -> anyhow::Result<std::path::PathBuf> {
-    crate::storage::resolve_exe_tools_dir()
-}
-
-pub(crate) fn emit_clone_progress_from_log(
-    proxy: &EventLoopProxy<UserEvent>,
-    slot: u8,
-    serial: &str,
-    line: &str,
-) {
-    let progress = if line.contains("Démarrage du clonage") {
-        Some((10, "Initialisation du clonage...".to_string()))
-    } else if line.contains("Étape 1/4")
-        || line.contains("Extraction")
-        || line.contains("Téléchargement")
-    {
-        Some((25, "Étape 1/4 · Extraction APK...".to_string()))
-    } else if line.contains("Étape 2/4") || line.contains("Mutation") {
-        Some((50, "Étape 2/4 · Mutation profil...".to_string()))
-    } else if line.contains("Étape 3/4") || line.contains("Signature") {
-        Some((75, "Étape 3/4 · Signature APK...".to_string()))
-    } else if line.contains("Étape 4/4") || line.contains("Déploiement") {
-        Some((90, "Étape 4/4 · Déploiement ADB...".to_string()))
-    } else {
-        None
-    };
-
-    if let Some((percent, label)) = progress {
-        let _ = proxy.send_event(UserEvent::CloneProgress {
-            slot,
-            serial: serial.to_string(),
-            percent,
-            label,
-            completed: false,
-            failed: false,
-        });
     }
 }
 
@@ -465,7 +412,6 @@ pub(crate) async fn broadcast_devices_and_accounts(
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .contains(&dev.serial);
-        let auto_oauth = scrcpy.is_auto_oauth_routing_enabled();
         multi_device_items.push(MultiDeviceItem {
             serial: dev.serial.clone(),
             model: dev.model.clone(),
@@ -479,7 +425,6 @@ pub(crate) async fn broadcast_devices_and_accounts(
             battery_percent: vitals.battery_percent,
             temperature_c: vitals.temperature_c,
             latency_ms: vitals.latency_ms,
-            oauth_active: auto_oauth,
             accounts,
         });
     }

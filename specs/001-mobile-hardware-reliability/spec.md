@@ -1,5 +1,7 @@
 # Feature Specification: Mobile, ADB & scrcpy Hardware Reliability
 
+> **Superseding Note (2026-12-13):** Cloner-specific requirements in this historical specification (`FR-003`, `FR-004`, and the clone-update / OAuth-clone portions of `FR-008`) are superseded by [`specs/004-native-multiprofile-no-cloner/spec.md`](../004-native-multiprofile-no-cloner/spec.md) and Constitution `v2.0.0`, which prohibit APK cloning/modification and mandate 100% unmodified official Play Store APKs on native attached Android profiles.
+
 **Feature Branch**: `001-mobile-hardware-reliability`
 **Created**: 2026-12-01
 **Status**: Approved

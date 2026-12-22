@@ -24,7 +24,10 @@ pub(crate) fn configure_adb_tokio_cmd(
     allow_mdns_openscreen: bool,
 ) {
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.env("ADB_LIBUSB", "0");
+    }
     cmd.stdin(std::process::Stdio::null());
     cmd.kill_on_drop(true);
     cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
@@ -40,6 +43,7 @@ pub(crate) fn configure_adb_sync_cmd(cmd: &mut Command, allow_mdns_openscreen: b
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.env("ADB_LIBUSB", "0");
     }
     cmd.stdin(std::process::Stdio::null());
     cmd.env("ADB_MDNS_AUTO_CONNECT", "0");
@@ -97,7 +101,6 @@ pub(crate) async fn read_adb_tcp_status(stream: &mut tokio::net::TcpStream) -> R
 pub mod commands;
 pub mod device;
 pub mod discovery;
-pub mod oauth;
 pub mod packages;
 pub mod recovery;
 pub mod users;
@@ -106,7 +109,6 @@ pub mod wifi;
 
 pub use device::*;
 pub use discovery::*;
-pub use oauth::*;
 pub use packages::*;
 pub use users::*;
 pub use vitals::*;
@@ -249,8 +251,10 @@ impl AdbClient {
         args: &[&str],
     ) -> Result<String> {
         if !serial.trim().is_empty() && !args.is_empty() {
+            // Match exact `adb shell` wire semantics: join args with spaces so single-arg
+            // batched shell scripts (`&["cmd1; cmd2"]`) execute through `/system/bin/sh -c`.
             let cmd_str = args.join(" ");
-            if let Ok(out) = Self::shell_tcp_addr(
+            match Self::shell_tcp_addr(
                 tcp_addr,
                 serial,
                 &cmd_str,
@@ -259,7 +263,18 @@ impl AdbClient {
             )
             .await
             {
-                return Ok(out);
+                Ok(out) => return Ok(out),
+                Err(e) => {
+                    let msg = e.to_string();
+                    // Never double a 15s timeout or retry oversized/offline failures via subprocess
+                    if msg.starts_with("Timeout ")
+                        || msg.contains("exceeded ")
+                        || msg.contains("offline")
+                        || msg.contains("not found")
+                    {
+                        return Err(e);
+                    }
+                }
             }
         }
         self.shell_subprocess_async(serial, args).await

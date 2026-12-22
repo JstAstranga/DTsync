@@ -19,16 +19,8 @@ fn test_unified_journal_roundtrip_hw_id_alias_and_clear_semantics() {
     // Record half the state while connected over USB (before hw_id is known),
     // and half over Wi-Fi (before hw_id is known).
     recovery::record_stay_on(usb_serial, "3");
-    recovery::record_play_protect(usb_serial, Some("1"), Some("0"));
     recovery::record_auto_dnd(wifi_serial, "2", "0");
     recovery::record_bypass_charging(wifi_serial, "0");
-    recovery::record_oauth_packages(
-        wifi_serial,
-        &[
-            "com.ankama.dofustouch".to_string(),
-            "bad;pkg".to_string(),
-        ],
-    );
     recovery::set_learned_prev_protect_mode(usb_serial, "3");
 
     // Now device identity links both endpoints to hw_id -> atomic merge!
@@ -37,9 +29,6 @@ fn test_unified_journal_roundtrip_hw_id_alias_and_clear_semantics() {
 
     for lookup_key in [hw_id, usb_serial, wifi_serial] {
         assert_eq!(recovery::get_stay_on(lookup_key).as_deref(), Some("3"));
-        let pp = recovery::get_play_protect(lookup_key).expect("play_protect saved");
-        assert_eq!(pp.prev_verify.as_deref(), Some("1"));
-        assert_eq!(pp.prev_consent.as_deref(), Some("0"));
         assert_eq!(
             recovery::get_auto_dnd(lookup_key),
             Some(("2".to_string(), "0".to_string()))
@@ -47,10 +36,6 @@ fn test_unified_journal_roundtrip_hw_id_alias_and_clear_semantics() {
         assert_eq!(
             recovery::get_bypass_charging(lookup_key).as_deref(),
             Some("0")
-        );
-        assert_eq!(
-            recovery::get_oauth_packages(lookup_key),
-            vec!["com.ankama.dofustouch".to_string()]
         );
         assert_eq!(
             recovery::get_learned_prev_protect_mode(lookup_key).as_deref(),
@@ -73,12 +58,6 @@ fn test_unified_journal_roundtrip_hw_id_alias_and_clear_semantics() {
 
     recovery::clear_bypass_charging(usb_serial);
     assert_eq!(recovery::get_bypass_charging(hw_id), None);
-
-    recovery::clear_play_protect(wifi_serial);
-    assert_eq!(recovery::get_play_protect(hw_id), None);
-
-    recovery::clear_oauth_packages(hw_id);
-    assert!(recovery::get_oauth_packages(usb_serial).is_empty());
     assert!(!recovery::has_any_pending_actionable_recovery());
 
     recovery::clear_learned_prev_protect_mode(wifi_serial);
@@ -124,7 +103,6 @@ async fn test_validate_package_name_and_resolve_launch_activity_rejects_injectio
     use dtsync::adb::{validate_package_name, AdbClient};
 
     assert!(validate_package_name("com.ankama.dofustouch").is_ok());
-    assert!(validate_package_name("com.ankama.dofustouc1").is_ok());
     assert!(validate_package_name("com.example.my_app2").is_ok());
 
     let long_pkg = format!("com.{}", "a".repeat(200));
@@ -174,11 +152,6 @@ async fn test_validate_package_name_and_resolve_launch_activity_rejects_injectio
     );
     assert!(adb.stop_package("SER", 0, "com.evil$1").await.is_err());
     assert!(adb.stop_package_sync("SER", 0, "com.evil;1").is_err());
-    assert!(
-        adb.set_package_enabled_user0("SER", "com.evil|id", true)
-            .await
-            .is_err()
-    );
 }
 
 #[test]
@@ -244,9 +217,6 @@ fn test_purge_cache_freed_mb_and_almanax_14_day_hygiene() {
 
 #[test]
 fn test_sha256_file_test_vector_and_tools_manifest_tamper_detection() {
-    use dtsync::cloner::{
-        find_uber_apk_signer, find_verified_java_executable, find_verified_keytool_executable,
-    };
     use dtsync::storage::{
         sha256_file, verify_tool_companions, verify_tool_sha256, verify_tools_manifest,
         verify_tools_manifest_structure,
@@ -257,8 +227,7 @@ fn test_sha256_file_test_vector_and_tools_manifest_tamper_detection() {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&tmp_tools);
-    let jre_bin = tmp_tools.join("jre").join("bin");
-    std::fs::create_dir_all(&jre_bin).expect("create temp jre bin");
+    std::fs::create_dir_all(&tmp_tools).expect("create temp tools dir");
 
     let abc_file = tmp_tools.join("abc.bin");
     std::fs::write(&abc_file, b"abc").expect("write abc");
@@ -274,56 +243,31 @@ fn test_sha256_file_test_vector_and_tools_manifest_tamper_detection() {
     );
 
     let adb_stub = tmp_tools.join("adb.exe");
-    let signer_stub = tmp_tools.join("uber-apk-signer.jar");
-    let java_name = if cfg!(windows) { "java.exe" } else { "java" };
-    let keytool_name = if cfg!(windows) {
-        "keytool.exe"
-    } else {
-        "keytool"
-    };
-    let java_stub = jre_bin.join(java_name);
-    let keytool_stub = jre_bin.join(keytool_name);
+    let scrcpy_stub = tmp_tools.join("scrcpy.exe");
+    let server_stub = tmp_tools.join("scrcpy-server");
 
     std::fs::write(&adb_stub, b"adb-stub-bytes").unwrap();
-    std::fs::write(&signer_stub, b"signer-stub-bytes").unwrap();
-    std::fs::write(&java_stub, b"java-stub-bytes").unwrap();
-    std::fs::write(&keytool_stub, b"keytool-stub-bytes").unwrap();
+    std::fs::write(&scrcpy_stub, b"scrcpy-stub-bytes").unwrap();
+    std::fs::write(&server_stub, b"scrcpy-server-bytes").unwrap();
 
     let manifest_content = format!(
-        "{} *adb.exe\n{} *uber-apk-signer.jar\n{} *jre/bin/{}\n{} *jre/bin/{}\n",
+        "{} *adb.exe\n{} *scrcpy.exe\n{} *scrcpy-server\n",
         sha256_file(&adb_stub).unwrap(),
-        sha256_file(&signer_stub).unwrap(),
-        sha256_file(&java_stub).unwrap(),
-        java_name,
-        sha256_file(&keytool_stub).unwrap(),
-        keytool_name
+        sha256_file(&scrcpy_stub).unwrap(),
+        sha256_file(&server_stub).unwrap()
     );
     std::fs::write(tmp_tools.join("manifest.sha256"), manifest_content).unwrap();
 
     assert!(verify_tools_manifest_structure(&tmp_tools).is_ok());
     assert!(verify_tools_manifest(&tmp_tools).is_ok());
     assert!(verify_tool_sha256(&tmp_tools, &adb_stub).is_ok());
-    assert!(verify_tool_companions(&tmp_tools, &tmp_tools, &["adb.exe", "missing_optional.dll"]).is_ok());
-    assert_eq!(find_uber_apk_signer(&tmp_tools).unwrap(), signer_stub);
-    assert_eq!(find_verified_java_executable(&tmp_tools).unwrap(), java_stub);
-    assert_eq!(
-        find_verified_keytool_executable(&tmp_tools).unwrap(),
-        keytool_stub
-    );
+    assert!(verify_tool_sha256(&tmp_tools, &scrcpy_stub).is_ok());
+    assert!(verify_tool_companions(&tmp_tools, &tmp_tools, &["adb.exe", "scrcpy-server", "missing_optional.dll"]).is_ok());
 
-    // Tamper adb.exe and java.exe -> must be rejected
+    // Tamper adb.exe -> must be rejected
     std::fs::write(&adb_stub, b"tampered-adb").unwrap();
     assert!(verify_tool_sha256(&tmp_tools, &adb_stub).is_err());
     assert!(verify_tools_manifest(&tmp_tools).is_err());
-
-    std::fs::write(&java_stub, b"tampered-java").unwrap();
-    assert!(find_verified_java_executable(&tmp_tools).is_err());
-
-    // Missing bundled java/keytool must return Err (no PATH fallback)
-    let _ = std::fs::remove_file(&java_stub);
-    let _ = std::fs::remove_file(&keytool_stub);
-    assert!(find_verified_java_executable(&tmp_tools).is_err());
-    assert!(find_verified_keytool_executable(&tmp_tools).is_err());
 
     let _ = std::fs::remove_dir_all(&tmp_tools);
 }
@@ -366,48 +310,10 @@ async fn test_tcp_adb_devices_l_client_and_headerless_parser() {
 }
 
 #[test]
-fn test_cloner_machine_keystore_and_migration_note() {
-    use dtsync::cloner::{
-        clone_keystore_paths, ensure_machine_keystore, find_verified_keytool_executable,
-        format_clone_install_error_message,
-    };
-    use dtsync::storage::resolve_exe_tools_dir;
-
-    let msg1 = format_clone_install_error_message("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]");
-    assert!(msg1.contains("Désinstallez cet ancien clone une seule fois"));
-    assert!(!msg1.contains('\u{2014}'));
-    let msg2 = format_clone_install_error_message("INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES");
-    assert!(msg2.contains("Désinstallez cet ancien clone une seule fois"));
-    assert!(!msg2.contains('\u{2014}'));
-
-    if let Ok(tools_dir) = resolve_exe_tools_dir()
-        && let Ok(keytool) = find_verified_keytool_executable(&tools_dir)
-    {
-        let (jks_path, pass_path) = clone_keystore_paths();
-        let _ = std::fs::remove_file(&jks_path);
-        let _ = std::fs::remove_file(&pass_path);
-
-        let (p1, pass1) = ensure_machine_keystore(&keytool).expect("create keystore");
-        assert_eq!(p1, jks_path);
-        assert!(jks_path.is_file());
-        assert!(pass_path.is_file());
-        assert_eq!(pass1.len(), 32);
-        assert!(pass1.chars().all(|c| c.is_ascii_alphanumeric()));
-
-        let (p2, pass2) = ensure_machine_keystore(&keytool).expect("reuse keystore");
-        assert_eq!(p1, p2);
-        assert_eq!(pass1, pass2);
-
-        let _ = std::fs::remove_file(&jks_path);
-        let _ = std::fs::remove_file(&pass_path);
-    }
-}
-
-#[test]
-fn test_uncached_scrcpy_and_jre_companions_tamper_and_missing_rejection() {
+fn test_uncached_scrcpy_and_adb_companions_tamper_and_missing_rejection() {
     use dtsync::storage::{
-        sha256_hex, verify_adb_companions, verify_jre_companions, verify_scrcpy_companions,
-        ADB_COMPANION_DLLS, JRE_COMPANION_DLLS, SCRCPY_COMPANION_DLLS,
+        sha256_hex, verify_adb_companions, verify_scrcpy_companions, ADB_COMPANION_DLLS,
+        SCRCPY_COMPANION_DLLS,
     };
 
     let dir = std::env::temp_dir().join(format!("dtsync_m1_companions_probe_{}", std::process::id()));
@@ -416,11 +322,7 @@ fn test_uncached_scrcpy_and_jre_companions_tamper_and_missing_rejection() {
 
     let write_all_valid = || {
         let mut lines = Vec::new();
-        for rel in ADB_COMPANION_DLLS
-            .iter()
-            .chain(SCRCPY_COMPANION_DLLS.iter())
-            .chain(JRE_COMPANION_DLLS.iter())
-        {
+        for rel in ADB_COMPANION_DLLS.iter().chain(SCRCPY_COMPANION_DLLS.iter()) {
             let mut p = dir.clone();
             for seg in rel.split('/') {
                 p.push(seg);
@@ -438,7 +340,6 @@ fn test_uncached_scrcpy_and_jre_companions_tamper_and_missing_rejection() {
     write_all_valid();
     assert!(verify_adb_companions(&dir, true).is_ok());
     assert!(verify_scrcpy_companions(&dir, true).is_ok());
-    assert!(verify_jre_companions(&dir, true).is_ok());
 
     // Tamper every single scrcpy companion DLL individually -> uncached check must reject
     for rel in SCRCPY_COMPANION_DLLS {
@@ -454,21 +355,18 @@ fn test_uncached_scrcpy_and_jre_companions_tamper_and_missing_rejection() {
         assert!(verify_scrcpy_companions(&dir, true).is_ok());
     }
 
-    // Tamper every single JRE companion DLL individually -> uncached check must reject
-    for rel in JRE_COMPANION_DLLS {
-        let mut target = dir.clone();
-        for seg in rel.split('/') {
-            target.push(seg);
-        }
-        let orig = std::fs::read(&target).expect("read orig jre dll");
-        std::fs::write(&target, b"tampered-jre-dll").expect("tamper jre dll");
+    // Tamper every single ADB companion DLL individually -> uncached check must reject
+    for rel in ADB_COMPANION_DLLS {
+        let target = dir.join(rel);
+        let orig = std::fs::read(&target).expect("read orig adb dll");
+        std::fs::write(&target, b"tampered-adb-dll").expect("tamper adb dll");
         assert!(
-            verify_jre_companions(&dir, true).is_err(),
-            "Tampering '{}' must cause uncached verify_jre_companions to fail",
+            verify_adb_companions(&dir, true).is_err(),
+            "Tampering '{}' must cause uncached verify_adb_companions to fail",
             rel
         );
-        std::fs::write(&target, orig).expect("restore jre dll");
-        assert!(verify_jre_companions(&dir, true).is_ok());
+        std::fs::write(&target, orig).expect("restore adb dll");
+        assert!(verify_adb_companions(&dir, true).is_ok());
     }
 
     // Delete a required scrcpy DLL when manifest is enforced -> must fail
@@ -478,7 +376,7 @@ fn test_uncached_scrcpy_and_jre_companions_tamper_and_missing_rejection() {
     // Delete manifest.sha256 when require_manifest = true -> must fail closed for both
     std::fs::remove_file(dir.join("manifest.sha256")).expect("remove manifest");
     assert!(verify_scrcpy_companions(&dir, true).is_err());
-    assert!(verify_jre_companions(&dir, true).is_err());
+    assert!(verify_adb_companions(&dir, true).is_err());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -499,20 +397,20 @@ fn test_resolve_exe_tools_dir_fast_structural_startup_check() {
         elapsed_resolve
     );
 
-    // Build a 170-file synthetic JRE + tools tree to prove verify_tools_manifest_structure
+    // Build a 170-file synthetic tools tree to prove verify_tools_manifest_structure
     // only validates manifest.sha256 structure (< 50 ms) without hashing all 170 files on boot.
     let dir = std::env::temp_dir().join(format!("dtsync_m1_fast_struct_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let jre_bin = dir.join("jre").join("bin");
-    std::fs::create_dir_all(&jre_bin).expect("create jre bin");
+    let mods_dir = dir.join("mods");
+    std::fs::create_dir_all(&mods_dir).expect("create mods dir");
 
     let mut manifest_lines = Vec::new();
     let dummy_payload = vec![0x55u8; 4096];
     let dummy_hash = sha256_hex(&dummy_payload);
     for i in 0..170usize {
         let fname = format!("mod_{:03}.dll", i);
-        std::fs::write(jre_bin.join(&fname), &dummy_payload).expect("write dummy jre file");
-        manifest_lines.push(format!("{} *jre/bin/{}", dummy_hash, fname));
+        std::fs::write(mods_dir.join(&fname), &dummy_payload).expect("write dummy tool file");
+        manifest_lines.push(format!("{} *mods/{}", dummy_hash, fname));
     }
     std::fs::write(dir.join("manifest.sha256"), manifest_lines.join("\n")).expect("write manifest");
 
@@ -525,67 +423,9 @@ fn test_resolve_exe_tools_dir_fast_structural_startup_check() {
 
     // Mutate one file without changing manifest -> structural check still passes (no eager hashing),
     // while full verify_tools_manifest detects the tamper.
-    std::fs::write(jre_bin.join("mod_042.dll"), b"corrupted").expect("tamper mod_042");
+    std::fs::write(mods_dir.join("mod_042.dll"), b"corrupted").expect("tamper mod_042");
     assert!(verify_tools_manifest_structure(&dir).is_ok());
     assert!(verify_tools_manifest(&dir).is_err());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_dpapi_keystore_password_corrupt_truncated_and_empty_fail_closed() {
-    use dtsync::cloner::{load_or_migrate_keystore_password_at, save_keystore_password_at};
-
-    let dir = std::env::temp_dir().join(format!("dtsync_m1_dpapi_fail_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dpapi dir");
-
-    // 1. Magic header with 0 ciphertext bytes -> fail closed
-    let empty_cipher = dir.join("empty_cipher.pass");
-    std::fs::write(&empty_cipher, b"DTSYNC_DPAPI_V1\0").unwrap();
-    assert!(load_or_migrate_keystore_password_at(&empty_cipher).is_err());
-    assert_eq!(std::fs::read(&empty_cipher).unwrap(), b"DTSYNC_DPAPI_V1\0");
-
-    // 2. Magic header with garbage ciphertext -> fail closed
-    let garbage_cipher = dir.join("garbage_cipher.pass");
-    std::fs::write(&garbage_cipher, b"DTSYNC_DPAPI_V1\0\x01\x02\x03\x04\x05").unwrap();
-    assert!(load_or_migrate_keystore_password_at(&garbage_cipher).is_err());
-
-    // 3. Valid DPAPI blob truncated and bit-flipped -> both fail closed & preserve file
-    let valid_path = dir.join("valid.pass");
-    save_keystore_password_at(&valid_path, "SuperSecret_DPAPI_Key_2026").unwrap();
-    let valid_bytes = std::fs::read(&valid_path).unwrap();
-    assert!(valid_bytes.len() > 24);
-
-    let truncated_path = dir.join("truncated.pass");
-    let trunc_len = 16 + (valid_bytes.len() - 16) / 2;
-    std::fs::write(&truncated_path, &valid_bytes[..trunc_len]).unwrap();
-    assert!(load_or_migrate_keystore_password_at(&truncated_path).is_err());
-
-    let flipped_path = dir.join("flipped.pass");
-    let mut flipped = valid_bytes.clone();
-    let last_idx = flipped.len() - 1;
-    flipped[last_idx] ^= 0xFF;
-    std::fs::write(&flipped_path, &flipped).unwrap();
-    assert!(load_or_migrate_keystore_password_at(&flipped_path).is_err());
-    assert_eq!(std::fs::read(&flipped_path).unwrap(), flipped);
-
-    // 4. DPAPI-encrypted whitespace/empty password -> fail closed
-    let blank_dpapi = dir.join("blank_dpapi.pass");
-    save_keystore_password_at(&blank_dpapi, "   ").unwrap();
-    assert!(load_or_migrate_keystore_password_at(&blank_dpapi).is_err());
-
-    // 5. Legacy invalid UTF-8 and empty plaintext -> fail closed
-    let bad_utf8 = dir.join("bad_utf8.pass");
-    std::fs::write(&bad_utf8, [0xFFu8, 0xFE, 0x00, 0x01]).unwrap();
-    assert!(load_or_migrate_keystore_password_at(&bad_utf8).is_err());
-
-    let empty_legacy = dir.join("empty_legacy.pass");
-    std::fs::write(&empty_legacy, b"   \r\n").unwrap();
-    assert!(load_or_migrate_keystore_password_at(&empty_legacy).is_err());
-
-    // 6. Missing file -> Err
-    assert!(load_or_migrate_keystore_password_at(&dir.join("missing.pass")).is_err());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

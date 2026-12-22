@@ -812,12 +812,12 @@ pub fn record_all_open_game_windows() {
                 keys_to_save.push(format!("user_{}", title[pos + 6..pos + 6 + end].trim()));
             } else if title.contains("(F1)") || title.contains("Principal") {
                 keys_to_save.push("user_0".to_string());
-            } else if title.contains("(F2)") || title.contains("Clone 1") || title.contains("dtsync1") {
-                keys_to_save.push("user_2".to_string());
-            } else if title.contains("(F3)") || title.contains("Clone 2") || title.contains("dtsync2") || title.contains("Clone") {
-                keys_to_save.push("user_3".to_string());
-            } else if title.contains("(F4)") || title.contains("Clone 3") || title.contains("dtsync3") {
-                keys_to_save.push("user_4".to_string());
+            } else if title.contains("(F2)") || title.contains("Island") || title.contains("Profil Pro") {
+                keys_to_save.push("user_10".to_string());
+            } else if title.contains("(F3)") || title.contains("Dual App") {
+                keys_to_save.push("user_13".to_string());
+            } else if title.contains("(F4)") || title.contains("Dossier Sécurisé") || title.contains("Secure Folder") {
+                keys_to_save.push("user_150".to_string());
             } else if let Some(pos) = title.find("(F") {
                 let digits: String = title[pos + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
                 if let Ok(slot_n) = digits.parse::<u32>() {
@@ -882,6 +882,7 @@ pub fn schedule_debounced_placement_record() {
                         drop(pending);
                         std::thread::sleep(std::time::Duration::from_millis(150));
                         if PLACEMENT_RECORDER_STOP.load(Ordering::Acquire) {
+                            PLACEMENT_DEBOUNCER_STARTED.store(false, Ordering::Release);
                             return;
                         }
                         pending = lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -892,6 +893,7 @@ pub fn schedule_debounced_placement_record() {
                     drop(pending);
                     record_all_open_game_windows();
                 }
+                PLACEMENT_DEBOUNCER_STARTED.store(false, Ordering::Release);
             });
     }
     let (lock, cv) = placement_debounce_signal();

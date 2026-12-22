@@ -407,10 +407,22 @@ pub fn is_valid_almanax_date(date_str: &str) -> bool {
 
 /// Fetch and parse a single day asynchronously using Windows curl.exe
 pub async fn fetch_day_html_async(date_str: &str) -> Result<String> {
+    fetch_day_html_async_lang(date_str, "fr").await
+}
+
+pub async fn fetch_day_html_async_lang(date_str: &str, lang: &str) -> Result<String> {
     if !is_valid_almanax_date(date_str) {
         anyhow::bail!("Format de date Almanax invalide: {}", date_str);
     }
-    let url = format!("https://www.krosmoz.com/fr/almanax/{}?game=dofustouch", date_str);
+    let clean_lang = match lang.trim().to_ascii_lowercase().as_str() {
+        "en" => "en",
+        "es" => "es",
+        _ => "fr",
+    };
+    let url = format!(
+        "https://www.krosmoz.com/{}/almanax/{}?game=dofustouch",
+        clean_lang, date_str
+    );
     let curl_path = crate::storage::resolve_system32_exe_checked("curl.exe")?;
 
     let mut cmd = tokio::process::Command::new(&curl_path);

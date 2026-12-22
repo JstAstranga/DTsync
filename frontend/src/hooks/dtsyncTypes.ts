@@ -3,7 +3,6 @@ import type {
   AlmanaxDay,
   AudioFocusMode,
   CaptureStatusPayload,
-  CloneProgressState,
   CustomPresetData,
   DailyPlannerState,
   DetectedAccountStatus,
@@ -40,7 +39,6 @@ export type ActiveModalId =
   | 'wifi'
   | 'team'
   | 'delete-team'
-  | 'delete-clone'
   | 'remove-device'
   | 'save-preset'
   | 'usb-guide'
@@ -51,15 +49,10 @@ export type ActiveModalId =
   | 'shortcuts'
   | 'update';
 
+export type AccountGuideTabId = 'why' | 'island' | 'dual' | 'secure' | 'multi';
+
 export type GuideBrand = 'samsung' | 'xiaomi' | 'pixel' | 'honor';
 export type WifiTabMode = 'auto' | 'qr' | 'manual';
-
-export interface DeleteCloneTarget {
-  userId: number;
-  slot: number;
-  name: string;
-  serial?: string;
-}
 
 export interface RemoveDeviceTarget {
   serial: string;
@@ -78,14 +71,15 @@ export interface DtsyncContextValue {
   selectedAlmanaxDay: AlmanaxDay | null;
   openAlmanaxDetailModal: (day: AlmanaxDay) => void;
   activeModal: ActiveModalId;
+  accountGuideTab: AccountGuideTabId;
+  setAccountGuideTab: (tab: AccountGuideTabId) => void;
+  openAccountGuideModal: (tab?: AccountGuideTabId) => void;
   openModal: (id: ActiveModalId) => void;
   closeModal: () => void;
   editingTeam: TeamPreset | null;
   openTeamModal: (team?: TeamPreset | null) => void;
   deletingTeam: TeamPreset | null;
   openDeleteTeamModal: (team: TeamPreset) => void;
-  deletingClone: DeleteCloneTarget | null;
-  openDeleteCloneModal: (target: DeleteCloneTarget) => void;
   removingDevice: RemoveDeviceTarget | null;
   openRemoveDeviceModal: (target: RemoveDeviceTarget) => void;
   confirmRemoveDevice: () => void;
@@ -150,9 +144,6 @@ export interface DtsyncContextValue {
   setGuideBrand: (brand: GuideBrand) => void;
   qrData: QrPairingData | null;
   qrStatus: QrPairingStatus;
-  cloneProgress: CloneProgressState | null;
-  cloneTipSlot: number | null;
-  dismissCloneTip: () => void;
 
   dailyPlanner: DailyPlannerState;
   toggleDailyTaskCheck: (taskId: string, slot: number) => void;
@@ -305,8 +296,6 @@ export interface DtsyncContextValue {
   cycleNext: () => void;
   cyclePrev: () => void;
   renameDevice: (serial: string, customName: string) => void;
-  createClone: (deviceSerial?: string, slot?: number) => void;
-  confirmDeleteClone: () => void;
   installDofus: (userId: number, slot?: number, deviceSerial?: string) => void;
   openPlayStore: (pkg?: string) => void;
   loadAlmanaxData: (forceRefresh?: boolean) => void;

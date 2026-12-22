@@ -46,7 +46,7 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
         TeamPreset {
             id: "team_pvm".to_string(),
             name: "PvM Principal".to_string(),
-            icon: "⭐".to_string(),
+            icon: "star".to_string(),
             members: vec![
                 TeamMember {
                     device_serial: String::new(),
@@ -56,21 +56,21 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 2,
+                    user_id: 10,
                     slot: 2,
-                    account_name: Some("Clone 1".to_string()),
+                    account_name: Some("Island / Profil Pro".to_string()),
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 3,
+                    user_id: 13,
                     slot: 3,
-                    account_name: Some("Clone 2".to_string()),
+                    account_name: Some("Dual App".to_string()),
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 4,
+                    user_id: 150,
                     slot: 4,
-                    account_name: Some("Clone 3".to_string()),
+                    account_name: Some("Dossier Sécurisé".to_string()),
                 },
             ],
             layout_mode: None,
@@ -81,7 +81,7 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
         TeamPreset {
             id: "team_pvp".to_string(),
             name: "Duo PvP".to_string(),
-            icon: "⚔️".to_string(),
+            icon: "swords".to_string(),
             members: vec![
                 TeamMember {
                     device_serial: String::new(),
@@ -91,9 +91,9 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 2,
+                    user_id: 10,
                     slot: 2,
-                    account_name: Some("Clone 1".to_string()),
+                    account_name: Some("Island / Profil Pro".to_string()),
                 },
             ],
             layout_mode: None,
@@ -104,7 +104,7 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
         TeamPreset {
             id: "team_drop".to_string(),
             name: "Team Drop".to_string(),
-            icon: "🌾".to_string(),
+            icon: "wheat".to_string(),
             members: vec![
                 TeamMember {
                     device_serial: String::new(),
@@ -114,21 +114,21 @@ pub fn get_default_teams() -> Vec<TeamPreset> {
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 2,
+                    user_id: 10,
                     slot: 2,
-                    account_name: Some("Clone 1".to_string()),
+                    account_name: Some("Island / Profil Pro".to_string()),
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 3,
+                    user_id: 13,
                     slot: 3,
-                    account_name: Some("Clone 2".to_string()),
+                    account_name: Some("Dual App".to_string()),
                 },
                 TeamMember {
                     device_serial: String::new(),
-                    user_id: 4,
+                    user_id: 150,
                     slot: 4,
-                    account_name: Some("Clone 3".to_string()),
+                    account_name: Some("Dossier Sécurisé".to_string()),
                 },
             ],
             layout_mode: None,

@@ -63,11 +63,9 @@ pub fn update_game_window_titles_order_with_classes(
                 let matches_name = (!alias_name.is_empty() && t.contains(alias_name))
                     || match uid {
                         0 => t.contains("Principal") || t.contains("User 0") || t.contains("Ctrl+1") || t.contains("(F1)"),
-                        2 => t.contains("Clone 1") || t.contains("dtsync1") || t.contains("User 2") || t.contains("Ctrl+2") || t.contains("(F2)"),
-                        3 => t.contains("Clone 2") || t.contains("dtsync2") || t.contains("User 3") || t.contains("User 13") || t.contains("Ctrl+3") || t.contains("(F3)") || t.contains("Clone ("),
-                        4 => t.contains("Clone 3") || t.contains("dtsync3") || t.contains("User 4") || t.contains("Ctrl+4") || t.contains("(F4)"),
-                        10 => t.contains("Clone 1") || t.contains("User 10") || t.contains("(F2)"),
-                        13 => t.contains("Clone 2") || t.contains("Clone (") || t.contains("User 13") || t.contains("(F3)"),
+                        10 => t.contains("Island") || t.contains("Profil Pro") || t.contains("User 10") || t.contains("Ctrl+2") || t.contains("(F2)"),
+                        13 | 95 | 999 => t.contains("Dual App") || t.contains("User 13") || t.contains("User 95") || t.contains("User 999") || t.contains("Ctrl+3") || t.contains("(F3)"),
+                        150 => t.contains("Dossier Sécurisé") || t.contains("Secure Folder") || t.contains("User 150") || t.contains("Ctrl+4") || t.contains("(F4)"),
                         other => t.contains(&format!("User {}", other)),
                     };
                 if matches_name {
@@ -95,11 +93,9 @@ pub fn update_game_window_titles_order_with_classes(
             let slot = (idx + 1) as u8;
             let alias = aliases.get(&uid).cloned().unwrap_or_else(|| match uid {
                 0 => "Principal".to_string(),
-                2 => "Clone 1".to_string(),
-                3 => "Clone 2".to_string(),
-                4 => "Clone 3".to_string(),
-                10 => "Clone 1".to_string(),
-                13 => "Clone 2".to_string(),
+                10 => "Island / Profil Pro".to_string(),
+                13 | 95 | 999 => "Dual App".to_string(),
+                150 => "Dossier Sécurisé".to_string(),
                 other => format!("User {}", other),
             });
             let scoped_serial = uid_to_hwnd

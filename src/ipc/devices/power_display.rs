@@ -157,7 +157,7 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                     // If Mirror is open on this device, also protect any Dofus Touch currently foreground on Display 0
                     if scrcpy_ref.is_device_mirror_active(&serial) {
                         for entry in adb_ref.get_resumed_entries(&serial).await {
-                            if crate::adb::oauth::is_dofus_any_package(&entry.package)
+                            if entry.package == "com.ankama.dofustouch"
                                 && !active_targets
                                     .iter()
                                     .any(|(u, p)| *u == entry.user_id && p == &entry.package)

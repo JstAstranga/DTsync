@@ -27,7 +27,7 @@ import type {
 import { postIpcAction, safeSetStorage } from '../utils/storage';
 import type { StartupAutoConnectRefs } from './deviceSyncHelpers';
 import { DEFAULT_DEVICE_INFO, DEFAULT_MOUSE_INFO, DEFAULT_VITALS } from './dtsyncDefaults';
-import type { ActiveModalId, GuideBrand, WifiTabMode } from './dtsyncTypes';
+import type { AccountGuideTabId, ActiveModalId, GuideBrand, WifiTabMode } from './dtsyncTypes';
 import {
   areActiveGameWindowsEqual,
   shallowEqualDeviceInfo,
@@ -76,14 +76,7 @@ export interface WindowBridgeParams {
   setAlmanaxDrawerOpen: Dispatch<SetStateAction<boolean>>;
   setActiveRightTabState: Dispatch<SetStateAction<RightTabId>>;
   setIsLogsOpenState: Dispatch<SetStateAction<boolean>>;
-  setCloneTipSlot: Dispatch<SetStateAction<number | null>>;
-  setCloneProgress: Dispatch<SetStateAction<{
-    slot: number;
-    serial: string;
-    percent: number;
-    label: string;
-  } | null>>;
-  cloneClearTimerRef: MutableRefObject<number | null>;
+  openAccountGuideModal: (tab?: AccountGuideTabId) => void;
   setIsMiniHudModeState: Dispatch<SetStateAction<boolean>>;
   setCaptureStatus: Dispatch<SetStateAction<CaptureStatusPayload>>;
   setIsStartingRecording: Dispatch<SetStateAction<boolean>>;
@@ -313,65 +306,11 @@ export function registerModalAndActionWindowHandlers(
   };
   const closeAccountGuide = () =>
     apiRef.current.setActiveModal((p) => (p === 'account-guide' ? null : p));
-  win.openAccountGuideModal = () => apiRef.current.setActiveModal('account-guide');
+  win.openAccountGuideModal = (tab?: AccountGuideTabId) =>
+    apiRef.current.openAccountGuideModal(tab);
   win.closeAccountGuideModal = closeAccountGuide;
-  win.openIslandGuideModal = () => apiRef.current.setActiveModal('account-guide');
+  win.openIslandGuideModal = () => apiRef.current.openAccountGuideModal('island');
   win.closeIslandGuideModal = closeAccountGuide;
-  win.openCloneGuideModal = () => apiRef.current.setActiveModal('account-guide');
-  win.closeCloneGuideModal = closeAccountGuide;
-  win.openCloneReadyModal = (slot = 4) => apiRef.current.setCloneTipSlot(slot);
-  win.updateCloneProgress = (payload: {
-    slot: number;
-    serial?: string;
-    percent: number;
-    label: string;
-    completed?: boolean;
-    failed?: boolean;
-  }) => {
-    const api = apiRef.current;
-    if (!payload) return;
-    if (payload.failed) {
-      api.setCloneProgress(null);
-      api.showToast(
-        payload.label ||
-          'Échec de création ou activation du clone (vérifiez le dossier tools/jre et les Options développeur).',
-        'warn',
-        9000,
-      );
-      return;
-    }
-    if (payload.completed) {
-      const completedSlot = payload.slot || 2;
-      const cloneNum = Math.max(1, completedSlot - 1);
-      api.setCloneProgress({
-        slot: completedSlot,
-        serial: payload.serial || '',
-        percent: 100,
-        label: payload.label || 'Compte opérationnel !',
-      });
-      api.setCloneTipSlot(completedSlot);
-      api.showToast(
-        `DOFUS Touch #${cloneNum} prêt (Compte ${completedSlot}) ! À la 1re connexion, choisissez DOFUS Touch #${cloneNum} puis « Une seule fois ».`,
-        'success',
-        7500,
-      );
-      if (api.cloneClearTimerRef.current !== null) {
-        window.clearTimeout(api.cloneClearTimerRef.current);
-      }
-      api.cloneClearTimerRef.current = window.setTimeout(() => {
-        api.cloneClearTimerRef.current = null;
-        api.setCloneProgress(null);
-        postIpcAction('refresh_accounts');
-      }, 900);
-      return;
-    }
-    api.setCloneProgress({
-      slot: payload.slot || 2,
-      serial: payload.serial || '',
-      percent: payload.percent || 10,
-      label: payload.label || 'Initialisation...',
-    });
-  };
   win.openUsbGuideModal = () => apiRef.current.setActiveModal('usb-guide');
   win.toggleMiniHudFromTray = () => {
     apiRef.current.setIsMiniHudModeState((prev) => {

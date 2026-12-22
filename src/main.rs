@@ -153,8 +153,20 @@ fn main() -> anyhow::Result<()> {
     let initial_settings_json =
         serde_json::to_string(&initial_settings).unwrap_or_else(|_| "{}".to_string());
     app_bootstrap::apply_initial_settings(&initial_settings, &scrcpy, &capture_mgr);
+    rt_handle.spawn(async move {
+        let _ = tokio::task::spawn_blocking(|| {
+            let cache_dir = dtsync::storage::dtsync_config_path("cache", false);
+            let _ = dtsync::adb::commands::purge_expired_almanax_cache_in(
+                &cache_dir,
+                std::time::Duration::from_secs(14 * 86_400),
+            );
+        })
+        .await;
+    });
 
     let hook_proxy = proxy.clone();
+    let cap_hk = capture_mgr.clone();
+    let rt_hk = rt_handle.clone();
     let grid_focus_toggle = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let gf_flag = grid_focus_toggle.clone();
     window::set_quick_action_handler(move |qa| match qa {
@@ -203,6 +215,32 @@ fn main() -> anyhow::Result<()> {
         }
         window::QuickAction::ToggleMiniHud => {
             let _ = hook_proxy.send_event(UserEvent::QuickToggleMiniHud);
+        }
+        window::QuickAction::SaveInstantReplay => {
+            let cap_save = cap_hk.clone();
+            let proxy_save = hook_proxy.clone();
+            rt_hk.spawn(async move {
+                match cap_save.save_instant_replay(false).await {
+                    Ok(Some((path, secs))) => {
+                        let _ = proxy_save.send_event(UserEvent::Log(format!(
+                            "[SUCCESS] Clip Instant Replay ({} s) enregistré via Ctrl+Shift+R : {}",
+                            secs,
+                            path.display()
+                        )));
+                    }
+                    Ok(None) => {
+                        let _ = proxy_save.send_event(UserEvent::Log(
+                            "[INFO] Sauvegarde Instant Replay annulée (Ctrl+Shift+R).".into(),
+                        ));
+                    }
+                    Err(e) => {
+                        let _ = proxy_save.send_event(UserEvent::Log(format!(
+                            "[WARN] Instant Replay indisponible (Ctrl+Shift+R) : {}",
+                            e
+                        )));
+                    }
+                }
+            });
         }
     });
     let tray_proxy = proxy.clone();

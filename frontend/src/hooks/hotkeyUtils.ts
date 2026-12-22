@@ -193,7 +193,6 @@ export function areMultiDevicesEqual(a: MultiDeviceItem[], b: MultiDeviceItem[])
       x.is_connected !== y.is_connected ||
       x.is_mirror_active !== y.is_mirror_active ||
       x.is_paused !== y.is_paused ||
-      x.oauth_active !== y.oauth_active ||
       x.battery_percent !== y.battery_percent ||
       x.temperature_c !== y.temperature_c ||
       x.latency_ms !== y.latency_ms ||
@@ -213,7 +212,6 @@ export function areMultiDevicesEqual(a: MultiDeviceItem[], b: MultiDeviceItem[])
         ca.state !== cb.state ||
         ca.action_type !== cb.action_type ||
         ca.is_running !== cb.is_running ||
-        ca.needs_update !== cb.needs_update ||
         ca.profile_name !== cb.profile_name ||
         ca.can_auto_install !== cb.can_auto_install ||
         ca.kind_desc !== cb.kind_desc ||

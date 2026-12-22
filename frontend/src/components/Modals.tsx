@@ -14,7 +14,6 @@ export const Modals: React.FC = () => {
   const {
     activeModal,
     closeModal,
-    cloneTipSlot,
     wifiTabMode,
     wifiDetectedIp,
     usbDebugStatus,
@@ -44,7 +43,7 @@ export const Modals: React.FC = () => {
     detail: t('usb_not_detected_detail', 'Débogage USB non activé ou aucun câble data détecté.'),
   };
 
-  const isAnyDialogOpen = Boolean(activeModal) || cloneTipSlot !== null;
+  const isAnyDialogOpen = Boolean(activeModal);
 
   useEffect(() => {
     if (!isAnyDialogOpen) return;
@@ -117,7 +116,7 @@ export const Modals: React.FC = () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyTrap, true);
     };
-  }, [isAnyDialogOpen, activeModal, cloneTipSlot]);
+  }, [isAnyDialogOpen, activeModal]);
 
   const handleCustomizeHotkeys = () => {
     skipNextFocusRestoreRef.current = true;
@@ -164,11 +163,17 @@ export const Modals: React.FC = () => {
     }
   }, [activeModal, wifiTabMode, effectiveUsbStatus.state]);
 
+  const wifiPairIpRef = useRef(wifiPairIp);
+  wifiPairIpRef.current = wifiPairIp;
+  const lastPrefilledWifiIpRef = useRef<string>('');
   useEffect(() => {
-    if (wifiDetectedIp && !wifiPairIp) {
-      setWifiPairIp(wifiDetectedIp);
+    if (wifiDetectedIp && wifiDetectedIp !== lastPrefilledWifiIpRef.current) {
+      lastPrefilledWifiIpRef.current = wifiDetectedIp;
+      if (!wifiPairIpRef.current) {
+        setWifiPairIp(wifiDetectedIp);
+      }
     }
-  }, [wifiDetectedIp, wifiPairIp, setWifiPairIp]);
+  }, [wifiDetectedIp, setWifiPairIp]);
 
   return (
     <>

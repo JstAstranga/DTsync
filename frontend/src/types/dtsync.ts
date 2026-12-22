@@ -35,8 +35,7 @@ export interface ActiveGameWindow {
 export type AccountDetectionState =
   | 'Ready'
   | 'NeedInstall'
-  | 'MissingClone'
-  | 'SamsungNoClone'
+  | 'ProfileMissing'
   | 'NotInstalled';
 
 export interface DetectedAccountStatus {
@@ -50,7 +49,6 @@ export interface DetectedAccountStatus {
   can_auto_install: boolean;
   action_type: string;
   is_running?: boolean;
-  needs_update?: boolean;
   profile_name?: string;
 }
 
@@ -68,7 +66,6 @@ export interface MultiDeviceItem {
   temperature_c: number | null;
   latency_ms: number | null;
   usb_speed?: string | null;
-  oauth_active?: boolean;
   accounts: DetectedAccountStatus[];
 }
 
@@ -211,13 +208,6 @@ export interface DailyPlannerState {
   date: string;
   tasks: DailyTask[];
   checks: Record<string, boolean>;
-}
-
-export interface CloneProgressState {
-  slot: number;
-  serial: string;
-  percent: number;
-  label: string;
 }
 
 export interface ToastAction {

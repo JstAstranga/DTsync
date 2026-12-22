@@ -475,8 +475,10 @@ impl ScrcpyManager {
                 && crate::adb::recovery::get_stay_on(&ser).is_none()
             {
                 let mut q = std::process::Command::new(&adb_path);
-                q.env("ADB_MDNS_AUTO_CONNECT", "0")
-                    .env("ADB_MDNS_OPENSCREEN", "0");
+                crate::adb::configure_adb_sync_cmd(&mut q, false);
+                if crate::adb::verify_adb_before_spawn().is_err() {
+                    return;
+                }
                 if !ser.is_empty() {
                     q.args(["-s", &ser]);
                 }
@@ -502,8 +504,10 @@ impl ScrcpyManager {
                 }
             }
             let mut c = std::process::Command::new(&adb_path);
-            c.env("ADB_MDNS_AUTO_CONNECT", "0")
-                .env("ADB_MDNS_OPENSCREEN", "0");
+            crate::adb::configure_adb_sync_cmd(&mut c, false);
+            if crate::adb::verify_adb_before_spawn().is_err() {
+                return;
+            }
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
@@ -560,8 +564,10 @@ impl ScrcpyManager {
         let adb_path = self.adb.adb_path.clone();
         let run_restore = move || {
             let mut c = std::process::Command::new(&adb_path);
-            c.env("ADB_MDNS_AUTO_CONNECT", "0")
-                .env("ADB_MDNS_OPENSCREEN", "0");
+            crate::adb::configure_adb_sync_cmd(&mut c, false);
+            if crate::adb::verify_adb_before_spawn().is_err() {
+                return;
+            }
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }
@@ -641,8 +647,10 @@ impl ScrcpyManager {
                 return;
             }
             let mut c = std::process::Command::new(&adb_path);
-            c.env("ADB_MDNS_AUTO_CONNECT", "0")
-                .env("ADB_MDNS_OPENSCREEN", "0");
+            crate::adb::configure_adb_sync_cmd(&mut c, false);
+            if crate::adb::verify_adb_before_spawn().is_err() {
+                return;
+            }
             if !ser.is_empty() {
                 c.args(["-s", &ser]);
             }

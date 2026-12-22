@@ -33,18 +33,6 @@ export function parseLogEntry(id: number, raw: string): LogEntry {
       lastLineColor: 'var(--status-warn)',
     };
   }
-  if (upper.includes('[CLONAGE]') || upper.includes('[CLONE]') || upper.includes('CLONAGE')) {
-    return {
-      id,
-      time,
-      tag: 'CLONE',
-      tagClass: 'bg-[var(--status-info-bg)] text-[var(--status-info)] border border-[var(--status-info-border)]',
-      lineClass: 'text-[var(--status-info)]',
-      text: raw,
-      categories: ['all', 'system'],
-      lastLineColor: 'var(--status-info)',
-    };
-  }
   if (upper.includes('ERREUR') || upper.includes('ERROR') || upper.includes('ÉCHEC')) {
     return {
       id,

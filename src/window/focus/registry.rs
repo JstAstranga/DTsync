@@ -301,14 +301,15 @@ pub fn get_window_sort_key(title: &str) -> (u32, String) {
     }
     let slot = if title.contains("Principal") || title.contains("Compte 1") {
         1
-    } else if title.contains("Compte 2") || title.contains("Clone 1") || title.contains("dtsync1") {
+    } else if title.contains("Compte 2") || title.contains("Island") || title.contains("Profil Pro") {
         2
-    } else if title.contains("Compte 3") || title.contains("Clone 2") || title.contains("dtsync2") {
+    } else if title.contains("Compte 3") || title.contains("Dual App") {
         3
-    } else if title.contains("Compte 4") || title.contains("Clone 3") || title.contains("dtsync3") {
+    } else if title.contains("Compte 4")
+        || title.contains("Dossier Sécurisé")
+        || title.contains("Secure Folder")
+    {
         4
-    } else if title.contains("Clone") {
-        3
     } else {
         99
     };

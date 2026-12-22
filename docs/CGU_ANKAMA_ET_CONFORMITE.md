@@ -23,7 +23,7 @@ DTSync sert uniquement à afficher vos écrans Android sur PC et à passer rapid
 | **Jeu 100 % manuel** | Aucun bot, aucune macro, aucune action automatique : vous jouez chaque personnage vous-même. |
 | **Un seul compte contrôlé à la fois** | Chaque clic souris ou touche clavier n'agit que sur la **seule fenêtre active au premier plan**, jamais sur plusieurs comptes en même temps. |
 | **Aucun émulateur** | Le jeu tourne directement sur votre vrai smartphone ou tablette Android, pas sur un PC virtuel. |
-| **Application & connexion officielles** | Sur profil principal et profils rattachés Android natifs (Professionnel / Island / Shelter / Dual App), le jeu s'exécute depuis l'application officielle Play Store intacte, sans aucune modification binaire ni lecture d'identifiants. L'outil optionnel de préparation locale d'emplacement isolé reste hors connexion serveur et ne doit pas être confondu avec une automatisation. |
+| **Application & connexion 100 % officielles** | Sur le profil principal (`User 0`) et tous les profils rattachés Android natifs (Island / Profil Pro, Clone intégré / Dual App constructeur, Dossier Sécurisé Samsung `User 150`), le jeu s'exécute strictement depuis l'APK officiel du Google Play Store (`com.ankama.dofustouch`), intact, sans aucune modification d'APK, sans re-signature, sans moteur Java embarqué et sans aucune lecture d'identifiants. |
 
 ---
 
@@ -42,7 +42,7 @@ DTSync propose uniquement des **raccourcis de changement de fenêtre Windows** (
 
 Pour afficher plusieurs comptes côte à côte sur un même moniteur PC depuis votre tablette ou téléphone :
 
-1. **Profils rattachés Android natifs (recommandé, zéro altération) & isolation locale optionnelle** : DTSync privilégie le compte principal officiel (`User 0`) et les profils attachés natifs d'Android (profil professionnel *Island* / *Shelter*, Dual App constructeur), qui exécutent l'APK officiel du Play Store sans aucune modification. Un utilitaire optionnel de préparation locale d'emplacement isolé existe également à titre de repli pour les appareils dépourvus de profils multiples natifs : il ajuste localement l'identifiant d'application et signe l'APK localement (ce qui modifie la signature locale du paquet et peut relever des règles d'intégrité client des CGU : privilégiez les profils natifs dès que votre appareil les propose). Évitez le Second Espace complet qui masque les autres fenêtres.
+1. **Profils rattachés Android natifs (100 % officiel, zéro altération)** : DTSync fonctionne exclusivement avec l'application officielle **DOFUS Touch** (`com.ankama.dofustouch`) installée depuis le Google Play Store sur votre profil principal (`User 0`) et vos profils rattachés natifs Android (**Island / Profil Pro**, **Clone intégré / Dual App** constructeur, **Dossier Sécurisé Samsung `User 150`**), ou sur un **2e appareil Android** pour jouer à 4 comptes et plus. Aucune modification d'APK, aucune re-signature et aucun outil de clonage binaire n'est présent dans DTSync. Évitez le *Second Espace* complet (utilisateur indépendant) qui remplace l'écran entier au lieu de s'ouvrir côte à côte.
 2. **Affichages virtuels isolés (`--new-display`)** : Chaque session ouvre un affichage virtuel Android natif via `scrcpy` sur son propre port local (`127.0.0.1`), sans modifier les fichiers de jeu sur les serveurs.
 3. **Écran physique éteint & protection batterie** : L'option d'extinction de dalle (`--turn-screen-off`) et le bridage de charge à 80 % utilisent uniquement les commandes système Android standard pour préserver la batterie et éviter la surchauffe de votre matériel lors des longues sessions.
 
@@ -52,7 +52,7 @@ Pour afficher plusieurs comptes côte à côte sur un même moniteur PC depuis v
 
 * **Aucun fichier du jeu n'est redistribué :** le dépôt open source de DTSync ne contient **aucun APK**, aucune ressource graphique extraite de DOFUS Touch, aucune police, ni aucun son appartenant à Ankama Games.
 * **Authentification officielle :** lors de la connexion à vos comptes, vous vous identifiez toujours directement sur la page officielle Ankama sur votre appareil Android. DTSync ne voit, ne stocke et ne manipule jamais vos mots de passe ou jetons OAuth.
-* **Almanax :** l'onglet Almanax consulte publiquement les informations calendaires pour vous aider à préparer vos offrandes et prévisions à 7 jours sans aucune interaction avec le client de jeu.
+* **Almanax :** l'onglet Almanax consulte publiquement les informations calendaires pour vous aider à préparer vos offrandes et prévisions à 30 jours sans aucune interaction avec le client de jeu.
 * **Captures d'écran & vidéos :** l'outil de capture utilise `adb exec-out screencap` et `scrcpy --record`, enregistrant localement dans le dossier de votre choix sur votre PC.
 
 ---

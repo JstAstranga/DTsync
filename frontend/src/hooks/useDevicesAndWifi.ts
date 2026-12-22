@@ -45,11 +45,11 @@ export function useDevicesAndWifi({
   const [accountAliases, setAccountAliases] = useState<Record<string, string>>(() =>
     readInitialJsonRecord('dtsync_scoped_account_aliases'),
   );
-  const [accountOrder, setAccountOrder] = useState<number[]>([0, 10, 13, 14]);
+  const [accountOrder, setAccountOrder] = useState<number[]>([0, 10, 13, 150]);
   const [savedDevices, setSavedDevices] = useState<SavedDevice[]>([]);
   const [collapsedDevices, setCollapsedDevices] = useState<Record<string, boolean>>({});
   const [targetDeviceSerial, setTargetDeviceSerial] = useState<string>('');
-  const [applyAllDevices, setApplyAllDevices] = useState<boolean>(true);
+  const [applyAllDevices, setApplyAllDevices] = useState<boolean>(false);
   const [deviceSourceFilter, setDeviceSourceFilterState] = useState<string>('all');
 
   const [isMirrorActive, setIsMirrorActive] = useState(false);
@@ -187,7 +187,6 @@ export function useDevicesAndWifi({
       const scopedKey = `${deviceSerial}:${userId}`;
       if (!clean) {
         delete nextScoped[scopedKey];
-        delete nextScoped[String(userId)];
       } else {
         nextScoped[scopedKey] = clean;
       }
@@ -197,7 +196,6 @@ export function useDevicesAndWifi({
         const next = { ...prev };
         if (!clean) {
           delete next[scopedKey];
-          delete next[String(userId)];
         } else {
           next[scopedKey] = clean;
         }

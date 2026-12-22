@@ -1013,7 +1013,6 @@ fn test_mirror_and_screen_off_port_allocation_avoids_collisions() {
 
 #[test]
 fn test_spec001_mobile_reliability_and_optional_ime_invariants() {
-    use dtsync::adb::packages::parse_version_code_lines;
     use dtsync::scrcpy::builder::{
         build_instance_args_with_options, CameraZoomMode, DisplayModePreset, QualityPreset,
         ScrcpyComfortOptions,
@@ -1092,25 +1091,23 @@ fn test_spec001_mobile_reliability_and_optional_ime_invariants() {
     assert!(usb_audio.contains(&"--audio-buffer=30".to_string()));
     assert!(wifi_audio.contains(&"--audio-buffer=50".to_string()));
 
-    // 3. VersionCode parser identifies outdated clones vs official game
-    let dumpsys_vers = "com.ankama.dofustouch|    versionCode=120045 minSdk=24 targetSdk=34\n\
-                        com.ankama.dofustouc1|    versionCode=120040 minSdk=24 targetSdk=34\n\
-                        com.ankama.dofustouc2|    versionCode=120045 minSdk=24 targetSdk=34\n";
-    let parsed_vers = parse_version_code_lines(dumpsys_vers);
-    assert_eq!(parsed_vers.get("com.ankama.dofustouch").copied(), Some(120_045));
-    assert_eq!(parsed_vers.get("com.ankama.dofustouc1").copied(), Some(120_040));
-    assert!(parsed_vers["com.ankama.dofustouc1"] < parsed_vers["com.ankama.dofustouch"]);
-    assert!(parsed_vers["com.ankama.dofustouc2"] == parsed_vers["com.ankama.dofustouch"]);
-
-    // 4. resolve_account_target preserves Work Profile uid (10) while keeping User 0 clones at 0
+    // 3. resolve_account_target maps all native Android profiles directly to official com.ankama.dofustouch
     let adb = dtsync::adb::AdbClient {
         adb_path: std::path::PathBuf::from("adb.exe"),
     };
     let mgr = dtsync::scrcpy::ScrcpyManager::new(adb).expect("ScrcpyManager::new");
-    mgr.set_account_package("SER_X", 10, "com.ankama.dofustouch");
-    mgr.set_account_package("SER_X", 2, "com.ankama.dofustouc1");
-    assert_eq!(mgr.resolve_account_target("SER_X", 10), (10, "com.ankama.dofustouch".to_string()));
-    assert_eq!(mgr.resolve_account_target("SER_X", 2), (0, "com.ankama.dofustouc1".to_string()));
+    for uid in [0u32, 10, 13, 95, 150, 999] {
+        assert_eq!(
+            mgr.resolve_account_target("SER_X", uid),
+            (uid, "com.ankama.dofustouch".to_string())
+        );
+    }
+    assert_eq!(mgr.allocate_port_for_device("", 0), 27183);
+    assert_eq!(mgr.allocate_port_for_device("", 10), 27184);
+    assert_eq!(mgr.allocate_port_for_device("", 13), 27185);
+    assert_eq!(mgr.allocate_port_for_device("", 95), 27185);
+    assert_eq!(mgr.allocate_port_for_device("", 999), 27185);
+    assert_eq!(mgr.allocate_port_for_device("", 150), 27186);
 
     // 5. Critical source invariants from Spec 001
     let adb_mod = include_str!("../src/adb/mod.rs");

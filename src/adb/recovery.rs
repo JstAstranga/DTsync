@@ -10,14 +10,6 @@ static IDENTITY_CACHE: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PlayProtectPrevState {
-    #[serde(default)]
-    pub prev_verify: Option<String>,
-    #[serde(default)]
-    pub prev_consent: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeviceRecoveryRecord {
     pub hw_id: String,
     #[serde(default)]
@@ -29,11 +21,9 @@ pub struct DeviceRecoveryRecord {
     #[serde(default)]
     pub stay_on_prev: Option<String>,
     #[serde(default)]
-    pub play_protect_prev: Option<PlayProtectPrevState>,
-    #[serde(default)]
-    pub oauth_packages: Vec<String>,
-    #[serde(default)]
     pub learned_prev_protect_mode: Option<String>,
+    #[serde(default)]
+    pub doze_added: bool,
 }
 
 impl DeviceRecoveryRecord {
@@ -41,9 +31,8 @@ impl DeviceRecoveryRecord {
         self.auto_dnd_prev.is_some()
             || self.bypass_charging_prev.is_some()
             || self.stay_on_prev.is_some()
-            || self.play_protect_prev.is_some()
-            || !self.oauth_packages.is_empty()
             || self.learned_prev_protect_mode.is_some()
+            || self.doze_added
     }
 
     fn matches_key(&self, key: &str) -> bool {
@@ -72,8 +61,6 @@ fn default_journal_version() -> u32 {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecoveryReplaySummary {
-    pub oauth_restored: Vec<String>,
-    pub play_protect_restored: bool,
     pub stay_on_restored: bool,
     pub auto_dnd_restored: bool,
     pub bypass_charging_restored: bool,
@@ -110,8 +97,15 @@ fn write_journal_unlocked(journal: &RecoveryJournalFile) {
         }
         return;
     }
-    if let Ok(json) = serde_json::to_string_pretty(journal) {
-        let _ = crate::storage::atomic_write_str(&path, &json);
+    match serde_json::to_string_pretty(journal) {
+        Ok(json) => {
+            if let Err(e) = crate::storage::atomic_write_str(&path, &json) {
+                eprintln!("[WARN] Échec écriture crash_recovery_journal.json : {}", e);
+            }
+        }
+        Err(e) => {
+            eprintln!("[WARN] Échec sérialisation crash_recovery_journal.json : {}", e);
+        }
     }
 }
 
@@ -277,18 +271,6 @@ pub fn register_device_identity(hw_id: &str, serial: &str) {
         if merged.stay_on_prev.is_none() {
             merged.stay_on_prev = other.stay_on_prev;
         }
-        merged.play_protect_prev = match (merged.play_protect_prev.take(), other.play_protect_prev) {
-            (Some(a), Some(b)) => Some(PlayProtectPrevState {
-                prev_verify: a.prev_verify.or(b.prev_verify),
-                prev_consent: a.prev_consent.or(b.prev_consent),
-            }),
-            (a, b) => a.or(b),
-        };
-        for pkg in other.oauth_packages {
-            if !merged.oauth_packages.contains(&pkg) {
-                merged.oauth_packages.push(pkg);
-            }
-        }
         if merged.learned_prev_protect_mode.is_none() {
             merged.learned_prev_protect_mode = other.learned_prev_protect_mode;
         }
@@ -348,13 +330,18 @@ pub fn clear_auto_dnd(key: &str) {
     let alt = resolved_key(k);
     let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut journal = read_journal_unlocked();
-    if let Some(idx) = journal
-        .records
-        .iter()
-        .position(|r| r.matches_key(k) || (!alt.is_empty() && r.matches_key(&alt)))
-        && journal.records[idx].auto_dnd_prev.take().is_some()
-    {
-        prune_if_unlinked_empty(&mut journal.records, idx);
+    let mut changed = false;
+    for rec in &mut journal.records {
+        if (rec.matches_key(k) || (!alt.is_empty() && rec.matches_key(&alt)))
+            && rec.auto_dnd_prev.take().is_some()
+        {
+            changed = true;
+        }
+    }
+    if changed {
+        for idx in (0..journal.records.len()).rev() {
+            prune_if_unlinked_empty(&mut journal.records, idx);
+        }
         write_journal_unlocked(&journal);
     }
 }
@@ -406,13 +393,18 @@ pub fn clear_bypass_charging(key: &str) {
     let alt = resolved_key(k);
     let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut journal = read_journal_unlocked();
-    if let Some(idx) = journal
-        .records
-        .iter()
-        .position(|r| r.matches_key(k) || (!alt.is_empty() && r.matches_key(&alt)))
-        && journal.records[idx].bypass_charging_prev.take().is_some()
-    {
-        prune_if_unlinked_empty(&mut journal.records, idx);
+    let mut changed = false;
+    for rec in &mut journal.records {
+        if (rec.matches_key(k) || (!alt.is_empty() && rec.matches_key(&alt)))
+            && rec.bypass_charging_prev.take().is_some()
+        {
+            changed = true;
+        }
+    }
+    if changed {
+        for idx in (0..journal.records.len()).rev() {
+            prune_if_unlinked_empty(&mut journal.records, idx);
+        }
         write_journal_unlocked(&journal);
     }
 }
@@ -422,8 +414,6 @@ pub fn has_any_pending_actionable_recovery() -> bool {
         r.auto_dnd_prev.is_some()
             || r.bypass_charging_prev.is_some()
             || r.stay_on_prev.is_some()
-            || r.play_protect_prev.is_some()
-            || !r.oauth_packages.is_empty()
     })
 }
 
@@ -476,126 +466,18 @@ pub fn clear_stay_on(key: &str) {
     let alt = resolved_key(k);
     let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut journal = read_journal_unlocked();
-    if let Some(idx) = journal
-        .records
-        .iter()
-        .position(|r| r.matches_key(k) || (!alt.is_empty() && r.matches_key(&alt)))
-        && journal.records[idx].stay_on_prev.take().is_some()
-    {
-        prune_if_unlinked_empty(&mut journal.records, idx);
-        write_journal_unlocked(&journal);
-    }
-}
-
-pub fn record_play_protect(key: &str, prev_verify: Option<&str>, prev_consent: Option<&str>) {
-    let k = key.trim();
-    if k.is_empty() {
-        return;
-    }
-    let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut journal = read_journal_unlocked();
-    let idx = find_or_create_record_idx(&mut journal.records, k);
-    journal.records[idx].play_protect_prev = Some(PlayProtectPrevState {
-        prev_verify: prev_verify.map(str::to_string),
-        prev_consent: prev_consent.map(str::to_string),
-    });
-    write_journal_unlocked(&journal);
-}
-
-pub fn get_play_protect(key: &str) -> Option<PlayProtectPrevState> {
-    get_record(key).and_then(|r| r.play_protect_prev)
-}
-
-pub fn clear_play_protect(key: &str) {
-    let k = key.trim();
-    if k.is_empty() {
-        return;
-    }
-    let alt = resolved_key(k);
-    let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut journal = read_journal_unlocked();
-    if let Some(idx) = journal
-        .records
-        .iter()
-        .position(|r| r.matches_key(k) || (!alt.is_empty() && r.matches_key(&alt)))
-        && journal.records[idx].play_protect_prev.take().is_some()
-    {
-        prune_if_unlinked_empty(&mut journal.records, idx);
-        write_journal_unlocked(&journal);
-    }
-}
-
-pub fn record_oauth_packages(key: &str, paused_packages: &[String]) {
-    let k = key.trim();
-    if k.is_empty() || paused_packages.is_empty() {
-        return;
-    }
-    let valid: Vec<String> = paused_packages
-        .iter()
-        .filter(|p| super::validate_package_name(p).is_ok())
-        .cloned()
-        .collect();
-    if valid.is_empty() {
-        return;
-    }
-    let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut journal = read_journal_unlocked();
-    let idx = find_or_create_record_idx(&mut journal.records, k);
     let mut changed = false;
-    for pkg in valid {
-        if !journal.records[idx].oauth_packages.contains(&pkg) {
-            journal.records[idx].oauth_packages.push(pkg);
+    for rec in &mut journal.records {
+        if (rec.matches_key(k) || (!alt.is_empty() && rec.matches_key(&alt)))
+            && rec.stay_on_prev.take().is_some()
+        {
             changed = true;
         }
     }
     if changed {
-        write_journal_unlocked(&journal);
-    }
-}
-
-pub fn replace_oauth_packages(key: &str, remaining: &[String]) {
-    let k = key.trim();
-    if k.is_empty() {
-        return;
-    }
-    let valid: Vec<String> = remaining
-        .iter()
-        .filter(|p| super::validate_package_name(p).is_ok())
-        .cloned()
-        .collect();
-    if valid.is_empty() {
-        clear_oauth_packages(k);
-        return;
-    }
-    let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut journal = read_journal_unlocked();
-    let idx = find_or_create_record_idx(&mut journal.records, k);
-    journal.records[idx].oauth_packages = valid;
-    write_journal_unlocked(&journal);
-}
-
-pub fn get_oauth_packages(key: &str) -> Vec<String> {
-    get_record(key)
-        .map(|r| r.oauth_packages)
-        .unwrap_or_default()
-}
-
-pub fn clear_oauth_packages(key: &str) {
-    let k = key.trim();
-    if k.is_empty() {
-        return;
-    }
-    let alt = resolved_key(k);
-    let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut journal = read_journal_unlocked();
-    if let Some(idx) = journal
-        .records
-        .iter()
-        .position(|r| r.matches_key(k) || (!alt.is_empty() && r.matches_key(&alt)))
-        && !journal.records[idx].oauth_packages.is_empty()
-    {
-        journal.records[idx].oauth_packages.clear();
-        prune_if_unlinked_empty(&mut journal.records, idx);
+        for idx in (0..journal.records.len()).rev() {
+            prune_if_unlinked_empty(&mut journal.records, idx);
+        }
         write_journal_unlocked(&journal);
     }
 }
@@ -627,19 +509,43 @@ pub fn clear_learned_prev_protect_mode(key: &str) {
     let alt = resolved_key(k);
     let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut journal = read_journal_unlocked();
-    if let Some(idx) = journal
-        .records
-        .iter()
-        .position(|r| r.matches_key(k) || (!alt.is_empty() && r.matches_key(&alt)))
-        && journal.records[idx].learned_prev_protect_mode.take().is_some()
-    {
+    let mut changed = false;
+    for rec in &mut journal.records {
+        if (rec.matches_key(k) || (!alt.is_empty() && rec.matches_key(&alt)))
+            && rec.learned_prev_protect_mode.take().is_some()
+        {
+            changed = true;
+        }
+    }
+    if changed {
+        for idx in (0..journal.records.len()).rev() {
+            prune_if_unlinked_empty(&mut journal.records, idx);
+        }
+        write_journal_unlocked(&journal);
+    }
+}
+
+pub fn set_doze_added(key: &str, added: bool) {
+    let k = key.trim();
+    if k.is_empty() {
+        return;
+    }
+    let _g = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut journal = read_journal_unlocked();
+    let idx = find_or_create_record_idx(&mut journal.records, k);
+    if journal.records[idx].doze_added != added {
+        journal.records[idx].doze_added = added;
         prune_if_unlinked_empty(&mut journal.records, idx);
         write_journal_unlocked(&journal);
     }
 }
 
+pub fn is_doze_added(key: &str) -> bool {
+    get_record(key).is_some_and(|r| r.doze_added)
+}
+
 /// Replays all pending crash-recovery entries for `serial` (mapped to `hw_id`) in safe deterministic order:
-/// OAuth -> DOFUS package enable & preferred activities -> Play Protect -> stay_on -> Auto-DND -> Bypass Charging.
+/// stay_on -> Auto-DND -> Bypass Charging.
 pub async fn replay_pending_recovery_for_device(
     adb: &AdbClient,
     serial: &str,
@@ -647,24 +553,12 @@ pub async fn replay_pending_recovery_for_device(
 ) -> RecoveryReplaySummary {
     register_device_identity(hw_id, serial);
 
-    let crash_oauth = adb.recover_pending_oauth(serial).await;
-    let mut oauth_restored = adb.ensure_all_dofus_packages_enabled(serial).await;
-    for p in crash_oauth {
-        if !oauth_restored.contains(&p) {
-            oauth_restored.push(p);
-        }
-    }
-    adb.clear_dofus_preferred_activities(serial).await;
-
-    let play_protect_restored = adb.recover_pending_play_protect(serial).await;
     let stay_on_restored =
         crate::scrcpy::screen::recover_pending_session_cleanup(adb, serial).await;
     let auto_dnd_restored = adb.restore_tablet_dnd_if_saved(serial).await;
     let bypass_charging_restored = adb.restore_bypass_charging_if_saved(serial).await;
 
     RecoveryReplaySummary {
-        oauth_restored,
-        play_protect_restored,
         stay_on_restored,
         auto_dnd_restored,
         bypass_charging_restored,

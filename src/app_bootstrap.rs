@@ -217,12 +217,6 @@ pub fn apply_initial_settings(
     {
         window::set_background_throttling(fps_t != "false");
     }
-    if let Some(oauth) = initial_settings.get("dtsync_auto_oauth_routing") {
-        *scrcpy
-            .auto_oauth_routing
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = oauth != "false";
-    }
     for (k, v) in initial_settings {
         scrcpy.apply_comfort_setting(k, v);
     }
@@ -353,7 +347,6 @@ pub fn push_startup_scripts(
             "almanax" => Some("setTimeout(() => switchRightTab('almanax'), 300);"),
             "account_guide" => Some("setTimeout(() => openAccountGuideModal(), 300);"),
             "island_guide" => Some("setTimeout(() => openIslandGuideModal(), 300);"),
-            "clone_guide" => Some("setTimeout(() => openCloneGuideModal(), 300);"),
             "usb_guide" => Some("setTimeout(() => openUsbGuideModal(), 300);"),
             "wifi_modal" => Some("setTimeout(() => openWifiConnectModal(), 300);"),
             "wifi_modal_scrolled" => Some(
@@ -371,7 +364,6 @@ pub fn push_startup_scripts(
             "almanax_detail" => {
                 Some("window._autoOpenDetail = true; setTimeout(() => switchRightTab('almanax'), 300);")
             }
-            "clone_ready" => Some("setTimeout(() => openCloneReadyModal && openCloneReadyModal(4), 300);"),
             _ => None,
         };
         if let Some(s) = script {

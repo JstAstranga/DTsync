@@ -24,8 +24,6 @@ interface UseHotkeysAndShortcutsParams {
   activeModalRef: MutableRefObject<ActiveModalId>;
   setActiveModal: Dispatch<SetStateAction<ActiveModalId>>;
   closeModal: () => void;
-  cloneTipSlotRef: MutableRefObject<number | null>;
-  setCloneTipSlot: Dispatch<SetStateAction<number | null>>;
   isAlmanaxDrawerOpenRef: MutableRefObject<boolean>;
   setAlmanaxDrawerOpen: Dispatch<SetStateAction<boolean>>;
 }
@@ -42,8 +40,6 @@ export function useHotkeysAndShortcuts({
   activeModalRef,
   setActiveModal,
   closeModal,
-  cloneTipSlotRef,
-  setCloneTipSlot,
   isAlmanaxDrawerOpenRef,
   setAlmanaxDrawerOpen,
 }: UseHotkeysAndShortcutsParams) {
@@ -164,9 +160,7 @@ export function useHotkeysAndShortcuts({
         return;
       }
       if (e.key === 'Escape') {
-        if (cloneTipSlotRef.current !== null) {
-          setCloneTipSlot(null);
-        } else if (activeModalRef.current) {
+        if (activeModalRef.current) {
           closeModal();
         } else if (isAlmanaxDrawerOpenRef.current) {
           setAlmanaxDrawerOpen(false);
@@ -189,7 +183,6 @@ export function useHotkeysAndShortcuts({
         e.altKey ||
         e.metaKey ||
         activeModalRef.current !== null ||
-        cloneTipSlotRef.current !== null ||
         isAlmanaxDrawerOpenRef.current
       ) {
         return;
@@ -241,7 +234,6 @@ export function useHotkeysAndShortcuts({
     accountOrderRef,
     accountsDetectedRef,
     activeModalRef,
-    cloneTipSlotRef,
     closeModal,
     deviceInfoRef,
     focusAccount,
@@ -249,7 +241,6 @@ export function useHotkeysAndShortcuts({
     multiDevicesRef,
     setActiveModal,
     setAlmanaxDrawerOpen,
-    setCloneTipSlot,
     toggleTabletScreen,
   ]);
 

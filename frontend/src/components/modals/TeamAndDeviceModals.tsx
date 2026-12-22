@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../I18nProvider';
 import { useDtsync } from '../../hooks/useDtsyncIpc';
 import { IconX, TeamIconGlyph } from '../Icons';
-import { TEAM_ICONS, normalizeTeamIconId } from './UsbOAuthShared';
+import { TEAM_ICONS, normalizeTeamIconId } from './UsbGuideShared';
 import { buildEffectiveDevices } from '../../utils/devices';
 import {
   getClassSwatchStyle,
@@ -22,8 +22,6 @@ export const TeamAndDeviceModals: React.FC = () => {
     saveTeam,
     deletingTeam,
     deleteTeam,
-    deletingClone,
-    confirmDeleteClone,
     removingDevice,
     confirmRemoveDevice,
     multiDevices,
@@ -410,23 +408,6 @@ export const TeamAndDeviceModals: React.FC = () => {
               <p className="text-[var(--text-muted)]">
                 {t('delete_team_desc', 'Cette action supprime uniquement le raccourci de groupe dans DTSync, sans toucher aux comptes sur votre appareil Android.')}
               </p>
-            </div>
-          ),
-        })}
-
-      {activeModal === 'delete-clone' &&
-        deletingClone &&
-        renderModal({
-          titleId: 'delete-clone-modal-title',
-          title: t('delete_clone_title', 'Supprimer le profil cloné ?'),
-          danger: true,
-          confirmLabel: t('btn_del_team', 'Supprimer'),
-          onConfirm: confirmDeleteClone,
-          body: (
-            <div className="modal-body-content p-4 text-[12px] text-[var(--text-secondary)] leading-relaxed">
-              {t('delete_clone_confirm_msg', 'Voulez-vous désinstaller DOFUS Touch de « {name} » (emplacement {slot}) sur cet appareil ? Votre Compte 1 principal reste intact et vous pourrez le recréer en 1 clic à tout moment.')
-                .replace('{name}', deletingClone.name)
-                .replace('{slot}', String(deletingClone.slot))}
             </div>
           ),
         })}

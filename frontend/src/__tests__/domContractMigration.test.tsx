@@ -225,12 +225,24 @@ describe('Migrated DOM, layout, and window.* bridge contract', () => {
                 slot: 3,
                 user_id: 13,
                 display_name: 'Compte 3',
-                kind_desc: 'Clone',
+                kind_desc: 'Dual App',
                 color_hex: '#F59E0B',
-                state: 'MissingClone',
-                status_badge: 'À cloner',
-                can_auto_install: true,
-                action_type: 'clone',
+                state: 'ProfileMissing',
+                status_badge: 'À créer',
+                can_auto_install: false,
+                action_type: 'guide_dual',
+                is_running: false,
+              },
+              {
+                slot: 4,
+                user_id: 150,
+                display_name: 'Compte 4',
+                kind_desc: 'Dossier Sécurisé',
+                color_hex: '#38BDF8',
+                state: 'ProfileMissing',
+                status_badge: 'À créer',
+                can_auto_install: false,
+                action_type: 'guide_secure',
                 is_running: false,
               },
             ],
@@ -302,10 +314,12 @@ describe('Migrated DOM, layout, and window.* bridge contract', () => {
       expect(collapseBtn.getAttribute('aria-expanded')).toBe('false');
       fireEvent.click(collapseBtn);
 
-      // Account cards: tiles, badges, launch buttons, data attributes, restart SVG
+      // Account cards: native profile tiles, badges, launch buttons, data attributes, restart SVG
       expect(container.querySelector('.tile-principal')).not.toBeNull();
       expect(container.querySelector('.tile-island')).not.toBeNull();
-      expect(container.querySelector('.tile-clone')).not.toBeNull();
+      expect(container.querySelector('.tile-dual')).not.toBeNull();
+      expect(container.querySelector('.tile-secure')).not.toBeNull();
+      expect(container.querySelector('.tile-clone')).toBeNull();
       expect(container.querySelector('#badge-user-0.running')).not.toBeNull();
       expect(container.querySelector('#acc-title-0')).not.toBeNull();
       expect(container.querySelector('#acc-title-10')).not.toBeNull();
@@ -330,20 +344,23 @@ describe('Migrated DOM, layout, and window.* bridge contract', () => {
       expect(devPencil?.querySelector('svg')).not.toBeNull();
       expect(container.innerHTML).not.toContain('✏️');
 
-      // NeedInstall & MissingClone actions
+      // NeedInstall & ProfileMissing actions
       const installGoldBtn = container.querySelector('.auto-install-gold') as HTMLButtonElement;
       expect(installGoldBtn).not.toBeNull();
       spy.posted.length = 0;
       fireEvent.click(installGoldBtn);
       expect(spy.posted.some((p) => p.action === 'install_account' && p.user_id === 10)).toBe(true);
 
-      const prepareCloneBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('Cloner en 1 clic'),
-      ) as HTMLButtonElement;
-      expect(prepareCloneBtn).toBeDefined();
-      spy.posted.length = 0;
-      fireEvent.click(prepareCloneBtn);
-      expect(spy.posted.some((p) => p.action === 'create_clone')).toBe(true);
+      const dualGuideBtn = container.querySelector('.tile-dual button') as HTMLButtonElement;
+      const configureDualBtn = Array.from(
+        container.querySelectorAll('.tile-dual button'),
+      ).find((b) => b.textContent?.includes('Configurer (Guide)')) as HTMLButtonElement;
+      expect(dualGuideBtn).not.toBeNull();
+      expect(configureDualBtn).toBeDefined();
+      fireEvent.click(configureDualBtn);
+      expect(container.querySelector('#account-guide-modal')).not.toBeNull();
+      expect(container.querySelector('#guide-tab-dual')?.getAttribute('aria-selected')).toBe('true');
+      fireEvent.keyDown(window, { key: 'Escape' });
 
       // Cross-device drag-and-drop isolation: dragging a card from device 1 onto device 2 does NOT reorder
       const cardDev1 = container.querySelector('#btn-launch-0')?.closest('.account-card') as HTMLElement;
@@ -704,6 +721,7 @@ describe('Migrated DOM, layout, and window.* bridge contract', () => {
       fireEvent.click(container.querySelector('#btn-open-account-guide') as HTMLButtonElement);
       const accGuideModal = container.querySelector('#account-guide-modal') as HTMLElement;
       expect(accGuideModal).not.toBeNull();
+      expect(accGuideModal.querySelector('#account-guide-tabs')).not.toBeNull();
       expect(accGuideModal.textContent).toContain('Island');
       fireEvent.keyDown(window, { key: 'Escape' });
 

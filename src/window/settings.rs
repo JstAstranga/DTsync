@@ -71,7 +71,6 @@ fn load_app_settings_unlocked() -> HashMap<String, String> {
     map.entry("dtsync_battery_protect".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_battery_unrestricted".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_fps_throttling".to_string()).or_insert_with(|| "true".to_string());
-    map.entry("dtsync_auto_oauth_routing".to_string()).or_insert_with(|| "true".to_string());
     map.entry("dtsync_audio_focus_mode".to_string()).or_insert_with(|| "off".to_string());
     map.entry("dtsync_mirror_audio_dup".to_string()).or_insert_with(|| "false".to_string());
     map.entry("dtsync_audio_duck_level".to_string()).or_insert_with(|| "0.20".to_string());

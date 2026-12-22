@@ -50,6 +50,17 @@ const forbiddenCaseInsensitive = [
   d(100, 116, 32, 99, 108, 111, 110, 101),
   d(100, 116, 99, 108, 111, 110, 101),
   'virtualapp',
+  'create_clone',
+  'delete_clone',
+  'clone-ready-modal',
+  'btn-update-clone',
+  'apkeditor',
+  'uber-apk-signer',
+  'tile-clone',
+];
+
+const forbiddenPatterns = [
+  { label: 'dofustouc (non-official mutated package)', pattern: /dofustouc(?!h)/i },
 ];
 
 const requiredSubstrings = [
@@ -123,13 +134,13 @@ const requiredSubstrings = [
   'Lancer Tous les Comptes',
   'tile-principal',
   'tile-island',
-  'tile-clone',
+  'tile-dual',
+  'tile-secure',
   'acc-title-',
   'acc-title-wrapper',
   'acc-edit-icon',
   'panel-detected-count',
   'auto-install-gold',
-  'Préparer (1 clic)',
   'multi-device-toolbar',
   'btn-auto-all-toggle',
   'btn-refresh-devices',
@@ -251,6 +262,7 @@ const requiredSubstrings = [
   'btn-open-usb-guide',
   'btn-open-account-guide',
   'account-guide-modal',
+  'account-guide-tabs',
   'btn-guide-',
   'theme-btn-obsidian',
   'theme-btn-amakna',
@@ -276,7 +288,7 @@ const requiredSubstrings = [
   'toggle_mirror',
   'set_video_codec',
   'detect_wifi_ip',
-  'create_clone',
+  'install_account',
   'disconnect_device',
   'toggle_power_button',
   'toggle_wifi_mode',
@@ -329,6 +341,12 @@ for (const bad of forbiddenExact) {
 for (const badLower of forbiddenCaseInsensitive) {
   if (htmlLower.includes(badLower)) {
     errors.push(`FORBIDDEN case-insensitive substring found: ${JSON.stringify(badLower)}`);
+  }
+}
+
+for (const { label, pattern } of forbiddenPatterns) {
+  if (pattern.test(html)) {
+    errors.push(`FORBIDDEN pattern matched: ${label}`);
   }
 }
 

@@ -121,7 +121,11 @@ describe('IPC, Modular Hooks & index.html Contract', () => {
       const autoCodecBtn = container.querySelector('#btn-toggle-auto-codec') as HTMLButtonElement;
       expect(autoCodecBtn).not.toBeNull();
       fireEvent.click(autoCodecBtn);
-      expect(spy.posted).toContainEqual({ action: 'set_video_codec', codec: 'h264' });
+      expect(spy.posted).toContainEqual({
+        action: 'set_video_codec',
+        codec: 'h264',
+        device_serial: 'USB_WARM_1',
+      });
 
       act(() => {
         win.updateCaptureStatus?.({

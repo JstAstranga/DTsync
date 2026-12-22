@@ -33,6 +33,7 @@ interface ZeroDeviceWizardProps {
   disconnectedSavedDevices: SavedDevice[];
   onOpenWifiConnectModal: () => void;
   onOpenUsbGuide: () => void;
+  onOpenAccountGuide: () => void;
   onConnectSavedDevice: (sd: SavedDevice) => void;
   onDeleteSavedDevice: (id: string) => void;
 }
@@ -42,6 +43,7 @@ export const ZeroDeviceWizard: React.FC<ZeroDeviceWizardProps> = ({
   disconnectedSavedDevices,
   onOpenWifiConnectModal,
   onOpenUsbGuide,
+  onOpenAccountGuide,
   onConnectSavedDevice,
   onDeleteSavedDevice,
 }) => {
@@ -102,6 +104,16 @@ export const ZeroDeviceWizard: React.FC<ZeroDeviceWizardProps> = ({
             <span>{t('usb_guide', 'Guide USB')}</span>
           </button>
         </div>
+
+        <button
+          id="btn-zero-official-guide"
+          type="button"
+          onClick={onOpenAccountGuide}
+          className="w-full py-1.5 px-2.5 rounded-md text-[11.5px] font-medium bg-transparent hover:bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <IconBook size={12} />
+          <span>{t('zero_open_account_guide', 'Lire le guide multi-comptes officiel')}</span>
+        </button>
       </div>
 
       {disconnectedSavedDevices.length > 0 && (

@@ -37,6 +37,7 @@ pub enum QuickAction {
     ToggleGridFocus,
     ToggleMute,
     ToggleMiniHud,
+    SaveInstantReplay,
 }
 
 type QuickActionHandler = Box<dyn Fn(QuickAction) + Send + Sync + 'static>;
@@ -62,6 +63,7 @@ pub fn is_quick_shortcut_match(vk: u32, ctrl: bool, shift: bool, alt: bool) -> O
         0x4D => Some(QuickAction::ToggleMute),          // Ctrl+Shift+M
         0x50 => Some(QuickAction::TogglePip),           // Ctrl+Shift+P
         0x53 => Some(QuickAction::ScreenshotClipboard), // Ctrl+Shift+S
+        0x52 => Some(QuickAction::SaveInstantReplay),   // Ctrl+Shift+R
         _ => None,
     }
 }

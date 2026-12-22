@@ -37,6 +37,9 @@ impl MirrorRetryTracker {
     }
 }
 
+static MIRROR_UNLOCK_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 impl ScrcpyManager {
     pub fn is_mirror_active(&self) -> bool {
         !self.mirror_processes.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
@@ -276,6 +279,7 @@ impl ScrcpyManager {
         let serial_unlock = target_serial.clone();
         let tx_unlock = log_tx.clone();
         let should_blank_after_unlock = mirror_policy != "keep_on";
+        let my_unlock_gen = MIRROR_UNLOCK_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
 
         tokio::spawn(async move {
             if is_locked && should_blank_after_unlock {
@@ -286,7 +290,9 @@ impl ScrcpyManager {
                 // Poll every 1000ms while mirror is active (up to ~3 minutes, 3x lower ADB overhead)
                 for _ in 0..180 {
                     tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-                    if !scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock) {
+                    if MIRROR_UNLOCK_GEN.load(std::sync::atomic::Ordering::Acquire) != my_unlock_gen
+                        || !scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock)
+                    {
                         break;
                     }
                     let locked = adb_unlock_watcher.is_device_locked(&serial_unlock).await;
@@ -295,7 +301,10 @@ impl ScrcpyManager {
                         tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
                         let mut turned_off = false;
                         for _ in 0..8 {
-                            if !scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock) {
+                            if MIRROR_UNLOCK_GEN.load(std::sync::atomic::Ordering::Acquire)
+                                != my_unlock_gen
+                                || !scrcpy_unlock_watcher.is_device_mirror_active(&serial_unlock)
+                            {
                                 break;
                             }
                             crate::window::focus::mark_window_registry_dirty();

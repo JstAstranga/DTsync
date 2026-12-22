@@ -313,6 +313,46 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
                             "[INFO] Interface USB ADB détectée : actualisation du serveur ADB...".into(),
                         ));
                         let _ = adb_ref.recover_usb_and_preserve_wifi_async(&wifi_sers).await;
+                        let usb_recovered = adb_ref
+                            .list_devices_and_statuses_async()
+                            .await
+                            .map(|(_, st)| {
+                                st.iter()
+                                    .any(|(s, _)| crate::adb::AdbClient::is_usb_serial(s))
+                            })
+                            .unwrap_or(false);
+                        if !usb_recovered {
+                            if !scrcpy_ref.has_any_active_instance()
+                                && !scrcpy_ref.is_mirror_active()
+                            {
+                                let _ = proxy_ref.send_event(UserEvent::Log(
+                                    "[INFO] Relance manuelle du serveur ADB pour réinitialiser la détection USB...".into(),
+                                ));
+                                let _ = adb_ref.restart_adb_server_async().await;
+                                if !wifi_sers.is_empty() {
+                                    let _ = adb_ref
+                                        .recover_usb_and_preserve_wifi_async(&wifi_sers)
+                                        .await;
+                                }
+                                let usb_after_restart = adb_ref
+                                    .list_devices_and_statuses_async()
+                                    .await
+                                    .map(|(_, st)| {
+                                        st.iter()
+                                            .any(|(s, _)| crate::adb::AdbClient::is_usb_serial(s))
+                                    })
+                                    .unwrap_or(false);
+                                if !usb_after_restart {
+                                    let _ = proxy_ref.send_event(UserEvent::Log(
+                                        "[WARN] Tablette visible sous Windows mais en veille USB : déverrouillez son écran ou rebranchez le câble.".into(),
+                                    ));
+                                }
+                            } else {
+                                let _ = proxy_ref.send_event(UserEvent::Log(
+                                    "[INFO] Relance complète d'ADB ignorée car une session est active : déverrouillez la tablette ou rebranchez le câble USB.".into(),
+                                ));
+                            }
+                        }
                     }
                 }
                 let serial =
@@ -503,7 +543,9 @@ pub(super) fn handle(ctx: &IpcContext, action_norm: &str, msg: &IpcMessage) -> b
             let proxy_ref = ctx.proxy.clone();
             let paused_ref = ctx.paused_devices.clone();
             ctx.rt_handle.spawn(async move {
-                let mouse = window::detect_connected_mouse();
+                let mouse = tokio::task::spawn_blocking(window::detect_connected_mouse)
+                    .await
+                    .unwrap_or_default();
                 let _ = proxy_ref.send_event(UserEvent::MouseInfo(mouse));
                 let _ = adb_ref.reconnect_offline_async().await;
                 let _ = adb_ref.ensure_adb_server_started_async().await;

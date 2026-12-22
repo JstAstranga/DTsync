@@ -3,7 +3,6 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type {
   AlmanaxDay,
   CaptureStatusPayload,
-  CloneProgressState,
   DiagnosticReport,
   TeamPreset,
   ToastMessage,
@@ -14,8 +13,8 @@ import type {
 import { postIpcAction } from '../utils/storage';
 import { DEFAULT_CAPTURE_STATUS } from './dtsyncDefaults';
 import type {
+  AccountGuideTabId,
   ActiveModalId,
-  DeleteCloneTarget,
   RemoveDeviceTarget,
 } from './dtsyncTypes';
 
@@ -37,13 +36,11 @@ export function useCaptureAndModals({
   setIsTestingUsb,
 }: UseCaptureAndModalsParams) {
   const [activeModal, setActiveModal] = useState<ActiveModalId>(null);
+  const [accountGuideTab, setAccountGuideTab] = useState<AccountGuideTabId>('why');
   const [selectedAlmanaxDay, setSelectedAlmanaxDay] = useState<AlmanaxDay | null>(null);
   const [editingTeam, setEditingTeam] = useState<TeamPreset | null>(null);
   const [deletingTeam, setDeletingTeam] = useState<TeamPreset | null>(null);
-  const [deletingClone, setDeletingClone] = useState<DeleteCloneTarget | null>(null);
   const [removingDevice, setRemovingDevice] = useState<RemoveDeviceTarget | null>(null);
-  const [cloneProgress, setCloneProgress] = useState<CloneProgressState | null>(null);
-  const [cloneTipSlot, setCloneTipSlot] = useState<number | null>(null);
   const [captureStatus, setCaptureStatus] = useState<CaptureStatusPayload>(DEFAULT_CAPTURE_STATUS);
   const [isStartingRecording, setIsStartingRecording] = useState(false);
   const [diagnosticReport, setDiagnosticReport] = useState<DiagnosticReport | null>(null);
@@ -54,12 +51,9 @@ export function useCaptureAndModals({
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
 
   const recordingStartTimerRef = useRef<number | null>(null);
-  const cloneClearTimerRef = useRef<number | null>(null);
   const wasRecordingRef = useRef(false);
   const activeModalRef = useRef(activeModal);
   activeModalRef.current = activeModal;
-  const cloneTipSlotRef = useRef(cloneTipSlot);
-  cloneTipSlotRef.current = cloneTipSlot;
 
   useEffect(() => {
     return () => {
@@ -67,17 +61,19 @@ export function useCaptureAndModals({
         window.clearTimeout(recordingStartTimerRef.current);
         recordingStartTimerRef.current = null;
       }
-      if (cloneClearTimerRef.current !== null) {
-        window.clearTimeout(cloneClearTimerRef.current);
-        cloneClearTimerRef.current = null;
-      }
     };
   }, []);
 
-  const dismissCloneTip = useCallback(() => setCloneTipSlot(null), []);
+  const openAccountGuideModal = useCallback((tab: AccountGuideTabId = 'why') => {
+    setAccountGuideTab(tab);
+    setActiveModal('account-guide');
+  }, []);
 
   const openModal = useCallback(
     (id: ActiveModalId) => {
+      if (id === 'account-guide') {
+        setAccountGuideTab('why');
+      }
       setActiveModal(id);
       if (id === 'usb-guide') {
         setIsTestingUsb(true);
@@ -109,11 +105,6 @@ export function useCaptureAndModals({
     setActiveModal('delete-team');
   }, []);
 
-  const openDeleteCloneModal = useCallback((target: DeleteCloneTarget) => {
-    setDeletingClone(target);
-    setActiveModal('delete-clone');
-  }, []);
-
   const openRemoveDeviceModal = useCallback((target: RemoveDeviceTarget) => {
     setRemovingDevice(target);
     setActiveModal('remove-device');
@@ -141,32 +132,6 @@ export function useCaptureAndModals({
     showToast,
     targetDeviceSerialRef,
   ]);
-
-  const createClone = useCallback((deviceSerial?: string, slot?: number) => {
-    setCloneProgress({
-      slot: slot ?? 2,
-      serial: deviceSerial || '',
-      percent: 5,
-      label: 'Initialisation du clonage...',
-    });
-    postIpcAction('create_clone', {
-      ...(typeof slot === 'number' ? { slot } : {}),
-      ...(deviceSerial ? { device_serial: deviceSerial, serial: deviceSerial } : {}),
-    });
-  }, []);
-
-  const confirmDeleteClone = useCallback(() => {
-    if (!deletingClone) return;
-    postIpcAction('delete_clone', {
-      user_id: deletingClone.userId,
-      slot: deletingClone.slot,
-      ...(deletingClone.serial
-        ? { device_serial: deletingClone.serial, serial: deletingClone.serial }
-        : {}),
-    });
-    setDeletingClone(null);
-    setActiveModal(null);
-  }, [deletingClone]);
 
   const installDofus = useCallback((userId: number, slot?: number, deviceSerial?: string) => {
     postIpcAction('install_account', {
@@ -268,22 +233,18 @@ export function useCaptureAndModals({
       selectedAlmanaxDay,
       openAlmanaxDetailModal,
       activeModal,
+      accountGuideTab,
+      setAccountGuideTab,
+      openAccountGuideModal,
       openModal,
       closeModal,
       editingTeam,
       openTeamModal,
       deletingTeam,
       openDeleteTeamModal,
-      deletingClone,
-      openDeleteCloneModal,
-      confirmDeleteClone,
       removingDevice,
       openRemoveDeviceModal,
       confirmRemoveDevice,
-      cloneProgress,
-      cloneTipSlot,
-      dismissCloneTip,
-      createClone,
       installDofus,
       updateAvailable,
       updateCheckResult,
@@ -307,13 +268,13 @@ export function useCaptureAndModals({
       importConfig,
     }),
     [
-      selectedAlmanaxDay, openAlmanaxDetailModal, activeModal, openModal, closeModal,
-      editingTeam, openTeamModal, deletingTeam, openDeleteTeamModal, deletingClone,
-      openDeleteCloneModal, confirmDeleteClone, removingDevice, openRemoveDeviceModal,
-      confirmRemoveDevice, cloneProgress, cloneTipSlot, dismissCloneTip, createClone,
-      installDofus, updateAvailable, updateCheckResult, updateProgress, isCheckingUpdate,
-      checkForUpdate, downloadAppUpdate, installAppUpdate, captureStatus, isStartingRecording,
-      takeScreenshot, takeTeamScreenshots, takeScreenshotClipboard, toggleRecording,
+      selectedAlmanaxDay, openAlmanaxDetailModal, activeModal, accountGuideTab,
+      openAccountGuideModal, openModal, closeModal, editingTeam, openTeamModal,
+      deletingTeam, openDeleteTeamModal, removingDevice, openRemoveDeviceModal,
+      confirmRemoveDevice, installDofus, updateAvailable, updateCheckResult,
+      updateProgress, isCheckingUpdate, checkForUpdate, downloadAppUpdate,
+      installAppUpdate, captureStatus, isStartingRecording, takeScreenshot,
+      takeTeamScreenshots, takeScreenshotClipboard, toggleRecording,
       chooseCaptureDir, openCaptureDir, diagnosticReport, isRunningDiagnostic,
       runHardwareDiagnostic, exportConfig, importConfig,
     ],
@@ -323,15 +284,12 @@ export function useCaptureAndModals({
     activeModal,
     activeModalRef,
     setActiveModal,
+    openAccountGuideModal,
     closeModal,
     setSelectedAlmanaxDay,
     openAlmanaxDetailModal,
     setEditingTeam,
     setDeletingTeam,
-    setCloneProgress,
-    cloneTipSlotRef,
-    setCloneTipSlot,
-    cloneClearTimerRef,
     setCaptureStatus,
     setIsStartingRecording,
     recordingStartTimerRef,

@@ -11,5 +11,5 @@ Please never include Wi-Fi pairing codes, personal IP addresses, or Ankama accou
 ## Security Guarantees by Design
 - External URL launching (`open_external_url`) is restricted to a strict compile-time HTTPS allowlist.
 - Wireless pairing codes (`******`) are redacted from activity logs.
-- Cloning cleanup (`uninstall_package` / `delete_clone`) refuses to strip `--user` from `com.ankama.dofustouch` on User 0 so your primary installation can never be wiped accidentally.
-- AXML / `resources.arsc` binary parsing enforces explicit bounds validation against malformed manifests.
+- DTSync runs strictly the unmodified official Google Play Store `com.ankama.dofustouch` APK across native attached Android profiles (Main User 0, Island / Work Profile, OEM Dual App / Clone, Samsung Secure Folder). Zero APK modification, zero re-signing, and zero bundled JRE or JAR tools exist anywhere in the codebase or release archives.
+- User 0 (`com.ankama.dofustouch`) is strictly protected as read-only so your primary Play Store installation can never be modified or wiped by DTSync.

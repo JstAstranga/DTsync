@@ -61,7 +61,7 @@ pub fn parse_running_dofus_processes(ps_output: &str) -> Vec<(u32, String)> {
     let mut seen = std::collections::HashSet::new();
     for line in ps_output.lines() {
         let trimmed = line.trim();
-        if !trimmed.contains("com.ankama.dofustouc") {
+        if !trimmed.contains("com.ankama.dofustouch") {
             continue;
         }
         let parts: Vec<&str> = trimmed.split_whitespace().collect();
@@ -82,7 +82,7 @@ pub fn parse_running_dofus_processes(ps_output: &str) -> Vec<(u32, String)> {
         let Some(pkg) = parts
             .iter()
             .rev()
-            .find(|tok| tok.starts_with("com.ankama.dofustouc"))
+            .find(|tok| tok.starts_with("com.ankama.dofustouch"))
         else {
             continue;
         };

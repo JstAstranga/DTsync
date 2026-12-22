@@ -122,16 +122,17 @@ export function useTeamsAndPlanner({
 
   const setAccountClass = useCallback(
     (uid: number, classId: string, serial?: string) => {
-      const next = { ...accountClasses };
       const scopedKey = serial ? `${serial}:${uid}` : String(uid);
-      if (!classId) {
-        delete next[scopedKey];
-        delete next[String(uid)];
-      } else {
-        next[scopedKey] = classId;
-      }
-      setAccountClasses(next);
-      safeSetStorage('dtsync_account_classes', JSON.stringify(next));
+      setAccountClasses((prev) => {
+        const next = { ...prev };
+        if (!classId) {
+          delete next[scopedKey];
+        } else {
+          next[scopedKey] = classId;
+        }
+        safeSetStorage('dtsync_account_classes', JSON.stringify(next));
+        return next;
+      });
       postIpcAction('set_account_class', {
         user_id: uid,
         name: classId,
@@ -139,16 +140,15 @@ export function useTeamsAndPlanner({
         ...(serial ? { device_serial: serial, serial } : {}),
       });
     },
-    [accountClasses],
+    [],
   );
 
-  const setTeamNote = useCallback(
-    (teamId: string, note: string) => {
-      const cleanId = teamId || 'all';
-      const next = { ...teamNotes };
+  const setTeamNote = useCallback((teamId: string, note: string) => {
+    const cleanId = teamId || 'all';
+    setTeamNotes((prev) => {
+      const next = { ...prev };
       if (!note.trim()) delete next[cleanId];
       else next[cleanId] = note;
-      setTeamNotes(next);
       if (teamNoteDebounceRef.current !== null) {
         window.clearTimeout(teamNoteDebounceRef.current);
       }
@@ -157,9 +157,9 @@ export function useTeamsAndPlanner({
         teamNoteDebounceRef.current = null;
         safeSetStorage('dtsync_team_notes', serialized);
       }, 350);
-    },
-    [teamNotes],
-  );
+      return next;
+    });
+  }, []);
 
   const setActiveTeam = useCallback((teamId: string) => {
     setActiveTeamIdState(teamId || 'all');

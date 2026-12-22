@@ -55,11 +55,8 @@ pub struct ScrcpyManager {
     pub physical_keyboard: Arc<Mutex<bool>>,
     pub account_slots: Arc<Mutex<HashMap<u32, u8>>>,
     pub device_account_slots: Arc<Mutex<HashMap<(String, u32), u8>>>,
-    pub account_packages: Arc<Mutex<HashMap<(String, u32), String>>>,
     pub last_io_bytes: Arc<Mutex<(std::time::Instant, u64)>>,
     pub job_handle: Arc<Mutex<Option<isize>>>,
-    pub auto_oauth_routing: Arc<Mutex<bool>>,
-    pub oauth_registry: Arc<Mutex<crate::adb::oauth::OAuthRouterRegistry>>,
     pub auto_connect_cooldown_until: Arc<Mutex<Option<std::time::Instant>>>,
     pub comfort_options: Arc<Mutex<ScrcpyComfortOptions>>,
     pub device_unsupported_codecs: Arc<Mutex<HashMap<String, std::collections::HashSet<String>>>>,
@@ -229,11 +226,8 @@ impl ScrcpyManager {
                 m
             })),
             device_account_slots: Arc::new(Mutex::new(HashMap::new())),
-            account_packages: Arc::new(Mutex::new(HashMap::new())),
             last_io_bytes: Arc::new(Mutex::new((std::time::Instant::now(), 0))),
             job_handle,
-            auto_oauth_routing: Arc::new(Mutex::new(true)),
-            oauth_registry: Arc::new(Mutex::new(HashMap::new())),
             auto_connect_cooldown_until: Arc::new(Mutex::new(None)),
             comfort_options: Arc::new(Mutex::new(ScrcpyComfortOptions {
                 mirror_screen_policy: "keep_on".to_string(),
@@ -384,9 +378,6 @@ impl ScrcpyManager {
         *lock_unpoison(&self.physical_keyboard) = enabled;
     }
     pub fn is_physical_keyboard_enabled(&self) -> bool { *lock_unpoison(&self.physical_keyboard) }
-    pub fn is_auto_oauth_routing_enabled(&self) -> bool {
-        *lock_unpoison(&self.auto_oauth_routing)
-    }
 
     fn active_uids_for_device(&self, serial: &str) -> Vec<u32> {
         let map = lock_unpoison(&self.active_device_processes);
@@ -431,11 +422,9 @@ impl ScrcpyManager {
             .copied()
             .unwrap_or(match user_id {
                 0 | 1 => 1,
-                2 => 2,
-                3 => 3,
-                4 => 4,
                 10 => 2,
-                13 | 999 => 3,
+                13 | 95 | 999 => 3,
+                150 => 4,
                 s => s as u8,
             })
     }
@@ -470,29 +459,8 @@ impl ScrcpyManager {
             .is_some_and(|until| std::time::Instant::now() < until)
     }
 
-    pub fn set_account_package(&self, serial: &str, user_id: u32, package: &str) {
-        lock_unpoison(&self.account_packages)
-            .insert((serial.to_string(), user_id), package.to_string());
-    }
-
-    pub fn resolve_account_target(&self, serial: &str, user_id: u32) -> (u32, String) {
-        if let Some(pkg) = lock_unpoison(&self.account_packages).get(&(serial.to_string(), user_id))
-        {
-            let is_u0_clone = crate::adb::oauth::is_dofus_clone_package(pkg) || user_id <= 4;
-            let uid = if is_u0_clone { 0 } else { user_id };
-            return (uid, pkg.clone());
-        }
-
-        match user_id {
-            0 | 1 => (0, "com.ankama.dofustouch".to_string()),
-            2 => (0, "com.ankama.dofustouc1".to_string()),
-            3 => (0, "com.ankama.dofustouc2".to_string()),
-            4 => (0, "com.ankama.dofustouc3".to_string()),
-            13 => (13, "com.ankama.dofustouch".to_string()),
-            999 => (999, "com.ankama.dofustouch".to_string()),
-            150 => (150, "com.ankama.dofustouch".to_string()),
-            _ => (user_id, "com.ankama.dofustouch".to_string()),
-        }
+    pub fn resolve_account_target(&self, _serial: &str, user_id: u32) -> (u32, String) {
+        (user_id, "com.ankama.dofustouch".to_string())
     }
 
     pub fn set_account_slot(&self, user_id: u32, slot: u8) {

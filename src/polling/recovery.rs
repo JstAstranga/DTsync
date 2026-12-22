@@ -15,7 +15,6 @@ pub(super) struct PollCaches {
     pub dev_infos: HashMap<String, (Instant, DeviceInfo)>,
     pub accounts: HashMap<String, (tokio::time::Instant, Vec<DetectedAccountStatus>)>,
     pub vitals: HashMap<String, (Instant, DeviceVitals)>,
-    pub u0_packages: HashMap<String, (tokio::time::Instant, Vec<String>)>,
     pub synced_saved_models: HashMap<String, (String, String, String)>,
     pub last_thermal_warn: HashMap<String, Instant>,
 }
@@ -41,7 +40,6 @@ impl PollCaches {
     pub fn clear(&mut self) {
         self.dev_infos.clear();
         self.accounts.clear();
-        self.u0_packages.clear();
         self.synced_saved_models.clear();
         self.last_thermal_warn.clear();
     }
@@ -50,7 +48,6 @@ impl PollCaches {
         self.dev_infos.retain(|k, _| devices.iter().any(|d| d.serial == *k));
         self.accounts.retain(|k, _| devices.iter().any(|d| d.serial == *k));
         self.vitals.retain(|k, _| devices.iter().any(|d| d.serial == *k));
-        self.u0_packages.retain(|k, _| devices.iter().any(|d| d.serial == *k));
         self.synced_saved_models.retain(|k, _| devices.iter().any(|d| d.serial == *k));
         self.last_thermal_warn.retain(|k, _| devices.iter().any(|d| d.serial == *k));
     }
@@ -194,18 +191,6 @@ pub(super) fn spawn_device_recovery_replay(
             &heal_hw_id,
         )
         .await;
-        if !summary.oauth_restored.is_empty() {
-            let _ = heal_proxy.send_event(UserEvent::Log(format!(
-                "[OAUTH] Réactivation automatique au branchement : {}",
-                summary.oauth_restored.join(", ")
-            )));
-        }
-        if summary.play_protect_restored {
-            let _ = heal_proxy.send_event(UserEvent::Log(format!(
-                "[INFO] Vérification Play Protect restaurée sur {} après interruption.",
-                heal_serial
-            )));
-        }
         if summary.stay_on_restored {
             let _ = heal_proxy.send_event(UserEvent::Log(format!(
                 "[INFO] Mise en veille tablette (stayon) restaurée sur {} après arrêt imprévu.",
@@ -229,102 +214,6 @@ pub(super) fn spawn_device_recovery_replay(
             )));
         }
     });
-}
-
-pub(super) async fn run_oauth_routing_tick(
-    adb: &AdbClient,
-    scrcpy: &ScrcpyManager,
-    proxy: &EventLoopProxy<UserEvent>,
-    multi_device_items: &[MultiDeviceItem],
-    cached_u0_packages: &mut HashMap<String, (tokio::time::Instant, Vec<String>)>,
-    poll_tick: u64,
-) {
-    let auto_oauth = *scrcpy
-        .auto_oauth_routing
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    for dev_item in multi_device_items {
-        if dev_item.is_paused {
-            continue;
-        }
-        let ser = &dev_item.serial;
-        let active_pkgs_for_dev = scrcpy.get_active_packages_for_device(ser);
-        let has_active_clone = active_pkgs_for_dev
-            .iter()
-            .any(|p| dtsync::adb::oauth::is_dofus_clone_package(p));
-        let has_isolated_session = scrcpy
-            .oauth_registry
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(ser)
-            .is_some_and(|st| st.isolated.is_some());
-
-        if ((auto_oauth && has_active_clone) || has_isolated_session)
-            && (has_isolated_session || poll_tick.is_multiple_of(2))
-        {
-            let resumed = adb.get_resumed_entries(ser).await;
-            let mut installed_u0 = match cached_u0_packages.get(ser) {
-                Some((ts, pkgs)) if ts.elapsed() < Duration::from_secs(30) => pkgs.clone(),
-                _ => {
-                    let pkgs = adb.get_installed_dtsync_packages(ser).await;
-                    cached_u0_packages.insert(ser.clone(), (tokio::time::Instant::now(), pkgs.clone()));
-                    pkgs
-                }
-            };
-            if !installed_u0.iter().any(|p| p == "com.ankama.dofustouch") {
-                installed_u0.push("com.ankama.dofustouch".to_string());
-            }
-            let action = {
-                let mut reg = scrcpy.oauth_registry.lock().unwrap_or_else(|p| p.into_inner());
-                let state = reg.entry(ser.clone()).or_default();
-                state.step(
-                    &resumed,
-                    &installed_u0,
-                    &active_pkgs_for_dev,
-                    auto_oauth,
-                    Instant::now(),
-                )
-            };
-            match action {
-                dtsync::adb::oauth::OAuthAction::IsolateClone {
-                    clone_pkg,
-                    pause_packages,
-                } => {
-                    dtsync::adb::oauth::record_pending_oauth_restore(ser, &pause_packages);
-                    for p in &pause_packages {
-                        let _ = adb.set_package_enabled_user0(ser, p, false).await;
-                    }
-                    let _ = proxy.send_event(UserEvent::Log(format!(
-                        "[OAUTH] Routage automatique activé sur {} vers {} (pause temporaire de {})",
-                        ser,
-                        clone_pkg,
-                        pause_packages.join(", ")
-                    )));
-                }
-                dtsync::adb::oauth::OAuthAction::RestoreAll {
-                    clone_pkg: _,
-                    packages,
-                    reason,
-                } => {
-                    for p in &packages {
-                        let _ = adb.set_package_enabled_user0(ser, p, true).await;
-                    }
-                    dtsync::adb::oauth::clear_pending_oauth_restore(ser);
-                    let _ = proxy.send_event(UserEvent::Log(format!(
-                        "[OAUTH] Packages DOFUS restaurés sur {} après connexion ({})",
-                        ser, reason
-                    )));
-                }
-                dtsync::adb::oauth::OAuthAction::BlockedByRunningMain { clone_pkg } => {
-                    let _ = proxy.send_event(UserEvent::Log(format!(
-                        "[OAUTH] {} : un autre compte DOFUS est déjà ouvert, sélectionnez votre icône puis « Une seule fois ».",
-                        clone_pkg
-                    )));
-                }
-                dtsync::adb::oauth::OAuthAction::None => {}
-            }
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -377,8 +266,9 @@ pub(super) async fn handle_empty_devices_tick(
         tokio::time::sleep(Duration::from_millis(1200)).await;
         return true;
     }
-    if let Some((unauth_serial, status)) = all_statuses.first()
-        && status == "unauthorized"
+    if let Some((unauth_serial, _)) = all_statuses
+        .iter()
+        .find(|(_, status)| status == "unauthorized")
     {
         let dev_info = DeviceInfo {
             is_connected: false,

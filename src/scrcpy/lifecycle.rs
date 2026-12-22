@@ -78,24 +78,7 @@ impl ScrcpyManager {
         }
     }
 
-    pub async fn sync_clone_package_for_slot(&self, serial: &str, user_id: u32) {
-        if serial.is_empty() || !(2..=4).contains(&user_id) {
-            return;
-        }
-        if lock_unpoison(&self.account_packages).contains_key(&(serial.to_string(), user_id)) {
-            return;
-        }
-        let clone_idx = user_id - 1;
-        let primary_pkg = format!("com.ankama.dofustouc{}", clone_idx);
-        let legacy_pkg = format!("com.ankama.dofustouch.dtsync{}", clone_idx);
-        let pkgs = self.adb.get_installed_dtsync_packages(serial).await;
-        if !pkgs.iter().any(|p| p == &primary_pkg) && pkgs.iter().any(|p| p == &legacy_pkg) {
-            self.set_account_package(serial, user_id, &legacy_pkg);
-        }
-    }
-
     pub async fn restart_game(&self, serial: &str, user_id: u32) -> Result<bool> {
-        self.sync_clone_package_for_slot(serial, user_id).await;
         let key = (serial.to_string(), user_id);
         let disp_opt = lock_unpoison(&self.active_device_displays)
             .get(&key)
@@ -187,8 +170,8 @@ impl ScrcpyManager {
                 push_target(uid, pkg);
             }
         }
-        // Always sweep standard Android profiles + Samsung Secure Folder (150) + Xiaomi Dual App (999)
-        for uid in [0u32, 2, 3, 4, 10, 13, 150, 999] {
+        // Always sweep standard native Android profiles (Main, Island/Work, Dual App 13/95/999, Secure Folder 150)
+        for uid in [0u32, 10, 13, 95, 150, 999] {
             let (target_uid, pkg) = self.resolve_account_target(serial, uid);
             push_target(target_uid, pkg);
         }
@@ -527,7 +510,7 @@ impl ScrcpyManager {
             }
         }
 
-        // Batch one fast `am force-stop` shell per touched serial (covers active, session-seen, and 0/2/3/4/10/13/150/999)
+        // Batch one fast `am force-stop` shell per touched serial (covers active, session-seen, and native profiles 0/10/13/95/150/999)
         for ser in &all_serials {
             let extra_uids = per_serial_uids.remove(ser).unwrap_or_default();
             let targets = self.collect_stop_targets_for_serial(ser, &extra_uids);

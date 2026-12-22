@@ -322,7 +322,13 @@ pub fn build_instance_args_with_options(
     port_override: Option<u16>,
     comfort: &ScrcpyComfortOptions,
 ) -> Vec<String> {
-    let slot = slot_override.unwrap_or(match user_id { 0 | 1 => 1, 2 => 2, 3 => 3, 4 => 4, 10 => 2, 13 | 999 => 3, s => s as u8 });
+    let slot = slot_override.unwrap_or(match user_id {
+        0 | 1 => 1,
+        10 => 2,
+        13 | 95 | 999 => 3,
+        150 => 4,
+        s => s as u8,
+    });
     let window_title = format!("DTSync - {} (F{})", account_name, slot);
 
     let (fps_arg, bitrate_arg) = match (preset, display_preset) {
@@ -427,11 +433,8 @@ pub fn build_instance_args_with_options(
     // Dedicated deterministic port per user/device to prevent ADB forward collisions
     let port = port_override.unwrap_or_else(|| match user_id {
         0 | 1 => 27183,
-        2 => 27184,
-        3 => 27185,
-        4 => 27186,
         10 => 27184,
-        13 | 999 => 27185,
+        13 | 95 | 999 => 27185,
         150 => 27186,
         other => 27187 + (other % 5) as u16,
     });

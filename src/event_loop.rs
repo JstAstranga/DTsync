@@ -112,14 +112,17 @@ pub fn shutdown_and_exit(state: &mut EventLoopState, control_flow: &mut ControlF
             .await;
         }
 
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(3000), async move {
-            let stopped_serials = scrcpy_exit.stop_all_on_exit_async().await;
+        let stopped_serials = tokio::time::timeout(
+            std::time::Duration::from_millis(2000),
+            scrcpy_exit.stop_all_on_exit_async(),
+        )
+        .await
+        .unwrap_or_default();
+
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), async move {
             let restore_bypass = window::load_app_settings()
                 .get("dtsync_bypass_charging")
                 .is_some_and(|v| v == "true");
-            if restore_bypass {
-                let _ = window::save_app_setting("dtsync_bypass_charging", "false");
-            }
             let has_pending_recovery =
                 dtsync::adb::recovery::has_any_pending_actionable_recovery();
             let needs_adb_cleanup =
@@ -152,26 +155,18 @@ pub fn shutdown_and_exit(state: &mut EventLoopState, control_flow: &mut ControlF
             for ser in serials {
                 let adb_c = adb_exit.clone();
                 let scrcpy_c = scrcpy_exit.clone();
-                let should_check_oauth = stopped_serials.contains(&ser)
-                    || !dtsync::adb::recovery::get_oauth_packages(&ser).is_empty();
                 join_set.spawn(async move {
-                    if should_check_oauth {
-                        let _ = tokio::join!(
-                            adb_c.ensure_all_dofus_packages_enabled(&ser),
-                            adb_c.restore_tablet_dnd_if_saved(&ser),
-                            adb_c.restore_bypass_charging_if_saved(&ser),
-                            scrcpy_c.power_off_tablet_async(&ser),
-                        );
-                    } else {
-                        let _ = tokio::join!(
-                            adb_c.restore_tablet_dnd_if_saved(&ser),
-                            adb_c.restore_bypass_charging_if_saved(&ser),
-                            scrcpy_c.power_off_tablet_async(&ser),
-                        );
-                    }
+                    let _ = tokio::join!(
+                        adb_c.restore_tablet_dnd_if_saved(&ser),
+                        adb_c.restore_bypass_charging_if_saved(&ser),
+                        scrcpy_c.power_off_tablet_async(&ser),
+                    );
                 });
             }
             while join_set.join_next().await.is_some() {}
+            if restore_bypass && !dtsync::adb::recovery::has_any_pending_actionable_recovery() {
+                let _ = window::save_app_setting("dtsync_bypass_charging", "false");
+            }
         })
         .await;
     });
@@ -457,28 +452,6 @@ fn handle_user_event(
                 wv,
                 "window.updateQrPairingStatus",
                 &[serde_json::Value::String(status)],
-            );
-        }
-        UserEvent::CloneProgress {
-            slot,
-            serial,
-            percent,
-            label,
-            completed,
-            failed,
-        } => {
-            eval_js_args(
-                buf,
-                wv,
-                "window.updateCloneProgress",
-                &[serde_json::json!({
-                    "slot": slot,
-                    "serial": serial,
-                    "percent": percent,
-                    "label": label,
-                    "completed": completed,
-                    "failed": failed,
-                })],
             );
         }
         UserEvent::CaptureStatus(json) => {
